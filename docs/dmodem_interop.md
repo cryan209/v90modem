@@ -582,12 +582,13 @@ window, PP residual 0.091, the J, Phase 4, LAPM, CONNECT 21600 and exact
 data both ways. 33e2069e did the same on 3 of 3 with identical data. Those
 retrains come before the V90_CP stage, though, so this is the case that
 already worked. The failing route (an attempt that reached V90_CP) can be
-reached offline with a 1 s burst, `NET_NOISE=28:3000:0:29`, but the outcome
-varies with timing (8 serial calls alternated: 33e2069e never fell back by it,
-retrains at tx_phase 14, 22, 6). On 42901c91 one call retrained at tx_phase 15
-and connected V.34 31200 with exact data both ways: the route that ended NO
-CARRIER live now reaches data, once, with no old-build counterpart in the same
-run.
+reached offline with a 1 s burst, `NET_NOISE=28:3000:0:29`, but there it
+does not fail on either build. In 14 serial pairs, 33e2069e fell back after a
+tx_phase 15 retrain 3 times (one as 6 then 15, the live pattern) and
+42901c91 4 times, and every one connected V.34 31200 with exact data. So the
+netsim path cannot reproduce the bug: whether a 256-symbol window closes on S
+before PP is timing luck, and offline it lands well. The replays of the live
+taps are the only evidence that separates the two builds.
 
 **3429 re-run on f07cb576 (2026-11-29, 20:34-20:51).** `ME_V90_UPSTREAM_3429=1`
 against `=0` through a runtime drop-in, 4 rounds alternated, `AT+MS=V90`.
