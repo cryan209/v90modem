@@ -2511,3 +2511,10 @@ Sd/Ja phase (`docs/dmodem_interop.md`). Built in `/root/deploy-5640b4d3` (log
 `/root/sda.build.log`), md5 `862e7331…`, previous binary kept as
 `/opt/v90ras/sip_v90_modem.pre-8abe0c6a`. Installed by rename while idle; only
 `v90ras` was restarted.
+
+## Deployed 2fc7b0ae (2026-11-30 11:55)
+
+`ME_V90_SD_ADAPT` is off by default again: its live A/B lost (V.90 6/8 against
+7/8, at lower rates; `docs/dmodem_interop.md`). md5 `5690794b…`. The
+`.pre-8abe0c6a` binary (3950503d) is still kept. Built and installed while
+idle, as above.
