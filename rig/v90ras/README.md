@@ -2430,3 +2430,13 @@ Live A/B, binaries swapped by rename between arms, 4 rounds alternated,
 f07cb576 is left installed. The 3429 A/B on it (`ME_V90_UPSTREAM_3429=1`
 against 0 by drop-in, removed afterwards) is in `docs/dmodem_interop.md`:
 Broadcom V.90 1/4 with 3429 against 4/4 without; Agere V.90 4/4 in both arms.
+
+## b93305f6 deployed and rolled back (2026-11-29)
+
+b93305f6 (retrain Sd cycle 250, 0, 500 ms) was built in `/root/deploy-5640b4d3`
+(log `/root/deploy-b93305f6.build.log`, md5 `f4755315…`, kept as
+`/opt/v90ras/sip_v90_modem.b93305f6`) and installed by rename at 22:36. The
+live A/B against f07cb576 lost every Agere call (NO CARRIER 4/4 against V.90
+4/4; details in `docs/dmodem_interop.md`), so f07cb576 (`0d2ecb2d…`) was put
+back by rename at 22:53 with `/run/v90ras/busy` empty and no PPP interface up;
+only `v90ras` restarted. b93305f6 is reverted on main.

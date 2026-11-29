@@ -279,10 +279,25 @@ Live, alternated arms on v90ras, 4 rounds each:
   with the 250 ms wait. On f07cb576 the Agere and Broadcom V.90 and V.92 rows
   and the SmartLink, ESS, Intel, SM56 and PCtel V.90 rows pass exact.
   test-fast 797/797.
-- **Open.** The retrain cycle still starts at 0 ms, then 250, then 500
-  (`prepare_v90_phase3_locked()`). The Broadcom fails at 0 and also failed the
-  one 500 ms attempt seen. The Agere's data-mode retrain shortly after CONNECT
-  is uninvestigated.
+- **The retrain cycle must keep 0 ms first.** b93305f6 reordered it to 250,
+  0, 500 and lost every Agere call; reverted. Live on v90ras, 22:37-22:53, binaries
+  swapped by rename, 4 rounds alternated, `AT+MS=V90`:
+
+  | peer | b93305f6 (retry at 250 first) | f07cb576 (retry at 0 first) |
+  |---|---|---|
+  | Broadcom | V.90 46666 at 22.7-23.0 s 3 (one PPP pings 7/10), V.34 31200 at 31.9 s 1 | V.90 46666 at 22.8-23.1 s 4 (one PPP pings 0/10) |
+  | Agere (`half_agdbg`) | NO CARRIER 4/4 | V.90 50666 4/4 (22.9-32.1 s; one PPP pings 7/10) |
+
+  The Agere's own log for a b93305f6 call: its first 250 ms attempt fails its
+  PCM SNR on our TRN1d (18 dB, exception 40009326), the 250 ms retry fails the
+  same way (19 dB), the third attempt declines V.90, and its V.34 Phase 3 fails
+  (exception b3221) -> NO CARRIER. So the Agere needs a *different* Sd timing
+  on its retry, and the 0 ms slot is the one that holds for it. The Broadcom
+  now holds its first attempt, so it rarely reaches the cycle at all. Whatever
+  makes the Agere's 250 ms attempt fail and its 0 ms attempt hold is open
+  (the cycle order is not the lever).
+- **Open.** The Agere's data-mode retrain shortly after CONNECT is
+  uninvestigated.
 
 **3429 re-run on f07cb576 (2026-11-29, 20:34-20:51).** `ME_V90_UPSTREAM_3429=1`
 against `=0` through a runtime drop-in, 4 rounds alternated, `AT+MS=V90`.
