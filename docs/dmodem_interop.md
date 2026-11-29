@@ -501,6 +501,14 @@ Live and offline together: 8 of 64 calls with literal b2 against 0 of 64
 clamped, and the clamp costs no rate. Whether to make it the default is still
 open; the default stays off.
 
+**Scope of the clamp.** It changes the metric only when the CP sends |b1| or
+|b2| above 1 (`v90_evaluate_shaper_rule`, `v90.c`), which 5.4.5.6 does not
+permit. A CP inside that range is shaped exactly as before. Every data-mapper
+line logged since 67af0d02 is the Agere's (a1=64 a2=-64 b1=63 b2=-65 /64: 84
+on v90ras, 219 on CT 128). No other peer's coefficients have been logged yet,
+so the clamp has not been checked against another peer that sends out-of-range
+values.
+
 **3429 re-run on f07cb576 (2026-11-29, 20:34-20:51).** `ME_V90_UPSTREAM_3429=1`
 against `=0` through a runtime drop-in, 4 rounds alternated, `AT+MS=V90`.
 Per call: first attempt, then retrains, then the final result.
