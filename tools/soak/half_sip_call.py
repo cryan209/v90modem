@@ -22,8 +22,9 @@ pppd is needed on this host.
 
 The bearer is passed through untouched: G.711 to and from 16 bit by the
 standard u-law tables only, no gain.  The far end's frames go into a small
-queue that the local clock drains; a frame is dropped only if the queue
-exceeds --max-queue (clock drift), and every drop is counted and reported.
+queue that the local clock drains once it holds --prefill frames; a frame is
+dropped only if the queue exceeds --max-queue (clock drift), and every drop
+and every mid-call underrun is counted and reported.
 
   half_sip_call.py --harness ./half_courier --at 'ATS34=128S56=224S58=33' \\
       --number 2950 --out /root/live/c1
@@ -47,6 +48,8 @@ ap.add_argument('--connect-timeout', type=float, default=90)
 ap.add_argument('--echoes', type=int, default=40)
 ap.add_argument('--echo-bytes', type=int, default=200)
 ap.add_argument('--max-queue', type=int, default=8)
+ap.add_argument('--prefill', type=int, default=2,
+                help='frames queued before playout starts (a fixed jitter buffer)')
 ap.add_argument('--hold', type=float, default=0, help='extra seconds of call after the check')
 ap.add_argument('--answer', action='store_true',
                 help='REGISTER as --user and answer one call (ATA) instead of calling')
@@ -263,7 +266,14 @@ SILENCE = b'\xff' * 160
 def tick():
     """one 20 ms frame through the harness"""
     global seq, ts
-    if call_state == 'up' and queue:
+    # Playout waits for --prefill frames, once.  With none, a frame that
+    # arrived a few ms late found the queue empty: 160 samples of silence went
+    # into the modem's line (a splice in its received stream) and the delay
+    # grew by a frame for the rest of the call.  On 2026-11-30 that cost two
+    # Agere calls LCP echoes in data mode and one its TRN1d (the Sd phase
+    # steer then aimed 160 samples off).
+    if call_state == 'up' and queue and (stats.get('started')
+                                         or len(queue) >= args.prefill):
         frame = queue.pop(0)
         stats['started'] = True
     else:

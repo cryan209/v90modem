@@ -420,8 +420,19 @@ RTDEd was measured (702, round trip 480), and TRN1d. (The early part of these
 calls is byte-identical, so the tap-to-call pairing is probable, not certain.)
 160 is 16 mod 48: raw 8 becomes 24, inside the failure band. The good window
 (raw 38 through 17) is too narrow to ride out a one-packet step. Calls 1 and 2
-lost 2 of 10 LCP echoes, with pings 10/10 and no Agere retrain. That loss is
-not the data-mode retrain, and it is not yet investigated.
+lost 2 of 10 LCP echoes, with pings 10/10 and no Agere retrain.
+
+**Those three misses were the test harness.** `tools/soak/half_sip_call.py`
+played received RTP with no prefill. A frame that arrived a few ms late found
+the queue empty, and 160 samples of silence went into the Agere's line: a
+splice in its received stream, with the delay a frame longer for the rest of
+the call. Calls 1 and 2 each logged a mid-call underrun in data, 2-4 s after
+CONNECT. Call 6 logged one at 17.7 s, in Phase 2/3: that is the 160 -> 320
+step. Across the earlier sweeps, every mid-call underrun after CONNECT came
+with an echo loss. The harness now holds `--prefill` frames (default 2)
+before playout. Re-run, same settings, 12 calls (02:14-02:23): V.90 first
+attempt at 36-37 dB and 52000 on 12 of 12, PPP 10/10 echoes and 10/10 pings on
+12 of 12, and no mid-call underruns.
 
 ### The Agere's data-mode retrain: our downstream's 4 kHz line (2026-11-30)
 
