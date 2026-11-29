@@ -2373,9 +2373,12 @@ static bool v90_configure_data_mapper(v90_state_t *s,
                                    &s->data_cp_frame))
         return false;
 
-    fprintf(stderr, "[V90] data mapper: D=%d K=%d Sr=%d ld=%d drn=%d\n",
+    fprintf(stderr, "[V90] data mapper: D=%d K=%d Sr=%d ld=%d drn=%d "
+            "shaping a1=%d a2=%d b1=%d b2=%d /64 (§5.4.5.6)\n",
             s->data_mapper_d, s->data_mapper_k, s->data_mapper_sr,
-            (int)cp->shaping_lookahead, (int)cp->drn);
+            (int)cp->shaping_lookahead, (int)cp->drn,
+            (int)(int8_t)cp->shaping_a1_q1_6, (int)(int8_t)cp->shaping_a2_q1_6,
+            (int)(int8_t)cp->shaping_b1_q1_6, (int)(int8_t)cp->shaping_b2_q1_6);
     s->data_cp_received = true;
     s->data_mapper_ready = true;
     v90_reset_negotiated_data_mapper(s);
@@ -2550,6 +2553,26 @@ static bool v90_shaper_metric_transmit_levels(void)
     return true;
 }
 
+/* Experiment ME_V90_SHAPING_CLAMP (docs/dmodem_interop.md, 2026-11-30):
+ * 1 = hold the metric's zeros b1/b2 to §5.4.5.6's |b| <= 1.  Agere's CP asks
+ * for a2 = -1 with b2 = -65/64, and honouring that literally leaves a coherent
+ * 4000 Hz line in our downstream (12% of its power; an independent spec shaper
+ * on the same magnitudes does the same, b2 = -1 does not).  The metric only
+ * chooses among sign inversions the analogue modem decodes through the
+ * Figure 2 trellis, so clamping it is invisible to the peer's data path. */
+static bool v90_shaping_clamp_zeros(void)
+{
+    static int clamp = -1;
+
+    if (clamp < 0) {
+        /* ME_V90_SHAPING_CLAMP (experiment): 1 holds the shaping metric's b1/b2 to |b| <= 1 (5.4.5.6). */
+        const char *value = getenv("ME_V90_SHAPING_CLAMP");
+
+        clamp = (value && *value && atoi(value) != 0) ? 1 : 0;
+    }
+    return clamp == 1;
+}
+
 static v90_shaper_filter_state_t v90_evaluate_shaper_rule(
     v90_state_t *s,
     const vpcm_cp_frame_t *cp,
@@ -2562,9 +2585,15 @@ static v90_shaper_filter_state_t v90_evaluate_shaper_rule(
 {
     const double a1 = (double)(int8_t)cp->shaping_a1_q1_6 / 64.0;
     const double a2 = (double)(int8_t)cp->shaping_a2_q1_6 / 64.0;
-    const double b1 = (double)(int8_t)cp->shaping_b1_q1_6 / 64.0;
-    const double b2 = (double)(int8_t)cp->shaping_b2_q1_6 / 64.0;
+    double b1 = (double)(int8_t)cp->shaping_b1_q1_6 / 64.0;
+    double b2 = (double)(int8_t)cp->shaping_b2_q1_6 / 64.0;
 
+    if (v90_shaping_clamp_zeros()) {
+        if (b1 > 1.0) b1 = 1.0;
+        if (b1 < -1.0) b1 = -1.0;
+        if (b2 > 1.0) b2 = 1.0;
+        if (b2 < -1.0) b2 = -1.0;
+    }
     filter.metric = 0.0;
     for (int i = 0; i < length; i++) {
         int sign = initial_signs[i] ^ v90_shaper_rule_inverts(rule, i);

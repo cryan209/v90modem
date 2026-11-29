@@ -378,6 +378,61 @@ between netsim and the SIP rig, most of the window's width. A fixed target
 suits one path. To be robust, RTDEd needs its bias removed (it includes the
 peer's own block-quantised reversal reaction, 9.2.1.1.4).
 
+### The Agere's data-mode retrain: our downstream's 4 kHz line (2026-11-30)
+
+About one Agere call in seven retrains a few seconds into V.90 data. This
+covers sweep calls 1 and 8 live, 4.0-4.7 s in, and 7 of 48 offline runs,
+0.7-6.9 s in. It costs the PPP link about 10 s, and the 1-2 lost echoes or
+pings per call above are that gap. The Agere logs `Retraining! (Remote
+request)` and `Retrains granted: 1`. The library has separate strings for a
+local retrain, so it took this one as ours. On the line it answers per
+§9.5.2.2: 75 ms of silence, then Tone A, which is its reply to a Tone B it
+thinks it heard for more than 50 ms. Our transmit tap is continuous and
+ordinary through the onset: no silence, no DC step, no R pattern (§8.6.4), and
+no 1200 Hz peak above 4% of the energy in any 50 ms.
+
+**It is a function of our downstream alone.** Netsim at `NET=8000:8000` gives
+the emulated Agere our codes exactly, and the library's time is its samples.
+Replaying one run's `live-tx.g711` into `half_agdbg` alone, with 5504 samples of
+lead-in and `AGERE_SYNC=4800`, reproduces it. The Agere reaches data at the same
+point and retrains 10.986 s later, as in the original. Splicing in other data
+from the same call bisects the trigger to about 500 samples (262250-262750),
+ending about 200 ms before the retrain. Replacing any part of it postpones the
+retrain by 0.348 s, to the next such stretch, rather than removing it.
+
+**What our downstream has that the Eicon's does not.** In data mode the
+autocorrelation of our transmitted samples alternates ±0.12 at every lag out
+to 84, with no decay. So 12% of the power is a coherent 4000 Hz line. The Eicon
+card's data-mode downstream (`reference-data/artifacts/eicon-digital-downstream`)
+has the shaper's short-lag dip and nothing beyond about lag 6: ±0.03 at lags
+13, 14, 20, 21, 40 and 41. The line is on the live path too (call 453845:
++0.12/−0.11 at 14/13).
+
+**Cause: the Agere's b2 past unity, taken literally.** Its CP asks for Sr 1,
+ld 1, a1 = +1, a2 = −1, b1 = 63/64 and b2 = 0xbf = −65/64. The new
+`data mapper` log line prints the four values. §5.4.5.6 bounds all four at
+|·| ≤ 1. Since 7ae2f08c we accept the frame (correctly: the CP is otherwise
+clean) and use b2 as sent. An independent Python §5.4.5 shaper, given our
+tap's magnitudes, random data and these coefficients, makes the same
+±0.12-to-lag-41 line (ld 0 or 1). With b2 = −1 or −63/64 it makes none (|·| ≤
+0.03). Our C shaper matches the spec; the coefficient produces the line.
+
+**Clamp, `ME_V90_SHAPING_CLAMP=1`.** This holds b1 and b2 to ±1 inside the
+sign-selection metric only. The metric picks among sign-inversion rules that
+the analogue modem decodes through the Figure 2 trellis without knowing the
+metric, so nothing in the peer's data path changes. Offline A/B, 96 runs
+alternated, Agere V.90, `ME_V90_SD_JA_PHASE=42`, STREAM=10:
+
+| arm | runs | Agere "Remote request" retrains in data | data exact | V.90 CONNECT |
+|---|---|---|---|---|
+| literal b2 (default) | 48 | 7 | 47 | 42 |
+| clamped | 48 | 0 | 47 | 46 |
+
+With the clamp the line is gone: ≤0.07 at lags 13, 14, 40 and 41, against
+0.13-0.14. The one data failure in each arm is the same corruption flake
+(r39 clamped at 46666, r56 literal after a fall to V.34). Default off until a
+live A/B.
+
 **3429 re-run on f07cb576 (2026-11-29, 20:34-20:51).** `ME_V90_UPSTREAM_3429=1`
 against `=0` through a runtime drop-in, 4 rounds alternated, `AT+MS=V90`.
 Per call: first attempt, then retrains, then the final result.
