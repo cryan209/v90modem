@@ -366,6 +366,18 @@ against 50666). The default is still off. It is tuned to this peer's grid
 (an emulated Agere), it costs every V.90 call up to 12 ms of extra wait, and it
 depends on a quiet gap before Ja (peers with none are left alone).
 
+**Choosing the target (2026-11-30).** A live sweep (targets 30, 36 and 42,
+4 Agere calls each, interleaved, 00:45-00:57) gave V.90 on the first attempt on
+all 12 calls at 22.6-23.8 s. The SNR tracks the target: 30 -> 28-29 dB
+(46666-48000), 36 -> 35 dB (50666), 42 -> 38-39 dB (50666-52000, one 37333).
+The PPP misses were 1-2 of 10 echoes or pings (the open data-mode retrain), not
+training. Live, the window centre is 36: SNR 25-40 passes and about 41 and up
+falls back to V.34. Offline (15 targets x 5 runs) only 39 and 42 went 5/5,
+with SNR about target - 14. So RTDEd's bias differs by about 12 samples
+between netsim and the SIP rig, most of the window's width. A fixed target
+suits one path. To be robust, RTDEd needs its bias removed (it includes the
+peer's own block-quantised reversal reaction, 9.2.1.1.4).
+
 **3429 re-run on f07cb576 (2026-11-29, 20:34-20:51).** `ME_V90_UPSTREAM_3429=1`
 against `=0` through a runtime drop-in, 4 rounds alternated, `AT+MS=V90`.
 Per call: first attempt, then retrains, then the final result.
