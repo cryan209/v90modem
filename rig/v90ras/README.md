@@ -2314,3 +2314,39 @@ Phase 3 at 3429 over SIP, where it never does offline
 (`tools/dmodem_matrix.sh`, 3429/33600; still 2 of 2 with this unit's
 environment added). Broadcom's V.90 is flaky in both arms. Details:
 `docs/dmodem_interop.md`, "Optional 3429-baud upstream".
+
+## Deployed bc8435d8 (2026-11-29)
+
+On top of db70cf9c. With `ME_V90_UPSTREAM_3429=1`, a 3429 attempt that
+retrains before data now withdraws 3429 for the rest of the call: INFO1d's
+3429 row reads 0 and INFO0d bit 40 is cleared (V.90 6.2, Table 10). With the
+knob off nothing changes. Built in `/root/deploy-5640b4d3`
+(`/root/deploy-bc8435d8.build.log`). Binary md5 `3d68f787…`, kept as
+`/opt/v90ras/sip_v90_modem.bc8435d8`; the previous one as
+`sip_v90_modem.pre-bc8435d8`. Installed by rename at 15:59, with busy empty
+and no PPP interface up: 20 registrations, 10 lines ready.
+
+**Live A/B, knob off vs on** (4 rounds, arms alternated, one runtime drop-in,
+removed afterwards; `half_sip_call2.py`, 20 LCP echoes and 20 pings):
+
+| peer | arm | per call: final upstream, time to CONNECT |
+|---|---|---|
+| Agere | off | V.90 28800 22.4 s; V.90 28800 23.9 s; V.90 26400 22.5 s; V.90 28800 22.5 s |
+| Agere | on | **V.90 3429/33600 22.6 s**; V.34 31200 34.0 s; V.34 31200 34.0 s; V.90 3200/28800 32.4 s |
+| Broadcom | off | V.90 28800 50.6 s; V.34 31200 30.7 s; V.34 31200 32.1 s; V.90 28800 50.6 s |
+| Broadcom | on | V.34 31200 41.2 s; **V.90 3429/33600 23.0 s**; V.34 31200 41.2 s; **V.90 3429/33600 22.9 s** |
+
+The withdrawal fired on every failed 3429 attempt, and the retry was
+offered 3200 only. But the Agere's 3200 retry then failed its own PCM
+training again on 2 of 3 calls, and the Agere chose V.34 (INFO1a
+downstream code 4). The knob still spends one of the Agere's V.90 attempts.
+
+Across both A/Bs the Agere reached V.90 on 7 of 7 calls with the knob off,
+against 3 of 7 with it on. Broadcom gains with the knob on: V.90 2 of 4 both
+ways, but at 33600 up in 23 s against 28800 in 50.6 s. **The rule
+("no worse on Agere, better on Broadcom") is not met, so the default stays
+off.**
+
+Aside, from the knob-off arm and not this variable: 3 of the 4 Agere
+knob-off calls lost LCP echoes or pings in data (18/20, 15/20 pings,
+17/20). None of the 12 other calls lost any.

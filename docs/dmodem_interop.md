@@ -200,6 +200,21 @@ on its own symbol rate, and nothing we transmit differs. A real analogue line
 (a codec in the path) is what the Agere is built for, and offline it passes
 there at 3429.
 
+**A per-call fallback does not rescue it (bc8435d8, live A/B 2026-11-29).**
+With the knob on, a 3429 attempt that retrains before data now withdraws
+3429 for the rest of the call (INFO1d 3429 row 0, INFO0d bit 40 cleared).
+The withdrawal fired on every failed attempt, and the retry was offered 3200
+only. But the Agere's 3200 retry failed its own PCM training again on 2 of
+3 calls, and it then chose V.34. Over 4 rounds:
+
+| peer | knob off | knob on |
+|---|---|---|
+| Agere | V.90 4/4 (26400-28800 up), 22.4-23.9 s | 3429/33600 1, V.90 3200/28800 1, V.34 31200 2; 22.6-34.0 s |
+| Broadcom | V.90 28800 2 (50.6 s), V.34 31200 2 (31-32 s) | 3429/33600 2 (23 s), V.34 31200 2 (41.2 s) |
+
+Over both A/Bs the Agere reached V.90 on 7 of 7 calls with the knob off and
+3 of 7 with it on. `rig/v90ras/README.md` has the per-call table.
+
 **Default:** stays off. The live per-peer rates are in the A/B above, and
 offline the Agere and Broadcom rows run 3429/33600. Switching the default
 would still cost the Agere's SIP-bearer first attempts 0 of 5 against 4 of 6,
