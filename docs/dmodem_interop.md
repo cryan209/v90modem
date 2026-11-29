@@ -299,6 +299,47 @@ Live, alternated arms on v90ras, 4 rounds each:
 - **Open.** The Agere's data-mode retrain shortly after CONNECT is
   uninvestigated.
 
+### Why the Agere's first attempt fails: Sd's phase against its Ja (2026-11-30)
+
+It is not the 250 ms. The Agere's verdict on our TRN1d (`Connection Status
+Info 12: SNR`, exception 40009326 when it fails) is a deterministic function of
+where our Sd arrives relative to the start of its own Ja, modulo 48 samples
+(6 ms; 48 = lcm of its 16-sample transmit grid and the 6-symbol data frame).
+Our transmit after Sd is byte-identical apart from the shift, and §8.4.4/8.4.5
+hold (64 x {+W,+0,+W,-W,-0,-W}, 8 inverted, TRN1d a multiple of 6), so the
+grid is the peer's.
+
+- **Live, 82 attempts across today's A/Bs** (`half_agdbg` to 2950, positions
+  in the Agere's own `line-rx`/`line-tx`): Sd always arrives at the same phase
+  of its 16-sample grid, and it ends Ja (§9.3.2.4) 736, 752, 768, 784 or
+  800 samples later. That latency follows Sd's phase mod 240 of its Ja start,
+  and the verdict follows the latency: 752/800 -> 34-35 dB, 736/768 -> 18-19,
+  784 -> 1 (with a few exceptions on later attempts).
+- **Offline it is exact** (`interop_call ./half_agdbg`, no loop): 12 runs with
+  the same 250 ms gave 35/34 x5, 18/19 x4 and 1 x3, so the delay does not set
+  it. Against the phase measured on our taps (Sd minus the start of its Ja),
+  all 19 runs agree: 2 -> 1 dB (7/7), 10 -> 0, 18 -> 15-19 (5/5), 26 -> 27,
+  34 -> 34-35 (5/5), 42 -> 40.
+- **Steering confirms the cause.** `ME_V90_SD_JA_PHASE` (experiment, default
+  off) adds 0-47 samples to the wait to aim at a phase. On 24 steered runs the
+  SNR in dB roughly equals the real phase from 17 to 48 samples, then drops to
+  0-1 dB from about 5 to 16. SNR >= 25 dB passes the TRN1d check and phases
+  22-40 connect V.90 at 46666-52000; 41-48 pass TRN1d at 41-48 dB but end in
+  V.34 31200; below 20 fails TRN1d. About 40% of phases work.
+- **So 250 ms and the 0 ms retry only move the phase.** On the live rig our
+  Ja detection lands on a repeatable grid, so a given wait gives the same
+  phase call after call: 250 ms lands near 18 (18-19 dB, fail) for the
+  usual Ja-detection position, and the f07cb576 retry at 0 ms lands near 34
+  (35 dB, pass). b93305f6's second 250 ms attempt landed on the same bad
+  phase again.
+- **Open.** A fix would aim Sd at phase ~30 of the analogue's Ja. The
+  knob's estimate (Ja age from the descriptor's bit count, plus the round
+  trip) scatters by up to about 15 samples: aiming at 2 landed at 28-32 every
+  time, but aiming at 18, 34 or 42 scattered over 0-45. It needs a
+  sample-accurate Ja-start estimate (its energy onset after the silence that
+  follows TRN) and a live A/B. Whether a real Agere chip has the same grid,
+  rather than only this emulation, is unknown.
+
 **3429 re-run on f07cb576 (2026-11-29, 20:34-20:51).** `ME_V90_UPSTREAM_3429=1`
 against `=0` through a runtime drop-in, 4 rounds alternated, `AT+MS=V90`.
 Per call: first attempt, then retrains, then the final result.

@@ -11546,6 +11546,8 @@ static bool v90_dil_capture_has_preamble(int start)
 static void v90_note_ja_confirmed_by_descriptor(void);
 /* Bits since the parsed Ja frame began; see v90_hold_sd_for_round_trip_locked(). */
 static int g_v90_ja_frame_age_bits = -1;
+/* Ja's age in samples when it parsed; see v90_steer_sd_ja_phase_locked(). */
+static int g_v90_sd_ja_age_samples = -1;
 /* The initial attempt's pre-Sd wait when ME_V90_SD_DELAY_MS is unset; see
  * prepare_v90_phase3_locked().  g_v90_sd_default_wait says it is in force, so
  * the round-trip hold may shorten it to meet the Sd deadlines. */
@@ -11872,8 +11874,11 @@ static void v90_hold_sd_for_round_trip_locked(void)
     int want_ms;
 
     g_v90_ja_frame_age_bits = -1;
+    g_v90_sd_ja_age_samples = -1;
     if (!g_v90 || !g_v34 || g_v92_active || age_bits < 0)
         return;
+    g_v90_sd_ja_age_samples = (int) ((int64_t) age_bits * 8000
+        / (2 * v90_upstream_baud_hz(v90_selected_upstream_baud_locked())));
     rtd = v34_get_v90_rtded_samples(g_v34);
     if (rtd <= 0)
         rtd = v34_get_round_trip_delay_samples(g_v34);
@@ -11910,6 +11915,35 @@ static void v90_hold_sd_for_round_trip_locked(void)
                 want_ms, rtd_ms, age_ms);
 }
 
+/* Experiment: lengthen the pre-Sd wait (§9.3.1.3, up to 500 ms) by up to 47
+ * samples so that Sd reaches the analogue modem at a chosen phase, modulo 48
+ * samples, of the start of its Ja: Ja's age when it parsed, plus the wait,
+ * plus the round trip.  The emulated Agere's verdict on our TRN1d is a
+ * function of that phase (docs/dmodem_interop.md, 2026-11-30).  The estimate
+ * scatters by up to about 15 samples, so this is a probe, not a fix. */
+static void v90_steer_sd_ja_phase_locked(void)
+{
+    /* ME_V90_SD_JA_PHASE (experiment): 0..47, the target phase in samples. */
+    int target = parse_env_int("ME_V90_SD_JA_PHASE", -1);
+    int rtd;
+    int wait;
+    int extra;
+
+    if (target < 0 || target > 47 || !g_v90 || !g_v34 || g_v90_sd_ja_age_samples < 0)
+        return;
+    rtd = v34_get_v90_rtded_samples(g_v34);
+    if (rtd <= 0)
+        rtd = v34_get_round_trip_delay_samples(g_v34);
+    if (rtd < 0)
+        rtd = 0;
+    wait = v90_get_sd_delay_samples(g_v90);
+    extra = ((target - (g_v90_sd_ja_age_samples + wait + rtd)) % 48 + 48) % 48;
+    v90_add_sd_delay_samples(g_v90, extra);
+    ME_LOG("[ME] V.90 Sd Ja-phase steer: Ja age %d, wait %d, round trip %d samples; "
+           "+%d samples for phase %d (mod 48)\n",
+           g_v90_sd_ja_age_samples, wait, rtd, extra, target);
+}
+
 static void v90_note_ja_confirmed_by_descriptor(void)
 {
     /* Restart the deadline clock: it measures Phase 3 time WITHOUT a
@@ -11925,6 +11959,7 @@ static void v90_note_ja_confirmed_by_descriptor(void)
     if (v90_get_tx_phase(g_v90) != V90_TX_WAIT_JA)
         return;
     v90_hold_sd_for_round_trip_locked();
+    v90_steer_sd_ja_phase_locked();
     accepted = v90_handle_rx_event(g_v90, V90_RX_EVENT_J);
     ME_LOG("[ME] V.90: Ja confirmed by CRC-valid DIL descriptor; starting Phase 3 "
            "without waiting for the energy gap or look-ahead (accepted=%d)\n",

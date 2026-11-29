@@ -953,6 +953,21 @@ void v90_cap_sd_delay_ms(v90_state_t *s, int ms)
         s->sd_delay_override_samples = ms * 8;
 }
 
+int v90_get_sd_delay_samples(const v90_state_t *s)
+{
+    return v90_sd_delay_samples(s);
+}
+
+/* Lengthen the pre-Sd wait by `n` samples (0..47; see ME_V90_SD_JA_PHASE). */
+void v90_add_sd_delay_samples(v90_state_t *s, int n)
+{
+    if (!s || n <= 0)
+        return;
+    if (s->sd_delay_override_samples < 0)
+        s->sd_delay_override_samples = 0;
+    s->sd_delay_override_samples += n;
+}
+
 /* Make the pre-Sd wait at least `ms`, keeping a longer one already set. */
 void v90_raise_sd_delay_ms(v90_state_t *s, int ms)
 {
