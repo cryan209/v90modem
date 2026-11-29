@@ -3683,8 +3683,12 @@ upstream helpers (`v90_upstream_baud_hz()`, `v90_upstream_baud_max_bps()`)
 map code 5 to 3429 baud and 33600 bit/s.
 
 In the loopback it carries 33600 V.14-exact in both laws. Against D-Modem's
-Agere and Broadcom it decodes, but our 4-point SNR reads about 5 dB lower than
-at 3200 on the same line. That gives 24000 against 28800.
+Agere and Broadcom it now runs 33600 exact (4-point SNR 36.9-37.2 dB), two
+steps above their 28800 at 3200. The first version read about 5 dB lower and
+got 24000, because the 21-tap T/3 FSE (seven symbols) cannot equalise a band
+that runs to within 155 Hz of 4 kHz. The FSE length is per call now: 41 taps
+at 3429, 21 at 3000/3200 (`V90_T3_FSE_TAPS` overrides it for A/Bs). 41 taps
+also read 4.4 dB better on a 3200 tap offline, which has never run live.
 `docs/dmodem_interop.md` ("Optional 3429-baud upstream") has the numbers and
 the two traps the 3429/33600 start profile set.
 

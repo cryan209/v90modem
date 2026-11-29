@@ -61,6 +61,12 @@
    about 3.2 rms.  21 taps spans seven symbols and is still well determined
    by B1's 128 symbols (42 unknowns, 256 equations). */
 #define V34_V90_T3_FSE_TAPS                 21
+/* The FSE's length is per call (v90_t3_fse_taps), up to this.  At 3429 baud
+   (V.90 6.2, opt-in) 21 taps capped the D-Modem Broadcom row's upstream at
+   27.5 dB and 41 taps reach 35.7 dB on the same tap; the band runs to within
+   155 Hz of the bearer's 4 kHz Nyquist and seven symbols cannot equalise its
+   edges.  3000/3200 keep 21 unless V90_T3_FSE_TAPS says otherwise. */
+#define V34_V90_T3_FSE_TAPS_MAX             41
 /* Retain the B1 waveform until the CP-bitstream E detector catches up
    (V.90 9.4.2.4-.5). The SmartLink corpus needed only ~5100 T/3 samples,
    but the direct Apple pair (2026-10-17) detected E over six seconds late:
@@ -1664,7 +1670,7 @@ typedef struct
         bookkeeping to notice that it no longer is.  B1 is long gone by the
         time a filter walks off, so without this there is nothing to go back
         to. */
-    complexf_t v90_t3_fse_good[V34_V90_T3_FSE_TAPS];
+    complexf_t v90_t3_fse_good[V34_V90_T3_FSE_TAPS_MAX];
     bool v90_t3_fse_good_valid;
     int v90_t3_fse_good_age;
     int v90_t3_fse_bad_run;
@@ -1732,7 +1738,7 @@ typedef struct
     /*! \brief Best acquisition seen so far while holding out for a good one,
         so that running out of retries settles for the best window rather than
         whichever one happened to be last. */
-    complexf_t v90_t3_acq_best_coeff[V34_V90_T3_FSE_TAPS];
+    complexf_t v90_t3_acq_best_coeff[V34_V90_T3_FSE_TAPS_MAX];
     float v90_t3_acq_best_rel;
     float v90_t3_acq_best_dist;
     float v90_t3_acq_best_match;
@@ -1895,11 +1901,11 @@ typedef struct
     double v90_t3_cma_run_p4;
     int v90_t3_cma_run_n;
     int64_t v90_t3_srch_blind_first;
-    complexf_t v90_t3_srch_blind_coeff[V34_V90_T3_FSE_TAPS];
+    complexf_t v90_t3_srch_blind_coeff[V34_V90_T3_FSE_TAPS_MAX];
     int64_t v90_t3_srch_step_at;
     int64_t v90_t3_srch_start;
     int64_t v90_t3_srch_end;
-    complexf_t v90_t3_srch_coeff[V34_V90_T3_FSE_TAPS];
+    complexf_t v90_t3_srch_coeff[V34_V90_T3_FSE_TAPS_MAX];
     float v90_t3_srch_match;
     float v90_t3_srch_coarse;
     int64_t v90_t3_srch_first;
@@ -2111,8 +2117,8 @@ typedef struct
        in a fixed-point build; see port/v34_fixed.h for the formats and the
        measurements behind them. */
     v34_fx_complex_t v90_t3_raw_fx[V34_V90_T3_RAW_SIZE];
-    v34_fx_complex_t v90_t3_fse_fx[V34_V90_T3_FSE_TAPS];
-    v34_fx_acc_t v90_t3_fse_acc[V34_V90_T3_FSE_TAPS];
+    v34_fx_complex_t v90_t3_fse_fx[V34_V90_T3_FSE_TAPS_MAX];
+    v34_fx_acc_t v90_t3_fse_acc[V34_V90_T3_FSE_TAPS_MAX];
     int v90_t3_fx_primed;
     int v90_t3_fx_rshift;
     /* Front end: incremental phase instead of recomputing -2*pi*fc*n/rate in
@@ -2124,7 +2130,9 @@ typedef struct
     complexf_t v90_t3_raw[V34_V90_T3_RAW_SIZE];
     complexf_t v90_t3_matched[V34_V90_T3_RAW_SIZE];
     int64_t v90_t3_raw_count;
-    complexf_t v90_t3_fse[V34_V90_T3_FSE_TAPS];
+    complexf_t v90_t3_fse[V34_V90_T3_FSE_TAPS_MAX];
+    /* Taps in use this call (V34_V90_T3_FSE_TAPS_MAX above). */
+    int v90_t3_fse_taps;
     bool v90_t3_fse_conjugate;
     int64_t v90_t3_next_symbol;
     int64_t v90_t3_publish_symbol;

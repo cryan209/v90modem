@@ -108,31 +108,42 @@ modem keeps 3200 and runs 31200.
 
 **D-Modem rows** (CT 128, knob on, our side only):
 
-| row | upstream chosen | upstream rate | data |
-|---|---|---|---|
-| agere_v90_ulaw | 3429 | 24000 | exact |
-| agere_v92_ulaw (runs V.90) | 3429 | 24000 | exact |
-| broadcom_v90_ulaw | 3429 | 24000 | exact |
-| broadcom_v92_ulaw | PCM (V.92) | -- | exact |
-| hsf_v90_ulaw | 3429, then retrain to 3200 and V.34 fallback | -- | exact |
-| hsf_v92_* | V.92, then V.90 3200 and V.34 fallback | -- | 6 of 8 exact |
+| row | upstream chosen | upstream rate | our 4-point SNR | data |
+|---|---|---|---|---|
+| agere_v90_ulaw | 3429 | 33600 | 37.2 dB | exact |
+| agere_v92_ulaw (runs V.90) | 3429 | 33600 | 37.0 dB | exact |
+| broadcom_v90_ulaw | 3429 | 33600 | 36.9 dB | exact |
+| broadcom_v92_ulaw | PCM (V.92) | -- | -- | exact |
+| hsf_v90_ulaw | 3429, then retrain to 3200 and V.34 fallback | -- | -- | exact |
+| hsf_v92_* | V.92, then V.90 3200 and V.34 fallback | -- | -- | 6 of 8 exact |
 
-**So it is not a rate gain yet on this line.** With the knob off, Agere and
-Broadcom run a 3200 upstream at 28800: our 4-point SNR is 33.9-34.0 dB. At
-3429 the same rows read 28.8-28.9 dB and get 24000. D-Modem's own `half_open8`
-on the same rows gets Agere 24000 and Broadcom 33600, both at 3429, and its L2
-probe reads 36.4 dB at 3429. Forced rates against Broadcom at 3429
-(`ME_V90_UPSTREAM_NO_SNR_CAP=1`) give these results:
-- 26400 is exact.
-- At 28800, B1 is acquired (99.9%) but the data fails.
-- At 33600, B1 is never acquired.
+With the knob off the same Agere and Broadcom rows run a 3200 upstream at 28800
+(4-point SNR 33.9-34.3 dB), so 3429 is now a rate gain of two steps on them.
+D-Modem's own `half_open8` gets Agere 24000 and Broadcom 33600 at 3429.
 
-So the SNR cap's 24000 is one step under what decodes. The 5 dB we lose at
-3429, and D-Modem does not, is in our receiver or in what our INFO1d asks the
-peer to send (the 3429 row's pre-emphasis comes from our L2 probe). The 3429
-band reaches 39-3879 Hz, wider than 3200's, and `NET_LOOP=0.45` is a real loop.
-That is the next thing to look at before 3429 can be a default. A live A/B on
-v90ras is also still owed (see the scope note above).
+**The first version ran these rows at 24000, and the cap was ours: the T/3
+FSE was too short for the 3429 band.** Its 4-point SNR read 28.8-28.9 dB at
+3429 against 33.9-34.3 dB at 3200, while our L2 probe read the line the same
+at both (35.4 against 35.5 dB). Our rate selection was not the cap: INFO1d's
+3429 row, `v90_upstream_baud_max_bps()` (33600) and the SNR-to-rate rule
+(`me_v90_upstream_rate_for_snr()`, bits scale with baud/2400) all allow 33600
+at the SNR the line has. Replaying the Broadcom row's tap
+(`v90_upstream_replay`, one variable per build) gave these data-mode receive
+SNRs at 3429:
+- base (63-tap Hilbert, 33-tap resampler, 21-tap FSE): 27.5 dB
+- 65-tap resampler: 27.5 dB
+- 127-tap Hilbert: 28.1 dB
+- 41-tap FSE: 35.7 dB
+
+The 3429 band (1959 Hz carrier) reaches about 74-3845 Hz, within 155 Hz of
+the bearer's 4 kHz Nyquist, and seven symbols of taps cannot equalise those
+edges. The FSE length is now per call (`v90_t3_fse_taps`, at most
+`V34_V90_T3_FSE_TAPS_MAX` = 41). 3429 takes 41, and 3000/3200 keep 21. The
+3200 row's tap replays byte-identically at 21 taps (32.6 dB).
+
+The same 41 taps read 37.0 dB on the 3200 row's tap, against 32.6 dB at 21.
+That would be a rate gain at 3200 too, but it has never run live, so it stays
+behind `V90_T3_FSE_TAPS=41` until an A/B.
 
 **Knob off:** the full 27-row matrix gave 25 of 27 in one sweep. The two misses
 were `hsf_v92_ulaw` and `we_broadcom_v34_ulaw`, and the sweep ran alongside

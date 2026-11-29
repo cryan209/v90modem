@@ -877,6 +877,11 @@ int v34_rx_descramble(v34_rx_state_t *s, int in_bit)
 }
 /*- End of function --------------------------------------------------------*/
 
+/* Taps the T/3 FSE uses this call (v90_t3_fse_taps_for()); 0 in a state
+   the T/3 start never set up reads as the default. */
+#define V90_T3_FSE_N(s) \
+    ((s)->v90_t3_fse_taps > 0  ?  (s)->v90_t3_fse_taps  :  V34_V90_T3_FSE_TAPS)
+
 static void v34_reset_rx_data_frame_state(v34_rx_state_t *s, int super_frame);
 static void v34_rx_arm_v0_acquisition(v34_rx_state_t *s);
 static bool v34_rx_v90_v0_seed_enabled(void);
@@ -1964,7 +1969,7 @@ static void v90_t3_blind_recover(v34_rx_state_t *s,
         v34_carrier_error_to_input(s->v90_t3_dump_phase,
                                     y->re, y->im, &input_y.re, &input_y.im);
     mu = V34_V90_T3_CMA_MU/energy;
-    for (int tap = 0;  tap < V34_V90_T3_FSE_TAPS;  tap++)
+    for (int tap = 0;  tap < V90_T3_FSE_N(s);  tap++)
     {
         complexf_t x = v90_t3_raw_get_frac(
             s, s->v90_t3_next_symbol - pre + tap, frac);
@@ -13412,15 +13417,16 @@ static void v90_t3_coarse_scores(v34_rx_state_t *s, int64_t first,
    error and power are summed over the positions used. */
 static bool v90_t3_fit_solve(v34_rx_state_t *s, int64_t first, bool conjugate,
                              const bool *skip,
-                             double solution[2*V34_V90_T3_FSE_TAPS],
+                             double solution[2*V34_V90_T3_FSE_TAPS_MAX],
                              double resid[V34_V90_T3_B1_MAX_SYMBOLS],
                              double *error_out, double *power_out)
 {
-    enum { N = 2*V34_V90_T3_FSE_TAPS };
-    double matrix[N*N];
-    double rhs[N];
+    enum { NMAX = 2*V34_V90_T3_FSE_TAPS_MAX };
+    const int N = 2*V90_T3_FSE_N(s);
+    double *matrix;     /* 54 kB at 41 taps: not for a media thread's stack */
+    double rhs[NMAX];
     int train = s->v90_t3_b1_symbols;
-    int pre = V34_V90_T3_FSE_TAPS/2;
+    int pre = V90_T3_FSE_N(s)/2;
     double trace = 0.0;
     double error = 0.0;
     double power = 0.0;
@@ -13428,17 +13434,19 @@ static bool v90_t3_fit_solve(v34_rx_state_t *s, int64_t first, bool conjugate,
     int row;
     int column;
 
-    memset(matrix, 0, sizeof(matrix));
+    if ((matrix = (double *) calloc(N*N, sizeof(double))) == NULL)
+        return false;
+    /*endif*/
     memset(rhs, 0, sizeof(rhs));
     for (n = 0;  n < train;  n++)
     {
-        double fr[N];
-        double fi[N];
+        double fr[NMAX];
+        double fi[NMAX];
 
         if (skip  &&  skip[n])
             continue;
         /*endif*/
-        for (int tap = 0;  tap < V34_V90_T3_FSE_TAPS;  tap++)
+        for (int tap = 0;  tap < V90_T3_FSE_N(s);  tap++)
         {
             complexf_t x = v90_t3_raw_get(s, first + 3*n - pre + tap);
             if (conjugate)
@@ -13468,13 +13476,18 @@ static bool v90_t3_fit_solve(v34_rx_state_t *s, int64_t first, bool conjugate,
     for (row = 0;  row < N;  row++)
         matrix[row*N + row] += trace*1e-6;
     if (!v90_t3_solve(matrix, rhs, solution, N))
+    {
+        free(matrix);
         return false;
+    }
+    /*endif*/
+    free(matrix);
     for (n = 0;  n < s->v90_t3_b1_symbols;  n++)
     {
         double yr = 0.0;
         double yi = 0.0;
         double e;
-        for (int tap = 0;  tap < V34_V90_T3_FSE_TAPS;  tap++)
+        for (int tap = 0;  tap < V90_T3_FSE_N(s);  tap++)
         {
             complexf_t x = v90_t3_raw_get(s, first + 3*n - pre + tap);
             double ar = solution[2*tap];
@@ -13550,12 +13563,12 @@ static int v90_t3_b1_mismatch(const double *resid, int n, bool skip[])
 /* The winner's mismatched positions under its final filter, kept for the
    frame-end test and the carrier estimates (v90_t3_b1_skip). */
 static void v90_t3_b1_mark_mismatch(v34_rx_state_t *s,
-                                    const complexf_t w[V34_V90_T3_FSE_TAPS],
+                                    const complexf_t w[V34_V90_T3_FSE_TAPS_MAX],
                                     int64_t first,
                                     bool conjugate)
 {
     double resid[V34_V90_T3_B1_MAX_SYMBOLS];
-    int pre = V34_V90_T3_FSE_TAPS/2;
+    int pre = V90_T3_FSE_N(s)/2;
 
     for (int n = 0;  n < s->v90_t3_b1_symbols;  n++)
     {
@@ -13563,7 +13576,7 @@ static void v90_t3_b1_mark_mismatch(v34_rx_state_t *s,
         double dr;
         double di;
 
-        for (int tap = 0;  tap < V34_V90_T3_FSE_TAPS;  tap++)
+        for (int tap = 0;  tap < V90_T3_FSE_N(s);  tap++)
         {
             complexf_t x = v90_t3_raw_get(s, first + 3*n - pre + tap);
             complexf_t z;
@@ -13607,9 +13620,9 @@ static void v90_t3_b1_mark_mismatch(v34_rx_state_t *s,
 }
 
 static float v90_t3_fit(v34_rx_state_t *s, int64_t first, bool conjugate,
-                        complexf_t coeff[V34_V90_T3_FSE_TAPS])
+                        complexf_t coeff[V34_V90_T3_FSE_TAPS_MAX])
 {
-    double solution[2*V34_V90_T3_FSE_TAPS];
+    double solution[2*V34_V90_T3_FSE_TAPS_MAX];
     double resid[V34_V90_T3_B1_MAX_SYMBOLS];
     bool skip[V34_V90_T3_B1_MAX_SYMBOLS];
     double error;
@@ -13635,7 +13648,7 @@ static float v90_t3_fit(v34_rx_state_t *s, int64_t first, bool conjugate,
         memset(prev, 0, sizeof(prev));
         for (int pass = 0;  pass < 3;  pass++)
         {
-            double sol2[2*V34_V90_T3_FSE_TAPS];
+            double sol2[2*V34_V90_T3_FSE_TAPS_MAX];
             double resid2[V34_V90_T3_B1_MAX_SYMBOLS];
             double e2;
             double p2;
@@ -13660,7 +13673,7 @@ static float v90_t3_fit(v34_rx_state_t *s, int64_t first, bool conjugate,
     /*endif*/
     if (power <= 0.0 || error >= power)
         return 0.0f;
-    for (int tap = 0;  tap < V34_V90_T3_FSE_TAPS;  tap++)
+    for (int tap = 0;  tap < V90_T3_FSE_N(s);  tap++)
     {
         coeff[tap].re = (float)solution[2*tap];
         coeff[tap].im = (float)solution[2*tap + 1];
@@ -13737,7 +13750,7 @@ static int v90_t3_frac_lookahead(float frac)
 
 static float v90_t3_score_offset(v34_rx_state_t *s, float offset)
 {
-    int pre = V34_V90_T3_FSE_TAPS/2;
+    int pre = V90_T3_FSE_N(s)/2;
     float rot = v90_t3_offset_rotation(s, offset);
     float rot_cs = cosf(rot);
     float rot_sn = sinf(rot);
@@ -13767,13 +13780,13 @@ static float v90_t3_score_offset(v34_rx_state_t *s, float offset)
         /* A late candidate's newest symbols reach past what has been
            received; scoring them against zeros would count against the very
            offset that is right (see v90_t3_frac_lookahead()). */
-        if (at - pre + V34_V90_T3_FSE_TAPS + v90_t3_frac_lookahead(sub)
+        if (at - pre + V90_T3_FSE_N(s) + v90_t3_frac_lookahead(sub)
                 > s->v90_t3_raw_count)
         {
             continue;
         }
         /*endif*/
-        for (int tap = 0;  tap < V34_V90_T3_FSE_TAPS;  tap++)
+        for (int tap = 0;  tap < V90_T3_FSE_N(s);  tap++)
         {
             complexf_t x = v90_t3_raw_get_frac(s, at - pre + tap, sub);
             complexf_t z;
@@ -14020,7 +14033,7 @@ static float v90_t3_slip_trigger_err(v34_rx_state_t *s)
 
 static void v90_t3_emit_ready(v34_rx_state_t *s)
 {
-    int pre = V34_V90_T3_FSE_TAPS/2;
+    int pre = V90_T3_FSE_N(s)/2;
     /* At most one symbol per call, and this is called once per T/3 sample, so
        the emitter runs at up to three times real time.  At acquisition B1 lies
        0.5-1 s back (the search needs that much wire after it), and draining
@@ -14034,7 +14047,7 @@ static void v90_t3_emit_ready(v34_rx_state_t *s)
 
     while (s->v90_t3_acquired
            && budget-- > 0
-           && s->v90_t3_next_symbol - pre + V34_V90_T3_FSE_TAPS
+           && s->v90_t3_next_symbol - pre + V90_T3_FSE_N(s)
                 + v90_t3_frac_lookahead(s->v90_t3_timing_enabled
                                             ? s->v90_t3_gardner.acc : 0.0f)
                 <= s->v90_t3_raw_count)
@@ -14049,7 +14062,7 @@ static void v90_t3_emit_ready(v34_rx_state_t *s)
            including why a Q1.30 accumulator does not stall but instead tracks
            its own quantisation noise and settles at 0.666 from the lattice. */
         {
-            v34_fx_complex_t xr[V34_V90_T3_FSE_TAPS];
+            v34_fx_complex_t xr[V34_V90_T3_FSE_TAPS_MAX];
             v34_fx_complex_t zf;
             int32_t frac_q16 = (int32_t) (frac*65536.0f);
 
@@ -14099,18 +14112,18 @@ static void v90_t3_emit_ready(v34_rx_state_t *s)
                 }
                 /*endfor*/
 
-                for (int tap = 0;  tap < V34_V90_T3_FSE_TAPS;  tap++)
+                for (int tap = 0;  tap < V90_T3_FSE_N(s);  tap++)
                 {
                     s->v90_t3_fse_fx[tap].re = v34_fx_from_float(s->v90_t3_fse[tap].re, V34_FX_TAP_SHIFT);
                     s->v90_t3_fse_fx[tap].im = v34_fx_from_float(s->v90_t3_fse[tap].im, V34_FX_TAP_SHIFT);
                 }
                 /*endfor*/
-                v34_fx_lms_init(s->v90_t3_fse_acc, s->v90_t3_fse_fx, V34_V90_T3_FSE_TAPS);
+                v34_fx_lms_init(s->v90_t3_fse_acc, s->v90_t3_fse_fx, V90_T3_FSE_N(s));
                 s->v90_t3_fx_primed = 1;
             }
             /*endif*/
-            v34_fx_lms_taps(s->v90_t3_fse_fx, s->v90_t3_fse_acc, V34_V90_T3_FSE_TAPS);
-            for (int tap = 0;  tap < V34_V90_T3_FSE_TAPS;  tap++)
+            v34_fx_lms_taps(s->v90_t3_fse_fx, s->v90_t3_fse_acc, V90_T3_FSE_N(s));
+            for (int tap = 0;  tap < V90_T3_FSE_N(s);  tap++)
             {
                 xr[tap] = v34_fx_ring_get_frac(s->v90_t3_raw_fx,
                                                s->v90_t3_next_symbol - pre + tap,
@@ -14123,12 +14136,12 @@ static void v90_t3_emit_ready(v34_rx_state_t *s)
                 /*endif*/
             }
             /*endfor*/
-            zf = v34_fx_fse(s->v90_t3_fse_fx, xr, V34_V90_T3_FSE_TAPS);
+            zf = v34_fx_fse(s->v90_t3_fse_fx, xr, V90_T3_FSE_N(s));
             y.re = v34_fx_to_float(zf.re, s->v90_t3_fx_rshift);
             y.im = v34_fx_to_float(zf.im, s->v90_t3_fx_rshift);
         }
 #else
-        for (int tap = 0;  tap < V34_V90_T3_FSE_TAPS;  tap++)
+        for (int tap = 0;  tap < V90_T3_FSE_N(s);  tap++)
         {
             complexf_t x = v90_t3_raw_get_frac(
                 s, s->v90_t3_next_symbol - pre + tap, frac);
@@ -14174,7 +14187,7 @@ static void v90_t3_emit_ready(v34_rx_state_t *s)
                         (int64_t) s->v90_t3_raw_count,
                         (int64_t) s->qam_sample_time,
                         (double) y.re, (double) y.im);
-                for (int tap = 0;  tap < V34_V90_T3_FSE_TAPS;  tap++)
+                for (int tap = 0;  tap < V90_T3_FSE_N(s);  tap++)
                 {
                     complexf_t x = v90_t3_raw_get_frac(
                         s, s->v90_t3_next_symbol - pre + tap, frac);
@@ -14202,7 +14215,7 @@ static void v90_t3_emit_ready(v34_rx_state_t *s)
            what a spinning constellation does not give. */
         {
             int64_t w0 = s->v90_t3_next_symbol - pre - 2;
-            int64_t w1 = s->v90_t3_next_symbol - pre + V34_V90_T3_FSE_TAPS + 1;
+            int64_t w1 = s->v90_t3_next_symbol - pre + V90_T3_FSE_N(s) + 1;
 
             s->v90_t3_sym_erased = (w1 >= s->v90_t3_erase_from
                                     &&  w0 <= s->v90_t3_erase_to);
@@ -14473,7 +14486,7 @@ static void v90_t3_emit_ready(v34_rx_state_t *s)
             }
             /*endif*/
 
-            for (int tap = 0;  tap < V34_V90_T3_FSE_TAPS;  tap++)
+            for (int tap = 0;  tap < V90_T3_FSE_N(s);  tap++)
             {
                 complexf_t x = v90_t3_raw_get_frac(
                     s, s->v90_t3_next_symbol - pre + tap, frac);
@@ -14530,10 +14543,10 @@ static void v90_t3_emit_ready(v34_rx_state_t *s)
                    mixing Q-formats through the divide is what silently
                    truncated every correction to zero in the first draft. */
                 {
-                    v34_fx_complex_t xr[V34_V90_T3_FSE_TAPS];
+                    v34_fx_complex_t xr[V34_V90_T3_FSE_TAPS_MAX];
                     int32_t frac_q16 = (int32_t) (frac*65536.0f);
 
-                    for (int tap = 0;  tap < V34_V90_T3_FSE_TAPS;  tap++)
+                    for (int tap = 0;  tap < V90_T3_FSE_N(s);  tap++)
                     {
                         xr[tap] = v34_fx_ring_get_frac(s->v90_t3_raw_fx,
                                                        s->v90_t3_next_symbol - pre + tap,
@@ -14546,13 +14559,13 @@ static void v90_t3_emit_ready(v34_rx_state_t *s)
                         /*endif*/
                     }
                     /*endfor*/
-                    v34_fx_lms_update(s->v90_t3_fse_acc, xr, V34_V90_T3_FSE_TAPS,
+                    v34_fx_lms_update(s->v90_t3_fse_acc, xr, V90_T3_FSE_N(s),
                                       v34_fx_from_float(e_re, s->v90_t3_fx_rshift),
                                       v34_fx_from_float(e_im, s->v90_t3_fx_rshift),
                                       v34_fx_from_float(s->v90_t3_dd_mu, V34_FX_TAP_SHIFT),
                                       (int64_t) energy, s->v90_t3_fx_rshift);
-                    v34_fx_lms_taps(s->v90_t3_fse_fx, s->v90_t3_fse_acc, V34_V90_T3_FSE_TAPS);
-                    for (int tap = 0;  tap < V34_V90_T3_FSE_TAPS;  tap++)
+                    v34_fx_lms_taps(s->v90_t3_fse_fx, s->v90_t3_fse_acc, V90_T3_FSE_N(s));
+                    for (int tap = 0;  tap < V90_T3_FSE_N(s);  tap++)
                     {
                         s->v90_t3_fse[tap].re = v34_fx_to_float(s->v90_t3_fse_fx[tap].re, V34_FX_TAP_SHIFT);
                         s->v90_t3_fse[tap].im = v34_fx_to_float(s->v90_t3_fse_fx[tap].im, V34_FX_TAP_SHIFT);
@@ -14562,7 +14575,7 @@ static void v90_t3_emit_ready(v34_rx_state_t *s)
 #else
                 float mu = s->v90_t3_dd_mu/energy;
 
-                for (int tap = 0;  tap < V34_V90_T3_FSE_TAPS;  tap++)
+                for (int tap = 0;  tap < V90_T3_FSE_N(s);  tap++)
                 {
                     complexf_t x = v90_t3_raw_get_frac(
                         s, s->v90_t3_next_symbol - pre + tap, frac);
@@ -14837,7 +14850,7 @@ v90_t3_timing:
                signal. */
             complexf_t mid = {0.0f, 0.0f};
 
-            for (int tap = 0;  tap < V34_V90_T3_FSE_TAPS;  tap++)
+            for (int tap = 0;  tap < V90_T3_FSE_N(s);  tap++)
             {
                 complexf_t x = v90_t3_raw_get_frac(
                     s, s->v90_t3_next_symbol - pre + tap - 2,
@@ -14966,7 +14979,7 @@ static void v34_reset_rx_data_frame_state(v34_rx_state_t *s, int super_frame)
 static float v90_t3_acquire_pass(v34_rx_state_t *s,
                                  int64_t search_start,
                                  int64_t search_end,
-                                 complexf_t best_coeff[V34_V90_T3_FSE_TAPS],
+                                 complexf_t best_coeff[V34_V90_T3_FSE_TAPS_MAX],
                                  int64_t *best_first_out,
                                  bool *best_conjugate_out,
                                  float *coarse_out,
@@ -14977,7 +14990,7 @@ static float v90_t3_acquire_pass(v34_rx_state_t *s,
     int64_t first[KEEP] = {0};
     bool conjugate[KEEP] = {0};
     float best_match = 0.0f;
-    int pre = V34_V90_T3_FSE_TAPS/2;
+    int pre = V90_T3_FSE_N(s)/2;
     double target_power = 0.0;
 
     /* V.34 10.1.3.1: this B1 template is fixed for the entire scan.
@@ -15055,7 +15068,7 @@ static float v90_t3_acquire_pass(v34_rx_state_t *s,
     }
     for (int k = 0;  k < KEEP;  k++)
     {
-        complexf_t candidate[V34_V90_T3_FSE_TAPS];
+        complexf_t candidate[V34_V90_T3_FSE_TAPS_MAX];
         float match = v90_t3_fit(s, first[k], conjugate[k], candidate);
         if (match > best_match)
         {
@@ -15063,7 +15076,7 @@ static float v90_t3_acquire_pass(v34_rx_state_t *s,
             *best_first_out = first[k];
             *best_conjugate_out = conjugate[k];
             memcpy(best_coeff, candidate,
-                   V34_V90_T3_FSE_TAPS*sizeof(complexf_t));
+                   V90_T3_FSE_N(s)*sizeof(complexf_t));
         }
     }
     *coarse_out = score[0];
@@ -15138,13 +15151,13 @@ static void v90_t3_acq_retry_or_abandon(v34_rx_state_t *s, const char *why,
 #endif
 /* The fractionally spaced filter's output at raw index c, through taps w. */
 static complexf_t v90_t3_fse_at(const v34_rx_state_t *s,
-                                const complexf_t w[V34_V90_T3_FSE_TAPS],
+                                const complexf_t w[V34_V90_T3_FSE_TAPS_MAX],
                                 int64_t c)
 {
-    int pre = V34_V90_T3_FSE_TAPS/2;
+    int pre = V90_T3_FSE_N(s)/2;
     complexf_t y = {0.0f, 0.0f};
 
-    for (int tap = 0;  tap < V34_V90_T3_FSE_TAPS;  tap++)
+    for (int tap = 0;  tap < V90_T3_FSE_N(s);  tap++)
     {
         complexf_t x = v90_t3_raw_get(s, c - pre + tap);
         complexf_t z = complex_mulf(&w[tap], &x);
@@ -15174,15 +15187,16 @@ static float v90_t3_4point_err(complexf_t y)
 static float v90_t3_train_4point(v34_rx_state_t *s,
                                  int64_t base,
                                  int64_t end,
-                                 complexf_t w_out[V34_V90_T3_FSE_TAPS],
+                                 complexf_t w_out[V34_V90_T3_FSE_TAPS_MAX],
                                  int *phase_out)
 {
-    enum { N = 2*V34_V90_T3_FSE_TAPS };
-    int pre = V34_V90_T3_FSE_TAPS/2;
+    enum { NMAX = 2*V34_V90_T3_FSE_TAPS_MAX };
+    const int N = 2*V90_T3_FSE_N(s);
+    int pre = V90_T3_FSE_N(s)/2;
     double norm = 0.0;
     float best_err = 1.0e9f;
     int best_phase = -1;
-    complexf_t w[V34_V90_T3_FSE_TAPS];
+    complexf_t w[V34_V90_T3_FSE_TAPS_MAX];
 
     if ((end - base)/3 < 200)
         return 1.0e9f;
@@ -15206,13 +15220,13 @@ static float v90_t3_train_4point(v34_rx_state_t *s,
         {
             for (int64_t c = base + phase;  c + 3 < end;  c += 3)
             {
-                complexf_t x[V34_V90_T3_FSE_TAPS];
+                complexf_t x[V34_V90_T3_FSE_TAPS_MAX];
                 complexf_t y = {0.0f, 0.0f};
                 complexf_t e;
                 double energy = 0.0;
                 float mu;
 
-                for (int tap = 0;  tap < V34_V90_T3_FSE_TAPS;  tap++)
+                for (int tap = 0;  tap < V90_T3_FSE_N(s);  tap++)
                 {
                     complexf_t z;
 
@@ -15239,7 +15253,7 @@ static float v90_t3_train_4point(v34_rx_state_t *s,
                     }
                 }
                 mu = (energy > 0.0) ? (float) (0.04/energy) : 0.0f;
-                for (int tap = 0;  tap < V34_V90_T3_FSE_TAPS;  tap++)
+                for (int tap = 0;  tap < V90_T3_FSE_N(s);  tap++)
                 {
                     w[tap].re -= mu*(e.re*x[tap].re + e.im*x[tap].im);
                     w[tap].im -= mu*(e.im*x[tap].re - e.re*x[tap].im);
@@ -15262,24 +15276,30 @@ static float v90_t3_train_4point(v34_rx_state_t *s,
        between a 31200 bit/s lattice the decision-directed loop can hold and
        one it cannot. */
     {
-        double matrix[N*N];
-        double rhs[N];
-        double solution[N];
+        /* 54 kB at 41 taps: not for a media thread's stack */
+        double *matrix = (double *) calloc(N*N, sizeof(double));
+        double rhs[NMAX];
+        double solution[NMAX];
         double trace = 0.0;
         double err = 0.0;
         int counted = 0;
 
-        memset(matrix, 0, sizeof(matrix));
+        if (matrix == NULL)
+        {
+            *phase_out = best_phase;
+            return best_err;
+        }
+        /*endif*/
         memset(rhs, 0, sizeof(rhs));
         for (int64_t c = base + best_phase;  c + 3 < end;  c += 3)
         {
-            double fr[N];
-            double fi[N];
+            double fr[NMAX];
+            double fi[NMAX];
             complexf_t y = v90_t3_fse_at(s, w_out, c);
             double dr = (y.re >= 0.0f) ? 0.70710678 : -0.70710678;
             double di = (y.im >= 0.0f) ? 0.70710678 : -0.70710678;
 
-            for (int tap = 0;  tap < V34_V90_T3_FSE_TAPS;  tap++)
+            for (int tap = 0;  tap < V90_T3_FSE_N(s);  tap++)
             {
                 complexf_t x = v90_t3_raw_get(s, c - pre + tap);
 
@@ -15301,9 +15321,9 @@ static float v90_t3_train_4point(v34_rx_state_t *s,
             matrix[row*N + row] += trace*1e-7;
         if (v90_t3_solve(matrix, rhs, solution, N))
         {
-            complexf_t w_ls[V34_V90_T3_FSE_TAPS];
+            complexf_t w_ls[V34_V90_T3_FSE_TAPS_MAX];
 
-            for (int tap = 0;  tap < V34_V90_T3_FSE_TAPS;  tap++)
+            for (int tap = 0;  tap < V90_T3_FSE_N(s);  tap++)
             {
                 w_ls[tap].re = (float) solution[2*tap];
                 w_ls[tap].im = (float) solution[2*tap + 1];
@@ -15316,9 +15336,10 @@ static float v90_t3_train_4point(v34_rx_state_t *s,
             if (counted > 0  &&  err/counted < best_err)
             {
                 best_err = (float) (err/counted);
-                memcpy(w_out, w_ls, sizeof(w_ls));
+                memcpy(w_out, w_ls, V90_T3_FSE_N(s)*sizeof(w_ls[0]));
             }
         }
+        free(matrix);
     }
     *phase_out = best_phase;
     return best_err;
@@ -15329,7 +15350,7 @@ static float v90_t3_train_4point(v34_rx_state_t *s,
    w: the one before a run of three off it (error above threshold), after at
    least a hundred on it.  -1 if the scan never leaves it. */
 static int64_t v90_t3_4point_end(const v34_rx_state_t *s,
-                                 const complexf_t w[V34_V90_T3_FSE_TAPS],
+                                 const complexf_t w[V34_V90_T3_FSE_TAPS_MAX],
                                  int64_t c0,
                                  int64_t limit,
                                  float threshold)
@@ -15408,11 +15429,11 @@ static bool b1_template_skip_cma;
    s->v90_t3_b1_seed set to the state if it is 0.95 or better and cleared
    otherwise. */
 static float v90_t3_carried_b1(v34_rx_state_t *s,
-                               const complexf_t w[V34_V90_T3_FSE_TAPS],
+                               const complexf_t w[V34_V90_T3_FSE_TAPS_MAX],
                                int64_t qend,
                                int scrambler_tap,
                                int trellis,
-                               complexf_t coeff[V34_V90_T3_FSE_TAPS],
+                               complexf_t coeff[V34_V90_T3_FSE_TAPS_MAX],
                                int64_t *first_out,
                                bool *conjugate_out,
                                int *initial_state_out)
@@ -15429,7 +15450,7 @@ static float v90_t3_carried_b1(v34_rx_state_t *s,
     int64_t lo = qend + V34_V90_T3_RRC_TAPS/2 - 3*BEFORE;
     int64_t hi = qend + V34_V90_T3_RRC_TAPS/2 + 3*AFTER;
 
-    if (qend - 3*(EARLY + N) < V34_V90_T3_FSE_TAPS
+    if (qend - 3*(EARLY + N) < V90_T3_FSE_N(s)
         ||  hi + 3*s->v90_t3_b1_symbols > s->v90_t3_raw_count)
         return 0.0f;
     /*endif*/
@@ -15595,12 +15616,12 @@ enum { V90_T3_BLIND_BACK = 3200 };
 
 static bool v90_t3_4point_fixed_fit_only(void);
 static float v90_t3_4point_err_tracked(v34_rx_state_t *s,
-                                       const complexf_t w[V34_V90_T3_FSE_TAPS],
+                                       const complexf_t w[V34_V90_T3_FSE_TAPS_MAX],
                                        int64_t base,
                                        int64_t end,
                                        int phase,
                                        int64_t at,
-                                       complexf_t w_at[V34_V90_T3_FSE_TAPS]);
+                                       complexf_t w_at[V34_V90_T3_FSE_TAPS_MAX]);
 
 /* How far forward the end of the 4-point signal is looked for.  After an E
    the anchor IS (about) that end, so a little way past it.  A search
@@ -15611,7 +15632,7 @@ static float v90_t3_4point_err_tracked(v34_rx_state_t *s,
 static int64_t v90_t3_blind_limit(const v34_rx_state_t *s, int lookahead)
 {
     if (s->v90_t3_blind_wide)
-        return s->v90_t3_raw_count - V34_V90_T3_FSE_TAPS;
+        return s->v90_t3_raw_count - V90_T3_FSE_N(s);
     /*endif*/
     return s->v90_t3_e_anchor + lookahead;
 }
@@ -15623,12 +15644,12 @@ static int64_t v90_t3_blind_limit(const v34_rx_state_t *s, int lookahead)
 static int64_t v90_t3_blind_locate(v34_rx_state_t *s)
 {
     enum { TRAIN = V90_T3_BLIND_TRAIN, LOOKAHEAD = V90_T3_BLIND_LOOKAHEAD };
-    int pre = V34_V90_T3_FSE_TAPS/2;
+    int pre = V90_T3_FSE_N(s)/2;
     int64_t oldest = s->v90_t3_raw_count - V34_V90_T3_RAW_SIZE + pre + 4;
     int64_t limit = v90_t3_blind_limit(s, 3*LOOKAHEAD);
     int64_t base;
     int64_t end;
-    complexf_t w[V34_V90_T3_FSE_TAPS];
+    complexf_t w[V34_V90_T3_FSE_TAPS_MAX];
     int phase = 0;
     float err;
 
@@ -15687,16 +15708,16 @@ static int64_t v90_t3_blind_locate(v34_rx_state_t *s)
 
 static int64_t v90_t3_blind_acquire(v34_rx_state_t *s,
                                     int64_t qend,
-                                    complexf_t coeff[V34_V90_T3_FSE_TAPS])
+                                    complexf_t coeff[V34_V90_T3_FSE_TAPS_MAX])
 {
     enum { TRAIN = V90_T3_BLIND_TRAIN, LOOKAHEAD = V90_T3_BLIND_LOOKAHEAD };
-    int pre = V34_V90_T3_FSE_TAPS/2;
+    int pre = V90_T3_FSE_N(s)/2;
     int64_t oldest = s->v90_t3_raw_count - V34_V90_T3_RAW_SIZE + pre + 4;
     int64_t limit = v90_t3_blind_limit(s, 3*LOOKAHEAD);
     int64_t base;
     int64_t end;
     int64_t first = -1;
-    complexf_t w[V34_V90_T3_FSE_TAPS];
+    complexf_t w[V34_V90_T3_FSE_TAPS_MAX];
     int phase = 0;
     float err;
     double target_power = 0.0;
@@ -15755,7 +15776,7 @@ static int64_t v90_t3_blind_acquire(v34_rx_state_t *s,
        B1 is known exactly from the CP'/E just decided. */
     if (!V34_DIAG_GETENV("ME_V90_T3_NO_CARRIED_B1"))
     {
-        complexf_t carried_coeff[V34_V90_T3_FSE_TAPS];
+        complexf_t carried_coeff[V34_V90_T3_FSE_TAPS_MAX];
         int64_t carried_first = 0;
         bool carried_conjugate = false;
         int carried_state = 0;
@@ -15802,7 +15823,7 @@ static int64_t v90_t3_blind_acquire(v34_rx_state_t *s,
     s->v90_t3_blind_dphi = 0.0f;
     if (!v90_t3_4point_fixed_fit_only())
     {
-        complexf_t w_b1[V34_V90_T3_FSE_TAPS];
+        complexf_t w_b1[V34_V90_T3_FSE_TAPS_MAX];
         float tracked = v90_t3_4point_err_tracked(s, w, base, end, phase,
                                                   first, w_b1);
 
@@ -15889,7 +15910,7 @@ static int64_t v90_t3_blind_acquire(v34_rx_state_t *s,
         target_power /= p;
     }
     scale = (float) sqrt(target_power);
-    for (int tap = 0;  tap < V34_V90_T3_FSE_TAPS;  tap++)
+    for (int tap = 0;  tap < V90_T3_FSE_N(s);  tap++)
     {
         coeff[tap].re = w[tap].re*scale;
         coeff[tap].im = w[tap].im*scale;
@@ -15944,7 +15965,7 @@ static int v90_t3_blind_validates(v34_rx_state_t *s)
         float tr;
         float ti;
 
-        if (at - V34_V90_T3_FSE_TAPS/2 + V34_V90_T3_FSE_TAPS > s->v90_t3_raw_count)
+        if (at - V90_T3_FSE_N(s)/2 + V90_T3_FSE_N(s) > s->v90_t3_raw_count)
             return -1;
         /*endif*/
         y = v90_t3_fse_at(s, s->v90_t3_srch_blind_coeff, at);
@@ -15974,11 +15995,11 @@ static int v90_t3_blind_validates(v34_rx_state_t *s)
    its two halves.  0 when it cannot be measured or looks wrapped.
    ME_V90_B1_VALIDATE_FIXED=1 returns 0 (the validation as it was). */
 static float v90_t3_b1_carrier_rate(const v34_rx_state_t *s,
-                                    const complexf_t w[V34_V90_T3_FSE_TAPS],
+                                    const complexf_t w[V34_V90_T3_FSE_TAPS_MAX],
                                     int64_t first,
                                     bool conjugate)
 {
-    int pre = V34_V90_T3_FSE_TAPS/2;
+    int pre = V90_T3_FSE_N(s)/2;
     int n = s->v90_t3_b1_symbols;
     int half = n/2;
     complexf_t c0 = {0.0f, 0.0f};
@@ -15995,13 +16016,13 @@ static float v90_t3_b1_carrier_rate(const v34_rx_state_t *s,
         complexf_t e = s->v90_t3_b1[m];
         complexf_t *acc = (m < half)  ?  &c0  :  &c1;
 
-        if (at - pre + V34_V90_T3_FSE_TAPS > s->v90_t3_raw_count)
+        if (at - pre + V90_T3_FSE_N(s) > s->v90_t3_raw_count)
             return 0.0f;
         /*endif*/
         if (s->v90_t3_b1_skip[m])
             continue;
         /*endif*/
-        for (int tap = 0;  tap < V34_V90_T3_FSE_TAPS;  tap++)
+        for (int tap = 0;  tap < V90_T3_FSE_N(s);  tap++)
         {
             complexf_t x = v90_t3_raw_get(s, at - pre + tap);
             complexf_t z;
@@ -16155,7 +16176,7 @@ static void v90_t3_try_acquire(v34_rx_state_t *s)
     int64_t search_start;
     int64_t search_end;
     bool prelude;
-    complexf_t best_coeff[V34_V90_T3_FSE_TAPS];
+    complexf_t best_coeff[V34_V90_T3_FSE_TAPS_MAX];
     float best_match = 0.0f;
     float best_coarse = 0.0f;
     int64_t best_first = 0;
@@ -16186,8 +16207,8 @@ static void v90_t3_try_acquire(v34_rx_state_t *s)
         goto search;
     /*endif*/
     search_start = s->v90_t3_e_anchor - SEARCH_BACK;
-    if (search_start < V34_V90_T3_FSE_TAPS/2 + V34_V90_T3_RRC_TAPS/2)
-        search_start = V34_V90_T3_FSE_TAPS/2 + V34_V90_T3_RRC_TAPS/2;
+    if (search_start < V90_T3_FSE_N(s)/2 + V34_V90_T3_RRC_TAPS/2)
+        search_start = V90_T3_FSE_N(s)/2 + V34_V90_T3_RRC_TAPS/2;
     /*endif*/
     search_end = s->v90_t3_e_anchor + V90_T3_SEARCH_FORWARD;
     prelude = false;
@@ -16222,7 +16243,7 @@ static void v90_t3_try_acquire(v34_rx_state_t *s)
         || s->v90_t3_e_anchor < 0
         || search_end <= search_start
         || s->v90_t3_raw_count < search_end
-             + 3*s->v90_t3_b1_symbols + V34_V90_T3_FSE_TAPS)
+             + 3*s->v90_t3_b1_symbols + V90_T3_FSE_N(s))
     {
         V34_RX_LOG(s->logging, SPAN_LOG_FLOW,
                  "Rx - V.90 T/3 B1 search held: acquired=%d attempted=%d "
@@ -16238,10 +16259,10 @@ static void v90_t3_try_acquire(v34_rx_state_t *s)
     /* Never search past what the ring still holds. */
     if (search_start
           < s->v90_t3_raw_count - V34_V90_T3_RAW_SIZE
-              + 3*s->v90_t3_b1_symbols + V34_V90_T3_FSE_TAPS + 8)
+              + 3*s->v90_t3_b1_symbols + V90_T3_FSE_N(s) + 8)
     {
         search_start = s->v90_t3_raw_count - V34_V90_T3_RAW_SIZE
-                     + 3*s->v90_t3_b1_symbols + V34_V90_T3_FSE_TAPS + 8;
+                     + 3*s->v90_t3_b1_symbols + V90_T3_FSE_N(s) + 8;
     }
     /*endif*/
     s->v90_t3_acquisition_attempted = true;
@@ -16391,7 +16412,7 @@ search:
                 v34_set_working_parameters(&s->parms, s->baud_rate, s->bit_rate, sh != 0);
             /*endif*/
             {
-                complexf_t coeff[V34_V90_T3_FSE_TAPS];
+                complexf_t coeff[V34_V90_T3_FSE_TAPS_MAX];
                 int64_t first = 0;
                 bool conjugate = false;
                 float coarse = 0.0f;
@@ -16448,7 +16469,7 @@ search:
             && s->v90_t3_srch_step < steps + states - 1)
         {
             int initial = s->v90_t3_srch_step - steps + 1;
-            complexf_t coeff[V34_V90_T3_FSE_TAPS];
+            complexf_t coeff[V34_V90_T3_FSE_TAPS_MAX];
             int64_t first = 0;
             bool conjugate = false;
             float coarse = 0.0f;
@@ -16554,7 +16575,7 @@ search:
         && s->v90_t3_raw_count
                < best_first + 3*(s->v90_t3_b1_symbols
                                  + V34_V90_T3_VALIDATE_SYMBOLS/2 - 1)
-                            + V34_V90_T3_FSE_TAPS - V34_V90_T3_FSE_TAPS/2)
+                            + V90_T3_FSE_N(s) - V90_T3_FSE_N(s)/2)
         return;
     /*endif*/
     s->v90_t3_srch_running = false;
@@ -16641,7 +16662,7 @@ search:
        is the right one. */
     {
         int64_t after = best_first + 3*s->v90_t3_b1_symbols;
-        int pre = V34_V90_T3_FSE_TAPS/2;
+        int pre = V90_T3_FSE_N(s)/2;
         double dist = 0.0;
         double power = 0.0;
         int counted = 0;
@@ -16672,10 +16693,10 @@ search:
             float t_re;
             float t_im;
 
-            if (at - pre + V34_V90_T3_FSE_TAPS > s->v90_t3_raw_count)
+            if (at - pre + V90_T3_FSE_N(s) > s->v90_t3_raw_count)
                 break;
             /*endif*/
-            for (int tap = 0;  tap < V34_V90_T3_FSE_TAPS;  tap++)
+            for (int tap = 0;  tap < V90_T3_FSE_N(s);  tap++)
             {
                 complexf_t x = v90_t3_raw_get(s, at - pre + tap);
                 complexf_t z;
@@ -17081,7 +17102,7 @@ commit:
                              V34_GARDNER_DEFAULT_BETA);
             {
                 int64_t oldest = s->v90_t3_raw_count - V34_V90_T3_RAW_SIZE
-                               + V34_V90_T3_FSE_TAPS;
+                               + V90_T3_FSE_N(s);
                 int64_t to = best_first - 3*16;
                 int64_t from = to - 14400;   /* 1.5 s */
 
@@ -17157,13 +17178,13 @@ commit:
     {
         char line[512];
         int len = 0;
-        int pre = V34_V90_T3_FSE_TAPS/2;
+        int pre = V90_T3_FSE_N(s)/2;
 
         for (int n = 0;  n < 6  &&  len < (int) sizeof(line) - 32;  n++)
         {
             complexf_t y = {0.0f, 0.0f};
 
-            for (int tap = 0;  tap < V34_V90_T3_FSE_TAPS;  tap++)
+            for (int tap = 0;  tap < V90_T3_FSE_N(s);  tap++)
             {
                 complexf_t x = v90_t3_raw_get(s, best_first + 3*n - pre + tap);
                 complexf_t z;
@@ -17203,7 +17224,7 @@ commit:
             complexf_t c0 = {0.0f, 0.0f};
             complexf_t c1 = {0.0f, 0.0f};
             int half = s->v90_t3_b1_symbols/2;
-            int pre = V34_V90_T3_FSE_TAPS/2;
+            int pre = V90_T3_FSE_N(s)/2;
 
             for (int n = 0;  n < s->v90_t3_b1_symbols;  n++)
             {
@@ -17214,7 +17235,7 @@ commit:
                 if (s->v90_t3_b1_skip[n])
                     continue;
                 /*endif*/
-                for (int tap = 0;  tap < V34_V90_T3_FSE_TAPS;  tap++)
+                for (int tap = 0;  tap < V90_T3_FSE_N(s);  tap++)
                 {
                     complexf_t x = v90_t3_raw_get(s, best_first + 3*n - pre + tap);
                     complexf_t z;
@@ -20811,25 +20832,27 @@ static bool v90_t3_4point_fixed_fit_only(void)
    is divided back out.  Returns the error, or a large value if there is no
    solution. */
 static float v90_t3_4point_err_tracked(v34_rx_state_t *s,
-                                       const complexf_t w[V34_V90_T3_FSE_TAPS],
+                                       const complexf_t w[V34_V90_T3_FSE_TAPS_MAX],
                                        int64_t base,
                                        int64_t end,
                                        int phase,
                                        int64_t at,
-                                       complexf_t w_at[V34_V90_T3_FSE_TAPS])
+                                       complexf_t w_at[V34_V90_T3_FSE_TAPS_MAX])
 {
-    enum { N1 = 2*V34_V90_T3_FSE_TAPS, N = 2*N1 };
-    double *matrix;     /* 56 kB: not for a media thread's stack */
-    double rhs[N];
-    double solution[N];
+    enum { NMAX = 4*V34_V90_T3_FSE_TAPS_MAX };
+    const int N1 = 2*V90_T3_FSE_N(s);
+    const int N = 2*N1;
+    double *matrix;     /* 56 kB at 21 taps: not for a media thread's stack */
+    double rhs[NMAX];
+    double solution[NMAX];
     double trace = 0.0;
     double err = 0.0;
-    int pre = V34_V90_T3_FSE_TAPS/2;
+    int pre = V90_T3_FSE_N(s)/2;
     int total = (int) ((end - 3 - (base + phase) + 2)/3);
     int counted = 0;
     int k;
 
-    if (total < 4*V34_V90_T3_FSE_TAPS)
+    if (total < 4*V90_T3_FSE_N(s))
         return 1.0e9f;
     /*endif*/
     if ((matrix = (double *) calloc(N*N, sizeof(double))) == NULL)
@@ -20841,14 +20864,14 @@ static float v90_t3_4point_err_tracked(v34_rx_state_t *s,
         k = 0;
         for (int64_t c = base + phase;  c + 3 < end;  c += 3, k++)
         {
-            double fr[N];
-            double fi[N];
+            double fr[NMAX];
+            double fi[NMAX];
             double tt = 2.0*k/(double) (total - 1) - 1.0;
             complexf_t y = v90_t3_fse_at(s, w, c);
             double dr = (y.re >= 0.0f)  ?  0.70710678  :  -0.70710678;
             double di = (y.im >= 0.0f)  ?  0.70710678  :  -0.70710678;
 
-            for (int tap = 0;  tap < V34_V90_T3_FSE_TAPS;  tap++)
+            for (int tap = 0;  tap < V90_T3_FSE_N(s);  tap++)
             {
                 complexf_t x = v90_t3_raw_get(s, c - pre + tap);
 
@@ -20921,7 +20944,7 @@ static float v90_t3_4point_err_tracked(v34_rx_state_t *s,
            same phase, usually just past the stretch). */
         double tt = 2.0*(double) ((at - (base + phase))/3)/(double) (total - 1) - 1.0;
 
-        for (int tap = 0;  tap < V34_V90_T3_FSE_TAPS;  tap++)
+        for (int tap = 0;  tap < V90_T3_FSE_N(s);  tap++)
         {
             w_at[tap].re = (float) (solution[2*tap] + tt*solution[N1 + 2*tap]);
             w_at[tap].im = (float) (solution[2*tap + 1] + tt*solution[N1 + 2*tap + 1]);
@@ -20935,8 +20958,8 @@ static float v90_t3_4point_err_tracked(v34_rx_state_t *s,
 
 SPAN_DECLARE(float) v34_v90_upstream_4point_snr(v34_state_t *s, int symbols)
 {
-    complexf_t w[V34_V90_T3_FSE_TAPS];
-    int pre = V34_V90_T3_FSE_TAPS/2;
+    complexf_t w[V34_V90_T3_FSE_TAPS_MAX];
+    int pre = V90_T3_FSE_N((&s->rx))/2;
     int phase = 0;
     int64_t oldest;
     int64_t base;
@@ -20944,7 +20967,7 @@ SPAN_DECLARE(float) v34_v90_upstream_4point_snr(v34_state_t *s, int symbols)
     float err;
     float best;
     int back;
-    complexf_t best_w[V34_V90_T3_FSE_TAPS];
+    complexf_t best_w[V34_V90_T3_FSE_TAPS_MAX];
     int64_t best_base = 0;
     int64_t best_end = 0;
     int best_phase = 0;
@@ -21783,6 +21806,35 @@ bool v34_rx_t2_data_path(const v34_rx_state_t *s)
     return !s->v90_mode  ||  !s->v90_t3_prepared;
 }
 
+/* The T/3 FSE's length for a call at this symbol rate.  The 3429 band
+   (V.34 Table 1: 1959 Hz carrier, 3429 baud) reaches to about 74 Hz and
+   3845 Hz, within 155 Hz of the 8 kHz bearer's Nyquist, and seven symbols of
+   taps do not equalise those edges: on the D-Modem Broadcom row's upstream
+   (2026-11-29 tap, v90_upstream_replay) 21 taps gave 27.5 dB and 41 taps
+   35.7 dB, against 35.4 dB from the L2 probe of the same line.  Only
+   3429 -- itself opt-in, ME_V90_UPSTREAM_3429 -- takes 41 by default.  The
+   same 41 taps read 37.0 dB against 32.6 dB on the 3200 row's tap, but
+   that is untested live, so 3000/3200 keep 21; V90_T3_FSE_TAPS=<odd 7..41>
+   overrides every rate for A/Bs. */
+static int v90_t3_fse_taps_for(int baud_rate)
+{
+    static int cached = -2;
+
+    if (cached == -2)
+    {
+        const char *e = getenv("V90_T3_FSE_TAPS");
+        int n = (e  &&  *e)  ?  atoi(e)  :  0;
+
+        cached = (n >= 7  &&  n <= V34_V90_T3_FSE_TAPS_MAX  &&  (n & 1))  ?  n  :  -1;
+    }
+    /*endif*/
+    if (cached > 0)
+        return cached;
+    /*endif*/
+    return (baud_rate == V34_BAUD_RATE_3429)  ?  V34_V90_T3_FSE_TAPS_MAX  :  V34_V90_T3_FSE_TAPS;
+}
+/*- End of function --------------------------------------------------------*/
+
 static bool v90_t3_start(v34_rx_state_t *rx)
 {
     rx->v90_t3_active = false;
@@ -21806,6 +21858,7 @@ static bool v90_t3_start(v34_rx_state_t *rx)
         return false;
     }
     /*endswitch*/
+    rx->v90_t3_fse_taps = v90_t3_fse_taps_for(rx->baud_rate);
     rx->v90_t3_acquisition_attempted = false;
     rx->v90_t3_sweep_base = 0;
     rx->v90_t3_sweep_best = 0;
