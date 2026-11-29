@@ -606,6 +606,57 @@ connected 31200 with V.42bis and PPP 10/10 echoes and pings. The same
 conditions on 33e2069e's predecessors gave NO CARRIER on 6 of 7 such fallbacks.
 The fallback NO CARRIER is fixed.
 
+**Live peer matrix on 42901c91 defaults (2026-11-30, 09:01-10:05, no
+drop-in).** 5 calls per row except where noted, PPP 10 echoes and 10 pings.
+The offline `tools/dmodem_matrix.sh` run on the same build was 28/28 with
+exact data.
+
+| row | PPP pass | result |
+|---|---|---|
+| Agere `AT+MS=V90` | 5/5 | 50666 x2 first attempt, 53333 x2 after one tx_phase 6 retrain, V.34 31200 x1 after two |
+| Agere `AT+MS=V92;AT+PQC=0` | 5/5 | **V.34 31200 on all 5**, each after two tx_phase 6 retrains |
+| Broadcom V.90 / V.92 | 5/5, 5/5 | 46666-52000 / 52000, first attempt |
+| ESS V.90 / V.92 | 3/5, 4/5 | 50666-52000; each failure is one lost echo or ping (known) |
+| HSF V.90 / V.92, PCtel V.90 | 5/5 each | 115200 DTE |
+| Intel V.90 / V.92 | 5/5 each | 52000 |
+| SM56 V.90 | 5/5 | 52000; 4 of 5 after one retrain at tx_phase 22 |
+| Courier V.32bis | 4/5 | 14400/ARQ; one call lost PPP (pings 1/10, call ended), not investigated |
+| Courier V.22bis | 3/3 | 2400/ARQ (the first 2 rows were a script quoting error) |
+
+**Why the Agere's V.92 row fell back: we missed its 9.2.2.1.6 reversal in
+the retrain (FIXED, 3950503d).** The first attempt fails the Agere's TRN1d
+verdict (its SNR 16.6 dB), as before. In a passing call the second attempt
+recovers; in a failing one our SECOND_B ran to 9.2.1.2.4's deadline
+(605 bauds, 1006.6 ms) instead of reversing 40 ms after the Agere's Tone A
+reversal. The Agere's burst is the same on every call: 50 ms of Tone A, the
+reversal, then 10 ms more (9.2.2.1.6 to the millisecond). We caught it on the
+passing taps and missed it on the failing ones. Our L1/L2 then went out
+~0.76 s late, the Agere's INFO1a followed late, and the Sd/Ja phase moved
+into the range where its TRN1d verdict fails again, which leads to the
+9.2.1.1.8 decline. The miss was OURS. The digital branch of the
+retrain-response silence (§9.5.1.2) never set `rx.info0_received`, which the
+analogue branch does ("§9.5 omits INFO0"). So `tone_a_carrier_present()`
+kept its pre-INFO0a 2400 Hz bin gate, which exists to reject V.8 JM, for the
+whole retrain. That gate is measured over 40 ms blocks, and the block
+straddling the Agere's L2 -> Tone A edge reads 0.01-0.30 of the block. It
+blanked the first 17-38 ms of the 50 ms tone. The detector needs more than
+20 zero bits before a reversal counts. On the failing tap it had counted 20;
+on a passing tap only 7 (live, the block phase happened to fall the other
+way). After the fix, replays of all 13 live Agere taps complete every
+retrain SECOND_B on the reversal at 133-145 bauds, as first attempts do.
+make test-fast 797/797. Deployed to v90ras at 10:36 (md5 `602579cf`,
+previous kept as `sip_v90_modem.pre-3950503d`).
+**Live on 3950503d (10:37-10:48, defaults, no drop-in).** Agere V.92 row:
+**V.90 on 6 of 8** (50666 x3, 53333 x3, each after one tx_phase 6 retrain), against 0 of 5
+on 42901c91. The V.90 row: 3 of 4 V.90 (50666 x2 first attempt, 53333 x1).
+All 12 calls passed PPP 10/10. The 3 calls that still fell back (2 on the V.92
+row, 1 on V.90) connected V.34 31200. On their TX taps, L1 follows the
+Agere's reversal within ~280 ms of the start of Tone B in every retrain, and
+replays show SECOND_B completing on the reversal at 145 bauds in all three.
+So those calls are the Agere's TRN1d verdict failing on both attempts (the
+Sd/Ja phase dependence, `docs/dmodem_interop.md` above, `ME_V90_SD_JA_PHASE`),
+not this miss.
+
 **3429 re-run on f07cb576 (2026-11-29, 20:34-20:51).** `ME_V90_UPSTREAM_3429=1`
 against `=0` through a runtime drop-in, 4 rounds alternated, `AT+MS=V90`.
 Per call: first attempt, then retrains, then the final result.
