@@ -2350,3 +2350,24 @@ off.**
 Aside, from the knob-off arm and not this variable: 3 of the 4 Agere
 knob-off calls lost LCP echoes or pings in data (18/20, 15/20 pings,
 17/20). None of the 12 other calls lost any.
+
+## Deployed 04891375 (2026-11-29)
+
+On top of bc8435d8, this deploy adds 04891375: the 3429-baud V.90 upstream
+is on by default (`ME_V90_UPSTREAM_3429=0` disables it). The maintainer
+decided this after the live A/B above. Details: `docs/dmodem_interop.md`,
+"3429-baud upstream on by default".
+
+Built in `/root/deploy-5640b4d3` at 04891375 while idle; the log is
+`/root/deploy-04891375.build.log`. Binary md5 `73324f11…`, kept as
+`/opt/v90ras/sip_v90_modem.04891375`; the previous one as
+`sip_v90_modem.pre-04891375`. Installed by rename at 16:33, with busy
+empty and no PPP interface up. Only v90ras restarted.
+
+Live from CT 128 (`half_sip_call.py`, 2950), PPP checked on each:
+- Broadcom (`AT+MS=V90`): CONNECT 31200 after 41.2 s. That is V.34; it
+  fell back without the knob too.
+- Agere (`AT+MS=V90`): CONNECT 31200 after 34.3 s, V.34.
+- HSF (`AT+MS=V34`): CONNECT 115200 after 17.6 s.
+
+All three had LCP echoes and pings 40/40.
