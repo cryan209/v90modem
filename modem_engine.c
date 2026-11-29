@@ -11558,6 +11558,13 @@ static int g_v90_ja_frame_age_bits = -1;
 static int64_t g_v90_ja_onset_rx = -1;
 static int     g_v90_ja_quiet_run = 0;
 static int     g_v90_sd_ja_target = -1;
+/* ME_V90_SD_JA_RTD: the round trip the steer adds, in samples, in place of
+ * RTDEd.  RTDEd (9.2.1.1.4) carries the analogue modem's own reversal
+ * reaction and our detection latency: against the Agere that is 222-223
+ * samples on the SIP rig and 151-229 in netsim, and at a fixed RTDEd-based
+ * phase the Agere's TRN1d SNR ran 1-48 dB offline.  The SNR follows the
+ * network round trip alone (docs/dmodem_interop.md, 2026-11-30). */
+static int     g_v90_sd_ja_rtd = -1;
 /* The initial attempt's pre-Sd wait when ME_V90_SD_DELAY_MS is unset; see
  * prepare_v90_phase3_locked().  g_v90_sd_default_wait says it is in force, so
  * the round-trip hold may shorten it to meet the Sd deadlines. */
@@ -20973,6 +20980,8 @@ static void prepare_v90_phase3_locked(void)
             g_v90_sd_ja_target = parse_env_int("ME_V90_SD_JA_PHASE", -1);
             if (g_v90_sd_ja_target > 47 || g_v92_active)
                 g_v90_sd_ja_target = -1;
+            /* ME_V90_SD_JA_RTD (experiment): the steer's round trip in samples in place of RTDEd; -1 = RTDEd. */
+            g_v90_sd_ja_rtd = parse_env_int("ME_V90_SD_JA_RTD", -1);
             if (g_v90 && g_v90_phase2_restarts == 0) {
                 /* §9.3.1.3: "After receiving Ja, the digital modem may wait
                  * for up to 500 ms and shall then transmit signal Sd".  The
@@ -21420,9 +21429,10 @@ static bool generate_v90_raw_codewords_locked(uint8_t *codewords, int len)
                     && codewords + pos < g_tx_chunk_ptr + g_tx_chunk_len) {
                     int64_t idx = (int64_t) g_tx_chunk_base
                                 + (int64_t) ((codewords + pos) - g_tx_chunk_ptr);
-                    int rtd = v34_get_v90_rtded_samples(g_v34);
+                    int rtd = (g_v90_sd_ja_rtd >= 0)
+                            ? g_v90_sd_ja_rtd : v34_get_v90_rtded_samples(g_v34);
 
-                    if (rtd <= 0)
+                    if (rtd <= 0 && g_v90_sd_ja_rtd < 0)
                         rtd = v34_get_round_trip_delay_samples(g_v34);
                     if (rtd < 0)
                         rtd = 0;

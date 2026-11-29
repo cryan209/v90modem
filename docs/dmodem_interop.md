@@ -378,6 +378,38 @@ between netsim and the SIP rig, most of the window's width. A fixed target
 suits one path. To be robust, RTDEd needs its bias removed (it includes the
 peer's own block-quantised reversal reaction, 9.2.1.1.4).
 
+**The target is path-independent; RTDEd was not (2026-11-30).** What sets
+the Agere's TRN1d verdict is the network round trip, not RTDEd. I measured the
+true round trip by matching our taps against the Agere's own line streams
+(`half_sip_call2 --out`, exact codeword matches in random data). At Sd time
+on the SIP rig it was 480 samples (160 down, 320 up), and RTDEd read 702-703
+(862-869 on calls with one more packet). That is a constant 222-223 samples of
+bias: the Agere's own reversal reaction plus our detection latency (9.2.1.1.4).
+In netsim the round trip is 0, yet RTDEd read 151-229 across 96 runs. At a
+fixed RTDEd-based target of 42 the Agere's first SNR still ran from 1 to 48 dB,
+and it was a clean function of the raw phase (Sd tx minus Ja onset, no round
+trip):
+
+| raw phase (mod 48) | 38 | 41 | 44 | 46 | 0 | 2 | 4 | 6 | 14 | 17 | 20-21 |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| Agere first SNR, dB | 18-19 | 23-24 | 25-26 | 27 | 28 | 30 | 33 | 34 | 40 | 43 | 1 (6 runs), 48 (1) |
+
+The live sweep falls on the same curve once its 480 (= 10 x 48) is used in
+place of RTDEd: target 30 is raw 46 (28-29 dB live), 36 is raw 4 (35), and 42
+is raw 10 (38-39). So the 6-sample live/netsim gap in "Choosing the target"
+was RTDEd's bias, not the Agere.
+
+`ME_V90_SD_JA_RTD=<samples>` replaces RTDEd in the steer. Offline A/B, 30 runs
+each, alternated, clamp on in both arms:
+
+| steer | Agere first SNR | CONNECT |
+|---|---|---|
+| RTDEd, target 42 | 1-43 dB (median 30), one 255 | 41333-54666 |
+| `ME_V90_SD_JA_RTD=0`, target 7 (raw 8) | 36 dB in 30 of 30 | 52000 in 30 of 30 |
+
+A constant only fits one path, so this is not a default. Live, RTDEd's bias is
+steady, and RTDEd target 38 is the same raw phase 8.
+
 ### The Agere's data-mode retrain: our downstream's 4 kHz line (2026-11-30)
 
 About one Agere call in seven retrains a few seconds into V.90 data. This
