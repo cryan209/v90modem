@@ -512,8 +512,9 @@ a1=63; PCtel a1=64 (each with a2=b1=b2=0); Intel a1=63 b1=-26/64. Only the
 Agere and the Broadcom are out of range, so for the others the clamp changes
 nothing. In that sweep HSF, PCtel and Intel matched in both arms. ESS
 connected at 52000 with the clamp and steer, against 50666 with neither (one
-LCP echo lost). The SmartLink harness never placed a call in either arm, a
-harness fault.
+LCP echo lost). SmartLink is not in the sweep. `half_smartlink` is a 9600 Hz
+codec modem with its own pty, driven only by `interop_call`'s netsim
+(`NET=9600:8000`), and `half_sip_call.py` never got a dial out of it.
 
 Broadcom alone, 3 arms, 4 rounds with the order rotated, 2 calls per arm per
 round (03:12-03:35):
