@@ -2371,3 +2371,22 @@ Live from CT 128 (`half_sip_call.py`, 2950), PPP checked on each:
 - HSF (`AT+MS=V34`): CONNECT 115200 after 17.6 s.
 
 All three had LCP echoes and pings 40/40.
+
+### Why 04891375's Agere/Broadcom calls ended in V.34 (2026-11-29)
+
+Both tried 3429 first, retrained in our Jd, withdrew 3429, and got a real
+V.90 attempt at 3200. The Agere's 3200 attempt failed its PCM SNR check
+again; Broadcom's hit its baseline retrain during our MP. Each peer then
+declined V.90 in its INFO1a and took V.34 31200. Nothing on our side leaves
+V.90. Re-run, 3 rounds alternated on 04891375 (on = default, off = drop-in
+`ME_V90_UPSTREAM_3429=0`, removed afterwards):
+
+| peer | knob on | knob off |
+|---|---|---|
+| Agere (`half_agdbg`) | V.90 50666 2 (32.4 s), V.34 31200 1 | V.90 50666 3 (22.4 s) |
+| Broadcom | V.90 46666 1 (23 s, PPP echoes 5/10), V.34 31200 2 (41.2 s) | V.90 40000 2 (50.6 s), NO CARRIER 1 |
+
+Details and the Agere per-attempt SNRs: `docs/dmodem_interop.md`, "Why a
+failed 3429 attempt ends in V.34". v90ras still runs 04891375 (md5
+`73324f11…`, default on); main has had the default off since 6e08609d,
+not yet deployed.

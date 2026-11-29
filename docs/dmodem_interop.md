@@ -2083,3 +2083,52 @@ live Agere and Broadcom V.90 calls into v90ras both ended in V.34 31200
 off until that is fixed. `ME_V90_UPSTREAM_3429=1` still enables it, and the
 fast.list row for 3429 sets it explicitly. Open: why a failed 3429
 attempt ends in V.34 rather than V.90 at 3200.
+
+**Why a failed 3429 attempt ends in V.34 (traced 2026-11-29).** It does get
+V.90 at 3200 first. The V.34 drop is the peer declining V.90 in its next
+INFO1a after the 3200 attempt also fails. Nothing on our side leaves V.90:
+no retrain cap fires, and our INFO0d/INFO1d keep offering V.90 throughout.
+
+The two 04891375 deploy calls, from the engine log on CT 117:
+
+| peer | 1st attempt | after its retrain | final |
+|---|---|---|---|
+| Broadcom | 3429 (a2c baud 5), retrain in Jd (tx_phase 6) | withdrawal fired, INFO1d 3429 row 0, peer chose 3200; Phase 4 reached, then retrain during our MP (tx_phase 15) | peer INFO1a declines V.90 -> V.34 31200, 41.2 s |
+| Agere | 3429, retrain in Jd | withdrawal fired, 3200 attempt, retrain in Jd again | peer INFO1a declines V.90 (`rejecting INFO1a ... downstream_code=4`) -> V.34 31200, 34.3 s |
+
+Re-run live on 04891375, 3 rounds with the arms alternated (on = the deployed
+default, off = a drop-in `ME_V90_UPSTREAM_3429=0`), one variable. The Agere
+side ran `half_agdbg`, so its own status log gives the PCM SNR it read on our
+TRN1d per attempt:
+
+| peer | arm | attempts (Agere: symbol rate, SNR on our TRN1d) | final, CONNECT time |
+|---|---|---|---|
+| Agere | on | 3429 1.2 dB, retrain; 3200 34.4 dB | V.90 50666, 32.4 s |
+| Agere | on | 3429 12.1 dB, retrain; 3200 17.1 dB, retrain; 3200 5.6 dB | V.34 31200, 34.3 s |
+| Agere | on | 3429 1.2 dB, retrain; 3200 34.4 dB | V.90 50666, 32.4 s |
+| Agere | off | 3200 34.4 dB | V.90 50666, 22.4 s (x3) |
+| Broadcom | on | 3429 | V.90 46666 (3429/33600 up), 23.0 s; PPP echoes 5/10 |
+| Broadcom | on | 3429 retrain; 3200 | V.34 31200, 41.2 s (x2) |
+| Broadcom | off | 3200, data-mode retrains | V.90 40000 (28800 up), 50.6 s (x2) |
+| Broadcom | off | 3200 | NO CARRIER |
+
+- The Agere's 3429 first attempt failed 3 of 3 on its own PCM SNR check
+  (1.2-12.1 dB, Agere exception `40009326`). Its 3200 retry then read 34.4 dB
+  and connected (2 of 3), costing 10 s against the knob off, or read 17.1 and
+  5.6 dB and it gave up V.90 (1 of 3). Knob off: 3200 at 34.4 dB first time,
+  3 of 3. Our TRN1d is byte-identical in both arms (see "Is the Agere loss
+  ours?" above). The `half_agdbg` status logs are nearly identical between
+  calls of one arm, so treat the per-attempt dB values as one sample each.
+- Broadcom's baseline at 3200, without 3429: a retrain during our MP
+  (tx_phase 15, the peer repeating CPt) on 2 of 4 knob-off first attempts
+  in the earlier A/Bs. When the knob-on 3429 attempt fails and the 3200
+  retry hits that same MP retrain, the peer declines V.90. With the knob off
+  the same MP retrain happens, but the peer retrains inside V.90 and reaches
+  28800 up after 50.6 s. So 3429 adds one failed attempt ahead of an existing
+  Broadcom 3200 weakness, and the peer's attempt budget for V.90 runs out.
+
+Conclusion: the withdrawal path does what bc8435d8 intended. The V.34
+endings are the peers' own V.90 decline after a second failed PCM attempt.
+The live-call cost of the knob is the Agere's 3429 PCM SNR failure on a
+sample-exact SIP bearer and Broadcom's 3200 MP retrain, which are not
+fixable by the fallback alone.
