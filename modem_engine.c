@@ -11547,10 +11547,11 @@ static void v90_note_ja_confirmed_by_descriptor(void);
 /* Bits since the parsed Ja frame began; see v90_hold_sd_for_round_trip_locked(). */
 static int g_v90_ja_frame_age_bits = -1;
 /* The initial attempt's pre-Sd wait when ME_V90_SD_DELAY_MS is unset; see
- * prepare_v90_phase3_locked().  g_v90_sd_default_wait says it is in force, so
- * the round-trip hold may shorten it to meet the Sd deadlines. */
+ * prepare_v90_phase3_locked().  g_v90_sd_default_wait_ms is the default wait
+ * in force on this attempt (initial or retrained; -1 = an explicit knob or
+ * V.92), so the round-trip hold may shorten it to meet the Sd deadlines. */
 #define ME_V90_INITIAL_SD_WAIT_MS 250
-static bool g_v90_sd_default_wait = false;
+static int g_v90_sd_default_wait_ms = -1;
 
 static bool v90_dil_capture_try_parse_at(int start)
 {
@@ -11882,16 +11883,18 @@ static void v90_hold_sd_for_round_trip_locked(void)
     baud = v90_upstream_baud_hz(v90_selected_upstream_baud_locked());
     age_ms = (int) ((int64_t) age_bits * 1000 / (2 * baud));   /* J: 2 bits a symbol */
     rtd_ms = rtd / 8;
-    if (g_v90_sd_default_wait) {
-        /* The default initial wait never pushes Sd past the deadlines the
-         * hold below respects (an explicit ME_V90_SD_DELAY_MS is left alone). */
+    if (g_v90_sd_default_wait_ms > 0) {
+        /* A default wait never pushes Sd past the deadlines the hold below
+         * respects (an explicit ME_V90_SD_DELAY_MS or
+         * ME_V90_RETRAIN_SD_DELAY_MS is left alone). */
         int latest = v90_sd_latest_wait_ms(age_ms, rtd_ms);
 
-        if (latest < ME_V90_INITIAL_SD_WAIT_MS) {
+        if (latest < g_v90_sd_default_wait_ms) {
             v90_cap_sd_delay_ms(g_v90, latest);
-            ME_LOG("[ME] V.90 9.3.1.3: initial Sd wait cut to %d ms: Ja began "
-                   "%d ms ago and the round trip is %d ms\n",
-                   latest > 0 ? latest : 0, age_ms, rtd_ms);
+            ME_LOG("[ME] V.90 9.3.1.3: default Sd wait %d ms cut to %d ms: Ja "
+                   "began %d ms ago and the round trip is %d ms\n",
+                   g_v90_sd_default_wait_ms, latest > 0 ? latest : 0,
+                   age_ms, rtd_ms);
         }
     }
     /* ME_V90_SD_RTD_HOLD=0 disables the round-trip hold (not the cut above). */
@@ -20954,7 +20957,7 @@ static void prepare_v90_phase3_locked(void)
             v90_set_downstream_rate_limits(g_v90, g_lim[LIM_MIN_TX], g_lim[LIM_MAX_TX]);
             if (g_v90 && g_v90_pending_dil_valid)
                 v90_set_dil_descriptor(g_v90, &g_v90_pending_dil);
-            g_v90_sd_default_wait = false;
+            g_v90_sd_default_wait_ms = -1;
             if (g_v90 && g_v90_phase2_restarts == 0) {
                 /* §9.3.1.3: "After receiving Ja, the digital modem may wait
                  * for up to 500 ms and shall then transmit signal Sd".  The
@@ -20977,7 +20980,7 @@ static void prepare_v90_phase3_locked(void)
                  * the live evidence above is V.92. */
                 if (initial_delay < 0 && !g_v92_active) {
                     initial_delay = ME_V90_INITIAL_SD_WAIT_MS;
-                    g_v90_sd_default_wait = true;
+                    g_v90_sd_default_wait_ms = initial_delay;
                 }
                 if (initial_delay >= 0)
                     v90_set_sd_delay_ms(g_v90, initial_delay);
@@ -20993,10 +20996,13 @@ static void prepare_v90_phase3_locked(void)
                  * deterministically on successive retrains. */
                 {
                     /* The peer normally permits two V.90 retries before its
-                     * third failure drops to V.34.  With Ja now gated to the
-                     * current strong Table 18 match, try the immediate legal
-                     * transition first, then the middle and late windows. */
-                    static const int legal_delays_ms[] = {0, 250, 500};
+                     * third failure drops to V.34, so the first retry uses
+                     * the wait that holds best.  Live on v90ras (2026-11-29,
+                     * f07cb576) every Broadcom attempt that held was a 250 ms
+                     * one; it failed every 0 ms attempt and the one 500 ms
+                     * attempt seen.  So 250 ms first, then Sd at once, then
+                     * the late window. */
+                    static const int legal_delays_ms[] = {250, 0, 500};
                     unsigned int index = (g_v90_phase2_restarts - 1U)
                                          % (sizeof(legal_delays_ms)/sizeof(legal_delays_ms[0]));
 
@@ -21012,10 +21018,15 @@ static void prepare_v90_phase3_locked(void)
                      * v92_jp_states() takes 38969c). */
                     if (g_v92_active)
                         retrain_delay = 250;
-                    /* ME_V90_RETRAIN_SD_DELAY_MS (diagnostic): one delay
-                     * for every retrained attempt. */
-                    retrain_delay = parse_env_int("ME_V90_RETRAIN_SD_DELAY_MS",
-                                                  retrain_delay);
+                    {
+                        /* ME_V90_RETRAIN_SD_DELAY_MS (diagnostic): one delay for every retrained attempt. */
+                        int knob = parse_env_int("ME_V90_RETRAIN_SD_DELAY_MS", -1);
+
+                        if (knob >= 0)
+                            retrain_delay = knob;
+                        else if (!g_v92_active)
+                            g_v90_sd_default_wait_ms = retrain_delay;
+                    }
                     ME_LOG("[ME] V.90: retrained attempt %u; adaptive §9.3.1.3 Sd delay %d ms\n",
                            g_v90_phase2_restarts, retrain_delay);
                 }

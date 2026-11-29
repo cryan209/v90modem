@@ -175,7 +175,7 @@ or the makefile, `s` a script, `d` a current doc, `h` `docs/project_history.md`
 | `ME_V90_RENEG` | modem_engine.c |  | sdh | broad loss policy.  ME_V90_RENEG_AFTER_MS remains the healthy-call probe. |
 | `ME_V90_RENEG_RESPOND` | v34rx.c |  | ctdh | the subsequent CP/MP/E/B1 exchange against physical hardware. |
 | `ME_V90_RETRAIN_ON_LOSS` | modem_engine.c |  | sdh | How far this call has backed off the receive rate it asks for in MP.  See |
-| `ME_V90_RETRAIN_SD_DELAY_MS` | modem_engine.c |  | d | for every retrained attempt. |
+| `ME_V90_RETRAIN_SD_DELAY_MS` | modem_engine.c | -1 | d | ME_V90_RETRAIN_SD_DELAY_MS (diagnostic): one delay for every retrained attempt. |
 | `ME_V90_SD_DELAY_MS` | modem_engine.c | -1 | dh | ME_V90_SD_DELAY_MS sets the initial wait instead (0..500 ms; 0 = Sd at once, the old default). |
 | `ME_V90_SD_RTD_MARGIN_MS` | modem_engine.c | 60 | d | ME_V90_SD_RTD_MARGIN_MS: the hold's margin past two round trips. |
 | `ME_V90_SWEEP_EYE_ABS` | v34rx.c |  | sdh | ME_V90_SWEEP_EYE_ABS=1 restores the absolute eye test that used to gate the |
