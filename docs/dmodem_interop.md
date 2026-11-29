@@ -410,6 +410,19 @@ each, alternated, clamp on in both arms:
 A constant only fits one path, so this is not a default. Live, RTDEd's bias is
 steady, and RTDEd target 38 is the same raw phase 8.
 
+**Live check, RTDEd target 38 (02:05-02:11, 67af0d02, drop-in with the clamp
+on, 8 Agere calls).** Seven first attempts read 36-37 dB, as the offline
+network-round-trip arm did, and connected at 52000 in 23.0-23.4 s. The eighth
+read 1 dB, retrained and connected at 50666 in 32.4 s. In its taps the SIP
+path's downstream delay is 160 samples at 60000 and 320 from about 100000 on.
+So the jitter buffer probably stepped by one packet between Phase 2, where
+RTDEd was measured (702, round trip 480), and TRN1d. (The early part of these
+calls is byte-identical, so the tap-to-call pairing is probable, not certain.)
+160 is 16 mod 48: raw 8 becomes 24, inside the failure band. The good window
+(raw 38 through 17) is too narrow to ride out a one-packet step. Calls 1 and 2
+lost 2 of 10 LCP echoes, with pings 10/10 and no Agere retrain. That loss is
+not the data-mode retrain, and it is not yet investigated.
+
 ### The Agere's data-mode retrain: our downstream's 4 kHz line (2026-11-30)
 
 About one Agere call in seven retrains a few seconds into V.90 data. This
