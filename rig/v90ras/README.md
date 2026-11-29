@@ -2440,3 +2440,14 @@ live A/B against f07cb576 lost every Agere call (NO CARRIER 4/4 against V.90
 4/4; details in `docs/dmodem_interop.md`), so f07cb576 (`0d2ecb2d…`) was put
 back by rename at 22:53 with `/run/v90ras/busy` empty and no PPP interface up;
 only `v90ras` restarted. b93305f6 is reverted on main.
+
+## Deployed e1c6110b (2026-11-30)
+
+e1c6110b adds `ME_V90_SD_JA_PHASE` (experiment, default off), so with it unset
+the behaviour is f07cb576's. Built in `/root/deploy-5640b4d3` (log
+`/root/deploy-e1c6110b.build.log`), md5 `d2f4b1a9…`, kept as
+`/opt/v90ras/sip_v90_modem.e1c6110b`. Installed by rename at 00:17 with
+`/run/v90ras/busy` empty and no PPP interface up; only `v90ras` restarted. The
+live A/B set `ME_V90_SD_JA_PHASE=42` through a `/run` drop-in, which has been
+removed. Agere first-attempt V.90 was 7/8 with it against 3/8 without; details
+in `docs/dmodem_interop.md`.

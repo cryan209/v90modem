@@ -340,6 +340,32 @@ grid is the peer's.
   follows TRN) and a live A/B. Whether a real Agere chip has the same grid,
   rather than only this emulation, is unknown.
 
+**Exact steer, e1c6110b (2026-11-30).** The receive path records the Ja
+onset (the first sample >= 1024 after >= 400 quiet ones while we wait for Ja).
+The transmitter then holds Sd, at most 96 samples past the 9.3.1.3 wait, until
+Sd + RTDEd - onset is the target mod 48. Offline the onset and Sd indices are
+exact (a constant offset from the taps on 24 runs). The only scatter left is
+RTDEd (9.2.1.1.4, 181-219 samples on a fixed path), because it includes the
+peer's own reversal reaction. Offline, tap phases 20-42 connected V.90 first
+time on 30/33 runs. Aimed at 42, 6/6 landed at 24-34 and connected at
+46666-52000. With the knob on, the matrix's V.90/V.92 rows pass exact 17/17
+(the steer engaged on 10; V.92 is excluded).
+
+Live A/B on v90ras (e1c6110b, `ME_V90_SD_JA_PHASE=42` by drop-in against none,
+4 rounds alternated, 2026-11-30 00:18-00:42, late ticks 0 on every call):
+
+| peer | steer on | steer off |
+|---|---|---|
+| Agere, first-attempt SNR | 38-39 dB 8/8 | 35 dB 4, 17-19 dB 4 |
+| Agere, result | V.90 first attempt 7/8 at 22.7-23.0 s (52000 x6, 50666 x1); 1 retrained, 52000 at 41.8 s; PPP pings 9-10/10 | first attempt 3/8 (50666, 22.9 s), retry 4/8 (50666, 32.1 s), NO CARRIER 1 |
+| Broadcom | V.90 first attempt 4/4 (46666 x2, 45333 x2) | V.90 first attempt 4/4 (46666; one call PPP pings 0/10) |
+
+The steer moves the Agere from about 40% to 7/8 first-attempt V.90, and its
+SNR now lands near the top of the window, which also raises the rate (52000
+against 50666). The default is still off. It is tuned to this peer's grid
+(an emulated Agere), it costs every V.90 call up to 12 ms of extra wait, and it
+depends on a quiet gap before Ja (peers with none are left alone).
+
 **3429 re-run on f07cb576 (2026-11-29, 20:34-20:51).** `ME_V90_UPSTREAM_3429=1`
 against `=0` through a runtime drop-in, 4 rounds alternated, `AT+MS=V90`.
 Per call: first attempt, then retrains, then the final result.
