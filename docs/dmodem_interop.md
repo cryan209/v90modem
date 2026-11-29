@@ -547,10 +547,22 @@ removes is the second attempt's later retrain at tx_phase 15, which reaches
 V.90's decline and the V.34 fallback. The 7/8 against 3/8 first-attempt
 difference is not significant at this sample size.
 
-**Open: our V.34 fallback against the Agere ends NO CARRIER** on 6 of 7
-fallbacks here (the Agere hangs up). It is not investigated. It also means the
-"Agere V.90 first-attempt" figures above understate the default's cost:
-without the clamp, a miss usually loses the call.
+**Our V.34 fallback against the Agere ended NO CARRIER** on 6 of 7
+fallbacks here (the Agere hangs up), so the "Agere V.90 first-attempt" figures
+above understate the old default's cost: without the clamp, a miss usually
+lost the call. It was OURS (42901c91). After a decline (9.2.1.1.8) we are the
+plain V.34 call modem, silent until the answerer's J (11.3.1.1.1-.3), and we
+must pick the T/2 symbol instant on its S before training on its PP. The
+64-symbol pre-PP eye window that does that was gated on `!rx.v90_mode`, which
+a fallback keeps set, so the fallback used 256-symbol windows. With the
+Agere's PP at baud 464-486, whether a window closed on S first depended on
+where the boundary fell. Replays of two live fallbacks: the good one flipped
+twice on S (PP mean residual 0.118, DATA). The failed one flipped not at all
+(it came from a second attempt that had reached the V90_CP stage, eye_flips
+already 2), trained PP at the eye crossing (0.304), and never decoded the J.
+With the fix the failed one flips on S, PP residual 0.168, and receives the J;
+the good one is unchanged. Deployed, but not yet verified live on a
+fallback.
 
 **3429 re-run on f07cb576 (2026-11-29, 20:34-20:51).** `ME_V90_UPSTREAM_3429=1`
 against `=0` through a runtime drop-in, 4 rounds alternated, `AT+MS=V90`.

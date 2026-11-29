@@ -2464,3 +2464,20 @@ rename at 01:26 with `/run/v90ras/busy` empty and no PPP interface up; only
 The A/B (01:27-01:55) gave 1 data-mode Agere retrain in 16 literal calls and
 0 in 16 clamped, with PPP 15/16 and 16/16. The drop-in is removed, so v90ras
 runs 67af0d02 with the knob off.
+
+## Deployed 33e2069e and 42901c91 (2026-11-30)
+
+33e2069e makes `ME_V90_SHAPING_CLAMP` default on (`=0` restores literal
+b1/b2). Built in `/root/deploy-5640b4d3`, md5 `07c6de2a…`, kept as
+`/opt/v90ras/sip_v90_modem.33e2069e` (previous as `.pre-33e2069e`). Installed
+by rename at 08:05 with `/run/v90ras/busy` empty and no PPP interface up; only
+`v90ras` restarted. Six live calls from CT 128 on plain defaults, no drop-in:
+Agere 4/4 V.90 (50666, 53333 x3; 3 with one first-attempt retrain, none in
+data), Broadcom 2/2 V.90 46666 first attempt, PPP 10/10 echoes and pings on
+all six.
+
+42901c91 (64-symbol pre-PP eye window for the V.90->V.34 fallback caller)
+built in the same worktree, md5 `024a6af5…`, kept as
+`sip_v90_modem.42901c91` (previous as `.pre-42901c91`), installed the same
+way. No live fallback has run on it yet: with the clamp on, the Agere
+rarely falls back.
