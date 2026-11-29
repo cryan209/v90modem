@@ -1658,6 +1658,9 @@ static void lapm_hdlc_underflow(void *user_data)
            later.  A following frame's N(S) gap (REJ) usually hid that. */
         if (ss->bit_timer == 0  ||  ss->bit_timer_func != t401_expired)
             t401_start(ss);
+        /* V42_FRAME_LOG=2 logs received I-frames; log sent ones too, or a
+           frame the peer never acknowledges cannot be placed in time. */
+        lapm_frame_log(ss, "tx", f->buf, f->len);
     }
     hdlc_tx_frame(&s->hdlc_tx, f->buf, f->len);
 }
