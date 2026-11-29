@@ -2481,3 +2481,7 @@ built in the same worktree, md5 `024a6af5…`, kept as
 `sip_v90_modem.42901c91` (previous as `.pre-42901c91`), installed the same
 way. No live fallback has run on it yet: with the clamp on, the Agere
 rarely falls back.
+Live fallback check on 42901c91 (08:32-08:37): `/run` drop-in
+`sdbad-exp.conf` (`ME_V90_SD_JA_PHASE=10`), 6 Agere calls, 3 V.34 fallbacks,
+all 31200 with PPP 10/10. The drop-in is removed and v90ras restarted on its
+defaults.
