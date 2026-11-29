@@ -2076,3 +2076,10 @@ withdraws the offer for the rest of the call (bc8435d8).
   `ME_V90_UPSTREAM_3429=0`, so that path stays covered for peers without
   3429. One row checks the default: our analogue role and digital role meet
   at 3429 / 33600. `make test-fast` 797 of 797.
+
+**Back off by default, the same day.** After the default-on deploy the
+live Agere and Broadcom V.90 calls into v90ras both ended in V.34 31200
+(HSF V.34 was unaffected). The maintainer asked for the default to go back
+off until that is fixed. `ME_V90_UPSTREAM_3429=1` still enables it, and the
+fast.list row for 3429 sets it explicitly. Open: why a failed 3429
+attempt ends in V.34 rather than V.90 at 3200.
