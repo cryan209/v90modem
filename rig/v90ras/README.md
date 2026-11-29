@@ -2451,3 +2451,16 @@ the behaviour is f07cb576's. Built in `/root/deploy-5640b4d3` (log
 live A/B set `ME_V90_SD_JA_PHASE=42` through a `/run` drop-in, which has been
 removed. Agere first-attempt V.90 was 7/8 with it against 3/8 without; details
 in `docs/dmodem_interop.md`.
+
+## Deployed 67af0d02 (2026-11-30)
+
+67af0d02 adds `ME_V90_SHAPING_CLAMP` (experiment, default off). With it unset
+the only change is that the `[V90] data mapper` line prints the CP's shaping
+a1..b2. Built in `/root/deploy-5640b4d3` (log `/root/deploy-67af0d02.build.log`),
+md5 `c02fb091…`, kept as `/opt/v90ras/sip_v90_modem.67af0d02`. Installed by
+rename at 01:26 with `/run/v90ras/busy` empty and no PPP interface up; only
+`v90ras` was restarted. The live clamp A/B runs through the `/run` drop-in
+`shclamp-exp.conf`, which the A/B script removes at the end.
+The A/B (01:27-01:55) gave 1 data-mode Agere retrain in 16 literal calls and
+0 in 16 clamped, with PPP 15/16 and 16/16. The drop-in is removed, so v90ras
+runs 67af0d02 with the knob off.

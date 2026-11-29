@@ -430,8 +430,20 @@ alternated, Agere V.90, `ME_V90_SD_JA_PHASE=42`, STREAM=10:
 
 With the clamp the line is gone: ≤0.07 at lags 13, 14, 40 and 41, against
 0.13-0.14. The one data failure in each arm is the same corruption flake
-(r39 clamped at 46666, r56 literal after a fall to V.34). Default off until a
-live A/B.
+(r39 clamped at 46666, r56 literal after a fall to V.34).
+
+**Live A/B (2026-11-30, 01:27-01:55, 67af0d02 on v90ras).** Agere through
+SIP, `ME_V90_SD_JA_PHASE=36` in both arms, the clamp set by a `/run` drop-in, 8
+rounds alternated, 2 calls per arm per round, PPP with 10 echoes and 10 pings:
+
+| arm | calls | Agere retrain in data | PPP all 10/10 | CONNECT |
+|---|---|---|---|---|
+| literal b2 | 16 | 1 (call 4, 14.1 s in, pings 8/10) | 15 | 50666 x16 |
+| clamped | 16 | 0 | 16 | 50666 x15, 52000 x1 |
+
+Live and offline together: 8 of 64 calls with literal b2 against 0 of 64
+clamped, and the clamp costs no rate. Whether to make it the default is still
+open; the default stays off.
 
 **3429 re-run on f07cb576 (2026-11-29, 20:34-20:51).** `ME_V90_UPSTREAM_3429=1`
 against `=0` through a runtime drop-in, 4 rounds alternated, `AT+MS=V90`.
