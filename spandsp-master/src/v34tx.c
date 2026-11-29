@@ -6732,6 +6732,18 @@ static complex_sig_t get_v90_wait_info1a_baud(v34_state_t *s)
             s->rx.received_event = V34_EVENT_NONE;
             s->rx.persistence1 = 0;
             s->rx.persistence2 = 0;
+            /* §9.5 omits INFO0, as on the analogue branch above.  Left false,
+               tone_a_carrier_present() kept its pre-INFO0a 2400 Hz bin gate
+               (there to reject V.8 JM) for the whole retrain.  That gate is
+               measured over 40 ms blocks, so the block straddling the
+               analogue modem's L2 -> Tone A edge read low and blanked up to
+               40 ms of a 9.2.2.1.6 Tone A that lasts only 50 ms before its
+               reversal: the 9.2.1.1.6 reversal was missed on a block-phase
+               coin flip (Agere, 20 bits counted against the 21 needed),
+               SECOND_B ran to the 9.2.1.2.4 deadline, the analogue modem's
+               INFO1a came ~0.76 s late, and its TRN1d verdict then declined
+               V.90 on the second attempt. */
+            s->rx.info0_received = true;
             s->rx.current_demodulator = V34_MODULATION_TONES;
             s->rx.stage = V34_RX_STAGE_TONE_A;
         }
