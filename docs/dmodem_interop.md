@@ -581,8 +581,13 @@ tx_phase 6, a Table 11 INFO1a, and then on 42901c91 a flip on S in a 64-symbol
 window, PP residual 0.091, the J, Phase 4, LAPM, CONNECT 21600 and exact
 data both ways. 33e2069e did the same on 3 of 3 with identical data. Those
 retrains come before the V90_CP stage, though, so this is the case that
-already worked; the failing one (an attempt that reached V90_CP) has only the
-replay evidence above.
+already worked. The failing route (an attempt that reached V90_CP) can be
+reached offline with a 1 s burst, `NET_NOISE=28:3000:0:29`, but the outcome
+varies with timing (8 serial calls alternated: 33e2069e never fell back by it,
+retrains at tx_phase 14, 22, 6). On 42901c91 one call retrained at tx_phase 15
+and connected V.34 31200 with exact data both ways: the route that ended NO
+CARRIER live now reaches data, once, with no old-build counterpart in the same
+run.
 
 **3429 re-run on f07cb576 (2026-11-29, 20:34-20:51).** `ME_V90_UPSTREAM_3429=1`
 against `=0` through a runtime drop-in, 4 rounds alternated, `AT+MS=V90`.
