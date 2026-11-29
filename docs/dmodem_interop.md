@@ -532,6 +532,26 @@ Broadcom attempt at the same failing phase, which removes the retry diversity,
 so V.90 is declined after 2 retrains. **The steer must not be a global default
 at 38**. The clamp has no such cost on any peer measured.
 
+**Agere, clamp alone without the Sd steer (2026-11-30, 03:38-03:54).** This is
+what the default would be. 4 rounds, arms alternated, 2 calls per arm per
+round, PPP 10 echoes and 10 pings:
+
+| arm | V.90 | other | first-attempt retrain (tx_phase 6) | second attempt retrained again (tx_phase 15) |
+|---|---|---|---|---|
+| defaults | 1/8 (50666, 35 dB) | V.34 31200 x1; NO CARRIER x6 | 7/8 | 5 of 7, then V.34 fallback |
+| `ME_V90_SHAPING_CLAMP=1` | 8/8 (50666 x5 at 35 dB, 53333 x3) | - | 3/8 | 0 of 3 |
+
+All 8 clamped calls passed PPP 10/10. Without the steer, the Agere's
+first-attempt TRN1d verdict still depends on the Sd phase. What the clamp
+removes is the second attempt's later retrain at tx_phase 15, which reaches
+V.90's decline and the V.34 fallback. The 7/8 against 3/8 first-attempt
+difference is not significant at this sample size.
+
+**Open: our V.34 fallback against the Agere ends NO CARRIER** on 6 of 7
+fallbacks here (the Agere hangs up). It is not investigated. It also means the
+"Agere V.90 first-attempt" figures above understate the default's cost:
+without the clamp, a miss usually loses the call.
+
 **3429 re-run on f07cb576 (2026-11-29, 20:34-20:51).** `ME_V90_UPSTREAM_3429=1`
 against `=0` through a runtime drop-in, 4 rounds alternated, `AT+MS=V90`.
 Per call: first attempt, then retrains, then the final result.
