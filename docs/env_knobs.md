@@ -70,7 +70,7 @@ or the makefile, `s` a script, `d` a current doc, `h` `docs/project_history.md`
 | `ME_G711_CAPTURE` | line_supervisor_test.c, modem_engine.c | Record the wire codewords both ways. |
 | `VPCM_ME_VERBOSE` | modem_engine.c | Engine log verbosity. |
 
-## Live-path switches (166, 18 with no test/script/doc reference)
+## Live-path switches (166, 17 with no test/script/doc reference)
 
 | name | read in | default | refs | nearest comment |
 |---|---|---|---|---|
@@ -178,9 +178,9 @@ or the makefile, `s` a script, `d` a current doc, `h` `docs/project_history.md`
 | `ME_V90_RETRAIN_SD_DELAY_MS` | modem_engine.c |  | d | for every retrained attempt. |
 | `ME_V90_SD_DELAY_MS` | modem_engine.c | -1 | dh | ME_V90_SD_DELAY_MS sets the initial wait instead (0..500 ms; 0 = Sd at once, the old default). |
 | `ME_V90_SD_JA_PHASE` | modem_engine.c | -1 | d | ME_V90_SD_JA_PHASE (experiment): 0..47, Sd's target phase against the analogue's Ja onset. |
-| `ME_V90_SD_JA_RTD` | modem_engine.c | -1 | - | ME_V90_SD_JA_RTD (experiment): the steer's round trip in samples in place of RTDEd; -1 = RTDEd. |
+| `ME_V90_SD_JA_RTD` | modem_engine.c | -1 | d | ME_V90_SD_JA_RTD (experiment): the steer's round trip in samples in place of RTDEd; -1 = RTDEd. |
 | `ME_V90_SD_RTD_MARGIN_MS` | modem_engine.c | 60 | d | ME_V90_SD_RTD_MARGIN_MS: the hold's margin past two round trips. |
-| `ME_V90_SHAPING_CLAMP` | v90.c |  | d | ME_V90_SHAPING_CLAMP (experiment): 1 holds the shaping metric's b1/b2 to /b/ <= 1 (5.4.5.6). |
+| `ME_V90_SHAPING_CLAMP` | v90.c |  | d | ME_V90_SHAPING_CLAMP: 0 disables the shaping metric's /b1/,/b2/ <= 1 clamp (5.4.5.6). |
 | `ME_V90_SWEEP_EYE_ABS` | v34rx.c |  | sdh | ME_V90_SWEEP_EYE_ABS=1 restores the absolute eye test that used to gate the |
 | `ME_V90_SWEEP_NEEDS_EVIDENCE` | v34rx.c |  | sdh |  |
 | `ME_V90_T3_CPPRIME_LOOKAHEAD` | v34rx.c |  | d | CP' is decoded behind the physical input: B1 may already be in |

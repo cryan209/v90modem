@@ -498,8 +498,8 @@ rounds alternated, 2 calls per arm per round, PPP with 10 echoes and 10 pings:
 | clamped | 16 | 0 | 16 | 50666 x15, 52000 x1 |
 
 Live and offline together: 8 of 64 calls with literal b2 against 0 of 64
-clamped, and the clamp costs no rate. Whether to make it the default is still
-open; the default stays off.
+clamped, and the clamp costs no rate. **It is the default since 2026-11-30**
+(after the peer sweeps below); `ME_V90_SHAPING_CLAMP=0` restores literal b2.
 
 **Scope of the clamp.** It changes the metric only when the CP sends |b1| or
 |b2| above 1 (`v90_evaluate_shaper_rule`, `v90.c`), which 5.4.5.6 does not

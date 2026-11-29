@@ -2553,8 +2553,9 @@ static bool v90_shaper_metric_transmit_levels(void)
     return true;
 }
 
-/* Experiment ME_V90_SHAPING_CLAMP (docs/dmodem_interop.md, 2026-11-30):
- * 1 = hold the metric's zeros b1/b2 to §5.4.5.6's |b| <= 1.  Agere's CP asks
+/* Hold the metric's zeros b1/b2 to §5.4.5.6's |b| <= 1 (docs/dmodem_interop.md,
+ * default since 2026-11-30; ME_V90_SHAPING_CLAMP=0 restores literal b1/b2).
+ * The Agere's and the Broadcom's CPs ask
  * for a2 = -1 with b2 = -65/64, and honouring that literally leaves a coherent
  * 4000 Hz line in our downstream (12% of its power; an independent spec shaper
  * on the same magnitudes does the same, b2 = -1 does not).  The metric only
@@ -2565,10 +2566,10 @@ static bool v90_shaping_clamp_zeros(void)
     static int clamp = -1;
 
     if (clamp < 0) {
-        /* ME_V90_SHAPING_CLAMP (experiment): 1 holds the shaping metric's b1/b2 to |b| <= 1 (5.4.5.6). */
+        /* ME_V90_SHAPING_CLAMP: 0 disables the shaping metric's |b1|,|b2| <= 1 clamp (5.4.5.6). */
         const char *value = getenv("ME_V90_SHAPING_CLAMP");
 
-        clamp = (value && *value && atoi(value) != 0) ? 1 : 0;
+        clamp = (value && *value && atoi(value) == 0) ? 0 : 1;
     }
     return clamp == 1;
 }
