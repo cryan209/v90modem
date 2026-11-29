@@ -576,7 +576,13 @@ at entry) leaves the six at 0.170, so the budget is not what holds them above
 0.118. Offline (`interop_call ./half_agdbg`, netsim loop 0.45) the Agere did
 not fall back once in 40 calls, even with `ME_V90_SD_JA_PHASE=10`, so that
 harness cannot test this path. Both builds connected V.90 on all 40 with
-identical data.
+identical data. With `NET_FLOOR=150` it does fall back: two retrains at
+tx_phase 6, a Table 11 INFO1a, and then on 42901c91 a flip on S in a 64-symbol
+window, PP residual 0.091, the J, Phase 4, LAPM, CONNECT 21600 and exact
+data both ways. 33e2069e did the same on 3 of 3 with identical data. Those
+retrains come before the V90_CP stage, though, so this is the case that
+already worked; the failing one (an attempt that reached V90_CP) has only the
+replay evidence above.
 
 **3429 re-run on f07cb576 (2026-11-29, 20:34-20:51).** `ME_V90_UPSTREAM_3429=1`
 against `=0` through a runtime drop-in, 4 rounds alternated, `AT+MS=V90`.
