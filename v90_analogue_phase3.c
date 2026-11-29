@@ -49,6 +49,7 @@ struct v90_analogue_phase3_s {
     int                    upstream_rate_n;
     int                    upstream_min_n;
     int                    upstream_max_n;
+    int                    baud_rate_code;  /* INFO1a bits 34:36 */
     int                    round_trip_delay_samples;
     bool                   zero_length_dil;
     uint64_t               rx_samples;
@@ -115,6 +116,7 @@ v90_analogue_phase3_t *v90_analogue_phase3_init(const v90_analogue_phase3_config
     s->digital_max_tx_dbm0 = cfg->digital_max_tx_dbm0;
     s->upstream_min_n = cfg->upstream_min_n;
     s->upstream_max_n = cfg->upstream_max_n;
+    s->baud_rate_code = cfg->baud_rate_code;
     s->round_trip_delay_samples = cfg->round_trip_delay_samples > 0
                                 ? cfg->round_trip_delay_samples : 0;
     s->zero_length_dil = (cfg->dil.n == 0);
@@ -406,6 +408,12 @@ static void start_phase4(v90_analogue_phase3_t *s)
                 s->cp = cp;
             }
         }
+    }
+    /* Bits 36:48: 33600 (bit 12) exists only at 3429 baud (V.34 Table 2),
+     * the optional V.90 6.2 upstream rate INFO1a selected. */
+    if (s->baud_rate_code == 5) {
+        s->cpt.upstream_rate_mask |= 0x1000;
+        s->cp.upstream_rate_mask |= 0x1000;
     }
     /* §9.4.2.4 has both modems take the highest rate enabled in both, so a
      * local cap only holds if CP stops advertising the rates above it. */

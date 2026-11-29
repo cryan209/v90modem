@@ -67,6 +67,81 @@ Our side needs these settings to do V.92 PCM upstream:
 The failing rows and a SmartLink control gave the same verdicts unpaced (the
 default) and with `MODEM_REALTIME=1`; the passing rows were run paced.
 
+## Optional 3429-baud upstream, opt-in (2026-11-29)
+
+`ME_V90_UPSTREAM_3429=1` turns on V.90 6.2's optional 3429-symbol/s upstream.
+It is off by default and nothing changes without it. With it, as the digital
+modem:
+- INFO0d bit 40 is set (Table 7) and INFO1d offers its 3429 row (Table 9 =
+  V.34 Table 15, bits 70:78).
+- The V.34 profile a V.90 call starts on is 3429/33600 instead of 3200/31200,
+  so the row and MP can reach 33600 (V.34 Table 2). The 3000 and 3200 rows stay
+  capped at their own maxima.
+- An INFO1a with Table 10 bits 34:36 = 5 is accepted. Without the knob it is
+  still rejected, which is what the Intel/Conexant V.92 needs
+  (`serial-x0-2052`).
+- The T/3 upstream receiver runs at 72000/7 Hz (3 x 2400 x 10/7, V.34 Table 1).
+  An integer 10286 Hz would be a 125 ppm clock error, which V.90 cannot
+  survive, so the rate is now a fraction (`v90_t3_internal_den`). At 3000 and
+  3200 the denominator is 1 and the arithmetic is unchanged.
+
+As the analogue modem it picks 3429 when INFO0d bit 40 and INFO1d's row both
+allow it, and opens CP bit 12 (33600).
+
+Two traps came up. Both stay hidden as long as the peer picks 3429:
+- The 3429/33600 start profile has no V.34 Table 2 mapping at 3000 or 3200. An
+  analogue modem that kept 3200 then lost the pre-MP 4-point measurement, because
+  the B1 template model could not be built. The result was four retrains in the
+  loopback. The receive rate is now capped at the selected symbol rate's
+  maximum before the T/3 capture starts.
+  The same thing would break a 3000-baud upstream with the knob OFF (31200 has
+  no 3000 mapping). That fix is not in this change.
+- A retrain restart (9.5.1.1) stays on 3200/31200. It cannot offer the 3429
+  row anyway, because no INFO0 is re-sent and INFO1d reads "3429=0". The first
+  version restarted on 3429/33600, and an HSF that then declined V.90 at 3200
+  left its V.34 fallback with an unmappable ceiling.
+
+**Loopback** (`engine_pair_test`, three rows in `tests/fast.list`): 3429/33600
+up, 56000 down, V.14 exact both ways in both laws. B1 is acquired at 100%. Our
+4-point SNR reads 37.4 dB. When only the digital side offers 3429, the analogue
+modem keeps 3200 and runs 31200.
+
+**D-Modem rows** (CT 128, knob on, our side only):
+
+| row | upstream chosen | upstream rate | data |
+|---|---|---|---|
+| agere_v90_ulaw | 3429 | 24000 | exact |
+| agere_v92_ulaw (runs V.90) | 3429 | 24000 | exact |
+| broadcom_v90_ulaw | 3429 | 24000 | exact |
+| broadcom_v92_ulaw | PCM (V.92) | -- | exact |
+| hsf_v90_ulaw | 3429, then retrain to 3200 and V.34 fallback | -- | exact |
+| hsf_v92_* | V.92, then V.90 3200 and V.34 fallback | -- | 6 of 8 exact |
+
+**So it is not a rate gain yet on this line.** With the knob off, Agere and
+Broadcom run a 3200 upstream at 28800: our 4-point SNR is 33.9-34.0 dB. At
+3429 the same rows read 28.8-28.9 dB and get 24000. D-Modem's own `half_open8`
+on the same rows gets Agere 24000 and Broadcom 33600, both at 3429, and its L2
+probe reads 36.4 dB at 3429. Forced rates against Broadcom at 3429
+(`ME_V90_UPSTREAM_NO_SNR_CAP=1`) give these results:
+- 26400 is exact.
+- At 28800, B1 is acquired (99.9%) but the data fails.
+- At 33600, B1 is never acquired.
+
+So the SNR cap's 24000 is one step under what decodes. The 5 dB we lose at
+3429, and D-Modem does not, is in our receiver or in what our INFO1d asks the
+peer to send (the 3429 row's pre-emphasis comes from our L2 probe). The 3429
+band reaches 39-3879 Hz, wider than 3200's, and `NET_LOOP=0.45` is a real loop.
+That is the next thing to look at before 3429 can be a default. A live A/B on
+v90ras is also still owed (see the scope note above).
+
+**Knob off:** the full 27-row matrix gave 25 of 27 in one sweep. The two misses
+were `hsf_v92_ulaw` and `we_broadcom_v34_ulaw`, and the sweep ran alongside
+other CT 128 load. Re-run three times each on this change and on unpatched
+main, both passed 3 of 3 on both. The HSF V.92 rows are flaky either way, and
+the failure takes the same path every time: CPd deadline, two Phase 2
+restarts, then a V.34 fallback that never connects. Over 8 calls (both laws, 4 each),
+the knob off gave 7 of 8 and the knob on 6 of 8.
+
 ## Full matrix run, live rows included (2026-11-27, d91b4de3)
 
 `LIVE=1 SIP_V90MODEM=<checkout>/sip_v90_modem tools/dmodem_matrix.sh` on CT
@@ -197,6 +272,9 @@ Two things are now visible that were hidden behind it:
   opt-in in a session of its own, and V.92 keeps the −6 dBm0 INFO0d
   ceiling. The HSF stays on its V.34 26400 fallback rather than every other
   peer losing downstream rate.)
+  (2026-11-29: built, opt-in: `ME_V90_UPSTREAM_3429`. Agere and Broadcom
+  take it and pass exact, but at 24000 against 28800 on 3200. See "Optional
+  3429-baud upstream" below.)
 - Agere retrains during our Jd, and HSF during our DIL. Agere's is explained
   in the next section; HSF's is not yet.
 

@@ -701,6 +701,13 @@ PAIR_RETRAIN=answer ME_DATA_FRAMING=lapm ./v32bis_engine_pair_test alaw v8
 # the code itself) keeps them off the DTE (docs/v90_upstream_data_path.md).
 ./engine_pair_test --payload-first --expect V90 --both-env ME_DATA_FRAMING=v14 --call-env ME_V90_ROLE=analogue --payload-printable "line 6 " --payload-reps 100 --seconds 60 --answer-log "CONNECT deferred: upstream B1 not acquired"
 ./engine_pair_test --payload-first --alaw --expect V90 --both-env ME_DATA_FRAMING=v14 --call-env ME_V90_ROLE=analogue --payload-printable "line 6 " --payload-reps 100 --seconds 60 --answer-log "CONNECT deferred: upstream B1 not acquired"
+# V.90 6.2's optional 3429-baud upstream (ME_V90_UPSTREAM_3429, default
+# off): INFO0d bit 40 and INFO1d's 3429 row, INFO1a code 5, T/3 at 72000/7 Hz
+# and CP/MP up to 33600 (V.34 Table 2), V.14 exact both ways.  The third row
+# is the digital side offering it to an analogue modem that keeps 3200.
+./engine_pair_test --payload-first --expect V90 --both-env ME_V90_UPSTREAM_3429=1 --both-env ME_DATA_FRAMING=v14 --call-env ME_V90_ROLE=analogue --payload-printable "line 6 " --payload-reps 100 --seconds 60 --answer-log "V.90 upstream RX data prepared (3429 baud, 33600 bps" --call-log "upstream V.34 33600 bps"
+./engine_pair_test --payload-first --alaw --expect V90 --both-env ME_V90_UPSTREAM_3429=1 --both-env ME_DATA_FRAMING=v14 --call-env ME_V90_ROLE=analogue --payload-printable "line 6 " --payload-reps 100 --seconds 60 --answer-log "V.90 upstream RX data prepared (3429 baud, 33600 bps" --call-log "upstream V.34 33600 bps"
+./engine_pair_test --payload-first --expect V90 --answer-env ME_V90_UPSTREAM_3429=1 --both-env ME_DATA_FRAMING=v14 --call-env ME_V90_ROLE=analogue --payload-printable "line 6 " --payload-reps 100 --seconds 60 --answer-log "3200=13 3429=14" --answer-log "upstream selection: 3200 baud" --call-log "upstream V.34 31200 bps"
 # ...and from the FIRST data frame.  The V0 epoch used to be found by parity
 # ~280 ms into DATA, unconstrained until then; with 40 ms more round trip a
 # symbol error landed there and put four junk characters ahead of every

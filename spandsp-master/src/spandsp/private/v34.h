@@ -1238,6 +1238,11 @@ typedef struct
         Advertising it is what makes an analogue peer select V.92 rather than
         V.90, so it exists to exercise the Phase 3/4 upstream receivers. */
     bool v92_pcm_upstream_capable;
+    /*! \brief V.90 6.2: the optional 3429-symbol/s upstream.  Digital role:
+        INFO0d bit 40 (Table 7) and INFO1d's 3429 row.  Analogue role: prefer
+        3429 in INFO1a when the digital modem offered both.  Off by default
+        (ME_V90_UPSTREAM_3429, docs/env_knobs.md). */
+    bool v90_upstream_3429;
     /*! \brief V.90: count of L1/L2 rounds sent (need 2 before INFO1d) */
     int v90_l2_count;
     /*! \brief V.90 answerer: consecutive fast Tone-A recoveries while waiting
@@ -2082,8 +2087,12 @@ typedef struct
         solution; raw/FIR/FSE state then continues unchanged into DATA. */
     bool v90_t3_prepared;
     int v90_t3_trellis_size;
-    /*! \brief Three-times-symbol-rate clock: 9000 for 3000 baud, 9600 for 3200. */
+    /*! \brief Three-times-symbol-rate clock, v90_t3_internal_rate /
+        v90_t3_internal_den Hz: 9000/1 for 3000 baud, 9600/1 for 3200, and
+        72000/7 for 3429 (V.34 Table 1: 2400*10/7 baud, which no integer Hz
+        holds -- 10286 would be a 125 ppm clock error).  A zero den is 1. */
     int v90_t3_internal_rate;
+    int v90_t3_internal_den;
     bool v90_t3_active;
     bool v90_t3_acquisition_attempted;
     bool v90_t3_acquired;

@@ -1062,6 +1062,12 @@ SPAN_DECLARE(void) v34_set_v92_info0_capabilities(v34_state_t *s,
 SPAN_DECLARE(void) v34_set_v92_pcm_upstream_capability(v34_state_t *s,
                                                         int pcm_upstream_capable);
 
+/*! V.90 6.2's optional 3429-symbol/s upstream.  Digital role: set INFO0d
+    bit 40 (Table 7) and offer INFO1d's 3429 row.  Analogue role: select 3429
+    in INFO1a (Table 10 bits 34:36 = 5) when INFO0d bit 40 and INFO1d's row
+    both allow it.  Defaults to off; v34_restart() clears it. */
+SPAN_DECLARE(void) v34_set_v90_upstream_3429(v34_state_t *s, int enable);
+
 #if defined(__cplusplus)
 }
 #endif

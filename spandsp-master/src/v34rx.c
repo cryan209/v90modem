@@ -13168,6 +13168,19 @@ complexf_t v34_rx_b1_equalized_symbol(const v34_rx_state_t *s, int symbol)
 #if defined(V34RX_OPTIMIZE_REGIONS)
 #pragma clang optimize on
 #endif
+/* The T/3 clock's denominator (see v90_t3_internal_den) and rate in Hz. */
+static int v90_t3_den(const v34_rx_state_t *s)
+{
+    return (s->v90_t3_internal_den > 0)  ?  s->v90_t3_internal_den  :  1;
+}
+/*- End of function --------------------------------------------------------*/
+
+static double v90_t3_rate_hz(const v34_rx_state_t *s)
+{
+    return (double) s->v90_t3_internal_rate/v90_t3_den(s);
+}
+/*- End of function --------------------------------------------------------*/
+
 static complexf_t v90_t3_raw_get(const v34_rx_state_t *s, int64_t index)
 {
     complexf_t z = {0.0f, 0.0f};
@@ -13333,7 +13346,7 @@ static void v90_t3_make_rrc(v34_rx_state_t *s)
     memset(s->v90_t3_rrc_fx, 0, sizeof(s->v90_t3_rrc_fx));
     v34_fx_nco_init(&s->v90_t3_nco,
                     -(double) carrier_frequency(s->baud_rate, s->high_carrier),
-                    (double) s->v90_t3_internal_rate);
+                    v90_t3_rate_hz(s));
 #endif
 }
 
@@ -13685,7 +13698,7 @@ static float v90_t3_offset_rotation(const v34_rx_state_t *s, float offset)
     return (s->v90_t3_fse_conjugate ? -1.0f : 1.0f)
          * 2.0f*3.14159265f
          * carrier_frequency(s->baud_rate, s->high_carrier)
-         * offset/s->v90_t3_internal_rate;
+         * offset/(float) v90_t3_rate_hz(s);
 }
 /*- End of function --------------------------------------------------------*/
 
@@ -14154,7 +14167,7 @@ static void v90_t3_emit_ready(v34_rx_state_t *s)
                         s->v90_t3_data_symbols,
                         (int64_t) s->v90_t3_next_symbol, pre, (double) frac,
                         s->v90_t3_fse_conjugate ? 1 : 0,
-                        s->v90_t3_internal_rate,
+                        (int) lround(v90_t3_rate_hz(s)),
                         (double) carrier_frequency(s->baud_rate, s->high_carrier),
                         (int64_t) s->v90_t3_input_count,
                         (int64_t) s->v90_t3_next_output,
@@ -17131,7 +17144,7 @@ commit:
              "Rx - V.90 upstream B1 acquired at %d Hz T/3 "
              "(baud=%d carrier=%s sample=%lld, symbols=%d, fit=%.1f%%, "
              "conjugate=%d, tap=%d, trellis=%d)\n",
-             s->v90_t3_internal_rate,
+             (int) lround(v90_t3_rate_hz(s)),
              baud_rate_parameters[s->baud_rate].baud_rate,
              s->high_carrier ? "high" : "low",
              (long long)best_first, s->v90_t3_b1_symbols,
@@ -17253,7 +17266,8 @@ static void v90_t3_put_sample(v34_rx_state_t *s, complexf_t value)
 {
     double angle = -2.0*M_PI
                  * carrier_frequency(s->baud_rate, s->high_carrier)
-                 * (double)s->v90_t3_output_count/s->v90_t3_internal_rate;
+                 * (double)s->v90_t3_output_count*v90_t3_den(s)
+                 / s->v90_t3_internal_rate;
     complexf_t mixed;
     complexf_t filtered = {0.0f, 0.0f};
 
@@ -17413,8 +17427,8 @@ static int v90_t3_primary_rx(v34_rx_state_t *s, const int16_t amp[], int len)
         {
             int64_t a0 = s->v90_t3_run_start - half;
             int64_t a1 = s->v90_t3_input_count + V34_V90_T3_HILBERT_TAPS + half;
-            int64_t from = a0*(int64_t) s->v90_t3_internal_rate/8000;
-            int64_t to = a1*(int64_t) s->v90_t3_internal_rate/8000 + 1;
+            int64_t from = a0*(int64_t) s->v90_t3_internal_rate/(8000*v90_t3_den(s));
+            int64_t to = a1*(int64_t) s->v90_t3_internal_rate/(8000*v90_t3_den(s)) + 1;
 
             if (s->v90_t3_run_len == V34_V90_T3_ERASE_MIN_RUN
                 ||
@@ -17453,13 +17467,13 @@ static int v90_t3_primary_rx(v34_rx_state_t *s, const int16_t amp[], int len)
             s->v90_t3_input[ring] = analytic;
         }
         /* Exact rational interpolation from the 8 kHz bearer to three
-           samples/symbol: 9 kHz (9/8) at 3000 baud and 9.6 kHz (6/5) at
-           3200.  Publication is delayed by half the window; external input
+           samples/symbol: 9 kHz (9/8) at 3000 baud, 9.6 kHz (6/5) at
+           3200 and 72/7 kHz (9/7) at 3429.  Publication is delayed by half the window; external input
            accounting remains exactly the caller's 8 kHz sample count. */
-        while (8000*s->v90_t3_next_output
+        while ((int64_t) 8000*v90_t3_den(s)*s->v90_t3_next_output
                <= (int64_t)s->v90_t3_internal_rate*(n - half))
         {
-            double t = 8000.0*s->v90_t3_next_output
+            double t = 8000.0*v90_t3_den(s)*s->v90_t3_next_output
                      / s->v90_t3_internal_rate;
             int centre = (int)floor(t);
             complexf_t y = {0.0f, 0.0f};
@@ -20604,7 +20618,8 @@ SPAN_DECLARE(int) v34_v90_prepare_upstream_data(v34_state_t *s,
     int max_bit_rate_n;
 
     if (!s || (baud_rate != V34_BAUD_RATE_3000
-               && baud_rate != V34_BAUD_RATE_3200)
+               && baud_rate != V34_BAUD_RATE_3200
+               && baud_rate != V34_BAUD_RATE_3429)
         || (high_carrier != 0 && high_carrier != 1)
         || bit_rate < 2400 || bit_rate > 33600 || (bit_rate % 2400) != 0)
         return -1;
@@ -20726,8 +20741,24 @@ SPAN_DECLARE(int) v34_v90_upstream_capture_early(v34_state_t *s)
     if (s->rx.v90_t3_active)
         return 0;
     /*endif*/
+    /* With the 3429 upstream enabled the call starts on the 3429/33600
+       profile (V.90 6.2), and 33600 has no V.34 Table 2 mapping at the 3000
+       or 3200 an analogue modem may still select: the B1 template model
+       below could not be built and the measurement was lost.  Cap the
+       receive rate at the selected symbol rate's maximum until MP sets it
+       (v34_v90_prepare_upstream_data()). */
+    if (s->tx.v90_upstream_3429
+        &&  s->rx.baud_rate >= V34_BAUD_RATE_2400
+        &&  s->rx.baud_rate <= V34_BAUD_RATE_3429
+        &&  s->rx.bit_rate > baud_rate_parameters[s->rx.baud_rate].max_bit_rate_code)
+    {
+        s->rx.bit_rate = baud_rate_parameters[s->rx.baud_rate].max_bit_rate_code;
+        v34_set_working_parameters(&s->rx.parms, s->rx.baud_rate, s->rx.bit_rate, false);
+    }
+    /*endif*/
     if ((s->rx.baud_rate != V34_BAUD_RATE_3000
-         &&  s->rx.baud_rate != V34_BAUD_RATE_3200)
+         &&  s->rx.baud_rate != V34_BAUD_RATE_3200
+         &&  s->rx.baud_rate != V34_BAUD_RATE_3429)
         ||  v90_upstream_t2_enabled())
     {
         return -1;
@@ -21755,11 +21786,26 @@ bool v34_rx_t2_data_path(const v34_rx_state_t *s)
 static bool v90_t3_start(v34_rx_state_t *rx)
 {
     rx->v90_t3_active = false;
-    rx->v90_t3_internal_rate =
-        3*baud_rate_parameters[rx->baud_rate].baud_rate;
-    if (rx->v90_t3_internal_rate != 9000
-        && rx->v90_t3_internal_rate != 9600)
+    /* V.90 6.2: 3000 and 3200 are required of the digital modem, 3429 is
+       optional (INFO0d bit 40).  V.34 Table 1 gives 3429 as 2400*10/7. */
+    switch (rx->baud_rate)
+    {
+    case V34_BAUD_RATE_3000:
+        rx->v90_t3_internal_rate = 9000;
+        rx->v90_t3_internal_den = 1;
+        break;
+    case V34_BAUD_RATE_3200:
+        rx->v90_t3_internal_rate = 9600;
+        rx->v90_t3_internal_den = 1;
+        break;
+    case V34_BAUD_RATE_3429:
+        rx->v90_t3_internal_rate = 72000;
+        rx->v90_t3_internal_den = 7;
+        break;
+    default:
         return false;
+    }
+    /*endswitch*/
     rx->v90_t3_acquisition_attempted = false;
     rx->v90_t3_sweep_base = 0;
     rx->v90_t3_sweep_best = 0;

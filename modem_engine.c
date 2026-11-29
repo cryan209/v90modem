@@ -2020,6 +2020,32 @@ static bool v92_pcm_upstream_advertised(void)
     di_get_v250_settings(&cfg);
     return cfg.pig == 0;
 }
+/* ME_V90_UPSTREAM_3429=1: V.90 6.2's optional 3429-symbol/s upstream.
+ * Digital role: INFO0d bit 40 (Table 7), INFO1d's 3429 row, an INFO1a with
+ * Table 10 bits 34:36 = 5 accepted, and the upstream receivers run at
+ * 3429 (33600 max, V.34 Table 2).  Analogue role: select 3429 when the
+ * digital modem offers it.  Off by default: the Intel/Conexant V.92 already
+ * picks 3429 unoffered (reference-data/artifacts/serial-x0-2052), so the
+ * default needs a live A/B (docs/dmodem_interop.md). */
+static bool me_v90_upstream_3429_enabled(void)
+{
+    static int cached = -1;
+
+    if (cached < 0) {
+        const char *v = getenv("ME_V90_UPSTREAM_3429");
+
+        cached = (v && *v && *v != '0') ? 1 : 0;
+    }
+    return cached != 0;
+}
+/* The V.34 profile a V.90 call's upstream starts on.  §6.2 makes 3200
+ * mandatory and 3000/3429 optional; starting on 3429 (33600, V.34 Table 2)
+ * is what lets INFO1d offer the 3429 row and lets its rate reach MP.  The
+ * rows below it stay capped at their own Table 2 maxima. */
+static int me_v90_start_baud(void)
+{
+    return me_v90_upstream_3429_enabled() ? 3429 : 3200;
+}
 static int            g_v34_fallback_status = 0;
 static int            g_last_v90_bridge_rx_stage = -1;
 static int            g_last_v90_bridge_tx_stage = -1;
@@ -7038,6 +7064,11 @@ static void v34_put_aux_bit_cb(void *user_data, int bit);
 static bool v90_accept_cp_diag_locked(const vpcm_cp_diag_t *diag,
                                       const char *source);
 static int v90_selected_upstream_baud_locked(void);
+/* Table 10 bits 34:36 code -> symbols/s (3429 is V.34's rounded name). */
+static int v90_upstream_baud_hz(int baud_code)
+{
+    return baud_code == 3 ? 3000 : baud_code == 5 ? 3429 : 3200;
+}
 static void v92_su_rx_reset_locked(void);
 static void me_v92a_progress_locked(void);
 static void me_v92a_tx_locked(int16_t *samples, int count);
@@ -7181,7 +7212,7 @@ static void v90_cp_live_note_phase4_hint_locked(void)
     pthread_mutex_unlock(&g_v90_cp_live_mtx);
     ME_LOG("[ME] V.90 strict batch CP receiver armed at upstream sample %d (%d baud)\n",
            g_v90_cp_live_phase4_hint,
-           g_v90_cp_live_baud_code == 3 ? 3000 : 3200);
+           v90_upstream_baud_hz(g_v90_cp_live_baud_code));
 }
 
 /* Called after an actually accepted strict frame with g_state_mtx held. */
@@ -9019,7 +9050,7 @@ static bool v90_upstream_measure_locked(void)
     snr = v34_v90_upstream_4point_snr(g_v34, 600);
     {
         int offer = v90_mp_upstream_max_bps(g_v90);
-        int baud = v90_selected_upstream_baud_locked() == 3 ? 3000 : 3200;
+        int baud = v90_upstream_baud_hz(v90_selected_upstream_baud_locked());
         int cap = me_v90_upstream_rate_for_snr(snr, baud);
 
         /* V.90 9.4.2.4 / Table 16: MP's maximum and capability mask govern
@@ -9099,14 +9130,17 @@ static int v90_selected_upstream_baud_locked(void)
 
     if (g_v34 && v34_get_v90_received_info1a(g_v34, &info1a)
         && (info1a.upstream_symbol_rate_code == 3
-            || info1a.upstream_symbol_rate_code == 4))
+            || info1a.upstream_symbol_rate_code == 4
+            || (info1a.upstream_symbol_rate_code == 5
+                && me_v90_upstream_3429_enabled())))
         return info1a.upstream_symbol_rate_code;
     return 4;  /* Defensive fallback to mandatory analogue-modem support. */
 }
 
+/* V.34 Table 2 maxima for the V.90 upstream symbol rates (6.2). */
 static int v90_upstream_baud_max_bps(int baud_code)
 {
-    return baud_code == 3 ? 28800 : 31200;
+    return baud_code == 3 ? 28800 : baud_code == 5 ? 33600 : 31200;
 }
 
 /* Write the exact accepted Table 14 frame, rather than the demodulator's
@@ -9263,7 +9297,7 @@ static bool v90_accept_cp_diag_locked(const vpcm_cp_diag_t *diag,
             g_v90_upstream_prepared_bps = rate;
             g_v90_upstream_e_run = 0;
             ME_LOG("[ME] V.90 upstream RX data prepared (%d baud, %d bps, trellis 16); watching for E\n",
-                   baud == 3 ? 3000 : 3200, rate);
+                   v90_upstream_baud_hz(baud), rate);
         } else {
             ME_LOG("[ME] V.90 upstream RX data prepare FAILED (rate %d)\n", rate);
         }
@@ -11033,7 +11067,7 @@ static bool v90_upstream_adapt_locked(void)
         const char *fbm = getenv("ME_V34_FALL_BACK_MARGIN_DB");
         down_margin = (fbm && *fbm) ? (float) atof(fbm) : 1.0f;
     }
-    baud = v90_selected_upstream_baud_locked() == 3 ? 3000 : 3200;
+    baud = v90_upstream_baud_hz(v90_selected_upstream_baud_locked());
 
     if (g_v90_ua_probe_bps) {
         if (snr >= need - up_margin) {
@@ -11173,6 +11207,10 @@ static bool restart_v90_phase2_locked(const char *reason)
     /* V.90 9.5.1.1-.2 omits INFO0, not the configured receive ceiling.
      * Keep retrain INFO1d, MP and B1 consistent just as at initial startup
      * (V.250 6.4.1; V.90 8.2.3.2/Table 9). */
+    /* 3200 even with ME_V90_UPSTREAM_3429: 9.5.1.1 omits INFO0, so the
+     * retrain's INFO1d cannot offer the 3429 row (it needs the far INFO0's
+     * 3429 bits), and a 33600 ceiling has no V.34 Table 2 mapping at 3200 --
+     * an HSF that then declined V.90 left the V.34 fallback without one. */
     bps = me_v90_upstream_cap(g_v34_start_bps ? g_v34_start_bps
                                              : max_v34_bps_for_baud(3200));
     if (v34_restart(g_v34, 3200, bps, true) != 0) {
@@ -11311,6 +11349,7 @@ static bool restart_v90_phase2_locked(const char *reason)
     v34_set_v92_pcm_upstream_capability(g_v34,
                                         (v92_pcm_upstream_advertised()
                                          && !g_v92_pcm_upstream_withdrawn) ? 1 : 0);
+    v34_set_v90_upstream_3429(g_v34, me_v90_upstream_3429_enabled() ? 1 : 0);
     /* v34_restart() cleared the peer's INFO0a bits and the retrain will not
      * resend them; restore what the startup exchange established. */
     v34_set_v90_peer_info0_flags(g_v34,
@@ -11406,6 +11445,7 @@ static bool restart_v90_analogue_phase2_locked(const char *reason)
     g_v90a_data_bits_seen = 0;
     g_v90a_data_adp_count = 0;
 
+    /* 3200, as at the digital side's restart_v90_phase2_locked(). */
     if (v34_restart(g_v34, 3200, bps, true) != 0) {
         ME_LOG("[ME] V.90 analogue retrain restart failed (3200/%d)\n", bps);
         return false;
@@ -11415,6 +11455,7 @@ static bool restart_v90_analogue_phase2_locked(const char *reason)
     v34_set_v92_info0_capabilities(g_v34, g_enable_v92, 0);
     v34_set_v92_pcm_upstream_capability(g_v34,
         g_enable_v92 && v92_pcm_upstream_advertised());
+    v34_set_v90_upstream_3429(g_v34, me_v90_upstream_3429_enabled() ? 1 : 0);
     v34_tx_power(g_v34, -10.0f);
     v34_v90_start_analogue_retrain(g_v34);
 
@@ -11802,7 +11843,7 @@ static void v90_hold_sd_for_round_trip_locked(void)
         rtd = v34_get_round_trip_delay_samples(g_v34);
     if (rtd <= 0)
         return;
-    baud = v90_selected_upstream_baud_locked() == 3 ? 3000 : 3200;
+    baud = v90_upstream_baud_hz(v90_selected_upstream_baud_locked());
     age_ms = (int) ((int64_t) age_bits * 1000 / (2 * baud));   /* J: 2 bits a symbol */
     rtd_ms = rtd / 8;
     want_ms = v90_sd_round_trip_hold_ms(
@@ -15685,7 +15726,7 @@ static void v8_result_handler(void *user_data, v8_parms_t *result)
 
             /* §6.2: the analogue modem must support 3200; it may select 3000
              * after INFO1d.  Start with the mandatory capability ceiling. */
-            g_v34_start_baud = 3200;
+            g_v34_start_baud = me_v90_start_baud();
             start_v34_training();
             g_v34_start_baud = saved_baud;
             g_mod = ME_MOD_V90;
@@ -15709,6 +15750,7 @@ static void v8_result_handler(void *user_data, v8_parms_t *result)
                                                 me_short_phase2_enabled() ? 1 : 0);
                 v34_set_v92_pcm_upstream_capability(g_v34,
                     g_enable_v92 && v92_pcm_upstream_advertised());
+                v34_set_v90_upstream_3429(g_v34, me_v90_upstream_3429_enabled() ? 1 : 0);
             }
             g_v90a_started = false;
             g_v90a_complete_logged = false;
@@ -15763,7 +15805,7 @@ static void v8_result_handler(void *user_data, v8_parms_t *result)
         /* V.90 §6.2: the digital modem must receive both 3000 and 3200;
          * initialize at 3200 so INFO1d can enable both rows. */
         int saved_baud = g_v34_start_baud;
-        g_v34_start_baud = 3200;
+        g_v34_start_baud = me_v90_start_baud();
         start_v34_training();
         g_v34_start_baud = saved_baud;
         /* start_v34_training sets g_mod = ME_MOD_V34; override back to V90 */
@@ -15788,6 +15830,7 @@ static void v8_result_handler(void *user_data, v8_parms_t *result)
                                              && me_short_phase2_enabled()) ? 1 : 0);
             v34_set_v92_pcm_upstream_capability(g_v34,
                                                 v92_pcm_upstream_advertised() ? 1 : 0);
+            v34_set_v90_upstream_3429(g_v34, me_v90_upstream_3429_enabled() ? 1 : 0);
         }
         v90_cp_rx_init(&g_v90_cp_rx,
                        4,
@@ -17405,14 +17448,14 @@ static bool v90_p3_ja_grade(const int16_t *window, int n, int baud_code,
     int try_bauds[2];
     int n_try = 0;
 
-    /* V.90 §6.2 limits this upstream to 3000/3200 (3429 is optional and is
-     * not offered by the current profile).  Try INFO1a's selected rate first
-     * and the other required digital-modem rate as fallback.  This bounds the
-     * 800 ms grader to four rate/carrier passes per 80 ms tick. */
+    /* V.90 §6.2 requires 3000/3200 of this upstream; 3429 is optional
+     * (ME_V90_UPSTREAM_3429).  Try INFO1a's selected rate first and a
+     * required digital-modem rate as fallback (3200 for 3429).  This bounds
+     * the 800 ms grader to four rate/carrier passes per 80 ms tick. */
     try_bauds[n_try++] = baud_code;
     if (scan_full)
-        try_bauds[n_try++] = baud_code == P3_BAUD_3000
-                           ? P3_BAUD_3200 : P3_BAUD_3000;
+        try_bauds[n_try++] = baud_code == P3_BAUD_3200
+                           ? P3_BAUD_3000 : P3_BAUD_3200;
 
     for (int bi = 0; bi < n_try; bi++) {
         int b = try_bauds[bi];
@@ -19756,14 +19799,15 @@ static bool get_strict_v90_info1a_locked(v90_info1a_t *info, bool *v92_selected)
      * demotion path; the caller keys g_v92_active off *v92_selected, not off
      * the INFO0 contract, so a demoted call runs as ordinary V.90. */
     /* Table 10 bits 34:36: 3 = 3000, 4 = 3200, 5 = 3429, and the rate "shall be
-     * consistent with INFO1d".  We do not enable 3429 (INFO0d bit 40 = 0, and
-     * every INFO1d we send has that row at zero), and our Phase 4/data upstream
-     * receivers only exist for 3000/3200.  The Intel/Conexant V.92 modem selects
+     * consistent with INFO1d".  By default we do not enable 3429 (INFO0d bit
+     * 40 = 0, and every INFO1d we send has that row at zero); with
+     * ME_V90_UPSTREAM_3429 we offer it and the receivers run at 3429, and
+     * code 5 is accepted.  The Intel/Conexant V.92 modem selects
      * 3429 on some attempts anyway; following it put the whole of Phase 4 on a
      * baud rate nothing here can decode (reference-data/artifacts/serial-x0-2052: repeated CPt
      * at 3429, no frame ever accepted, the modem retrained 2.8 s into Ri).  It
      * picks 3200 on the retrain that follows. */
-    if (received.upstream_symbol_rate_code == 5) {
+    if (received.upstream_symbol_rate_code == 5 && !me_v90_upstream_3429_enabled()) {
         static bool logged;
 
         if (!logged) {
@@ -19780,9 +19824,10 @@ static bool get_strict_v90_info1a_locked(v90_info1a_t *info, bool *v92_selected)
      * INFO1a -- U_INFO=78, upstream 3200, downstream PCM -- and rejecting it
      * dropped 2 of 2 live calls to V.34 (2026-11-09).  The CRC protects the
      * frame; the fields we act on are checked below. */
+    /* 5 (3429) only reaches here when ME_V90_UPSTREAM_3429 offered it. */
     return received.u_info > 0
         && received.upstream_symbol_rate_code >= 3
-        && received.upstream_symbol_rate_code <= 4
+        && received.upstream_symbol_rate_code <= 5
         && received.downstream_rate_code == 6
         && v90_info1a_validate(info);
 }
@@ -21193,7 +21238,7 @@ static void enter_v90_phase4_rx_locked(void)
         v90_set_upstream_rate_limit(g_v90, limit);
         v90_set_upstream_rate_floor(g_v90, g_lim[LIM_MIN_RX]);
         ME_LOG("[ME] V.90 upstream selection: %d baud, rate cap %d bps, %s carrier\n",
-               baud == 3 ? 3000 : 3200, limit,
+               v90_upstream_baud_hz(baud), limit,
                v34_get_rx_high_carrier(g_v34) ? "high" : "low");
     }
     if (!g_v92_active) {

@@ -3671,3 +3671,20 @@ production a Diva call as 7811 (μ-law, rule skipped) then gave 0 of 31981.
 So on this path μ-law plus the inverse is as clean upstream as A-law end to
 end, and it keeps the card's drn 11 (41333) instead of A-law's drn 9
 (38666). The `[v90ras-law]` A-law rule for 79XX callers is still in place.
+
+## The optional 3429-baud upstream (2026-11-29)
+
+`ME_V90_UPSTREAM_3429=1`, off by default, enables V.90 6.2's 3429-symbol/s
+upstream: INFO0d bit 40, INFO1d's 3429 row, and INFO1a code 5. The T/3 branch
+then runs at 72000/7 Hz, a fraction because 3 x 3429 is not an integer
+(V.34 Table 1: 2400 x 10/7). That rate is kept as `v90_t3_internal_rate` /
+`v90_t3_internal_den`; the denominator is 1 at 3000 and 3200. The engine's
+upstream helpers (`v90_upstream_baud_hz()`, `v90_upstream_baud_max_bps()`)
+map code 5 to 3429 baud and 33600 bit/s.
+
+In the loopback it carries 33600 V.14-exact in both laws. Against D-Modem's
+Agere and Broadcom it decodes, but our 4-point SNR reads about 5 dB lower than
+at 3200 on the same line. That gives 24000 against 28800.
+`docs/dmodem_interop.md` ("Optional 3429-baud upstream") has the numbers and
+the two traps the 3429/33600 start profile set.
+

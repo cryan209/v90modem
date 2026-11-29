@@ -1231,8 +1231,10 @@ static int info0_sequence_tx(v34_tx_state_t *s)
         bitstream_put(&bs, &t, v90_info0d_bit_override("V90_INFO0D_B38", 1), 1);
         /* 39       PCM coding in use: 0 = u-law, 1 = A-law */
         bitstream_put(&bs, &t, v90_info0d_bit_override("V90_INFO0D_B39", s->v90_pcm_law), 1);
-        /* 40       Set to 1 = ability to operate V.90 with upstream symbol rate 3429 */
-        bitstream_put(&bs, &t, 0, 1);
+        /* 40       Set to 1 = ability to operate V.90 with upstream symbol rate 3429.
+                    V.90 6.2 makes 3429 optional; off unless the engine
+                    enables it (v34_set_v90_upstream_3429). */
+        bitstream_put(&bs, &t, s->v90_upstream_3429 ? 1 : 0, 1);
         /* 41       Reserved — set to 0 */
         bitstream_put(&bs, &t, 0, 1);
         bitstream_emit(&bs, &t);
@@ -1659,6 +1661,13 @@ static void prepare_info1c(v34_state_t *s)
         configured_max = (s->tx.baud_rate >= i  ||  v34_info1c_offer_all_rates(s))
                        ? v34_configured_rate_n(s, i)
                        : 0;
+        /* V.90 6.2: the digital modem starts on the 3200 profile, which
+           zeroes the 3429 row; with the optional 3429 upstream enabled
+           (INFO0d bit 40) INFO1d offers that row too. */
+        if (i == V34_BAUD_RATE_3429
+            &&  s->tx.v90_mode  &&  !s->calling_party  &&  s->tx.v90_upstream_3429)
+            configured_max = v34_configured_rate_n(s, i);
+        /*endif*/
         if (configured_max > 0
             &&
             !v34_capabilities.support_baud_rate_low_carrier[i]
@@ -1885,6 +1894,16 @@ static int v90_select_info1a_baud(const v34_state_t *s)
         V34_BAUD_RATE_3200, V34_BAUD_RATE_3000, V34_BAUD_RATE_3429
     };
 
+    /* With the optional 3429 upstream enabled here, take it when INFO0d
+       bit 40 says the digital modem can receive it and INFO1d's row is
+       usable (V.90 6.2, 8.2.3.2 Table 10 bits 34:36 "consistent with
+       INFO1d"). */
+    if (s->rx.info1c_received
+        &&  s->tx.v90_upstream_3429
+        &&  s->rx.info0d_upstream_3429_support
+        &&  s->rx.info1c.rate_data[V34_BAUD_RATE_3429].max_bit_rate > 0)
+        return V34_BAUD_RATE_3429;
+    /*endif*/
     if (s->rx.info1c_received) {
         for (unsigned i = 0; i < sizeof(preference)/sizeof(preference[0]); i++) {
             int baud = preference[i];
@@ -13308,6 +13327,14 @@ SPAN_DECLARE(void) v34_set_v92_pcm_upstream_capability(v34_state_t *s,
     if (!s)
         return;
     s->tx.v92_pcm_upstream_capable = pcm_upstream_capable != 0;
+}
+/*- End of function --------------------------------------------------------*/
+
+SPAN_DECLARE(void) v34_set_v90_upstream_3429(v34_state_t *s, int enable)
+{
+    if (!s)
+        return;
+    s->tx.v90_upstream_3429 = enable != 0;
 }
 /*- End of function --------------------------------------------------------*/
 

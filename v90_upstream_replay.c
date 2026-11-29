@@ -303,11 +303,18 @@ static int feed(v34_state_t *rx, int from, int to)
 }
 /*- End of function --------------------------------------------------------*/
 
+/* Table 10 bits 34:36: 3 = 3000, 4 = 3200, 5 = 3429 (V.90 6.2). */
+static int baud_hz(int baud_code)
+{
+    return baud_code == 3 ? 3000 : baud_code == 5 ? 3429 : 3200;
+}
+/*- End of function --------------------------------------------------------*/
+
 static v34_state_t *make_rx(int alaw, int baud_code, int high_carrier,
                             int bps, int verbose)
 {
     first_bit_sample = -1;
-    v34_state_t *rx = v34_init(NULL, baud_code == 3 ? 3000 : 3200, 21600,
+    v34_state_t *rx = v34_init(NULL, baud_hz(baud_code), 21600,
                                false, true,
                                replay_get_bit, NULL, replay_put_bit, NULL);
     logging_state_t *log;
@@ -366,21 +373,22 @@ int main(int argc, char *argv[])
     if (argc < 2)
     {
         fprintf(stderr,
-                "usage: %s <tap.g711> [ulaw|alaw] [3000|3200] [bps] [handover-sec [history-sec [cp-prime|mp-ack [max-first-bit-ms]]]]\n",
+                "usage: %s <tap.g711> [ulaw|alaw] [3000|3200|3429] [bps] [handover-sec [history-sec [cp-prime|mp-ack [max-first-bit-ms]]]]\n",
                 argv[0]);
         return 2;
     }
     /*endif*/
     path = argv[1];
     alaw = (argc > 2 && argv[2][0] == 'a');
-    baud_code = (argc > 3 && atoi(argv[3]) == 3000) ? 3 : 4;
+    baud_code = (argc > 3 && atoi(argv[3]) == 3000) ? 3
+              : (argc > 3 && atoi(argv[3]) == 3429) ? 5 : 4;
     bps = (argc > 4) ? atoi(argv[4]) : 9600;
     high_carrier = getenv("V90_REPLAY_HIGH_CARRIER") && atoi(getenv("V90_REPLAY_HIGH_CARRIER"));
     if (load_tap(path, alaw) != 0  ||  cancel_echo(alaw) != 0)
         return 1;
     /*endif*/
     printf("replay: %s, %s, %d baud, %d bps, %.1f s\n",
-           path, alaw ? "A-law" : "u-law", baud_code == 3 ? 3000 : 3200, bps,
+           path, alaw ? "A-law" : "u-law", baud_hz(baud_code), bps,
            sample_count/8000.0);
 
     /* Find the E handover.  Nothing but B1 correlates, so the candidate that
