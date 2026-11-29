@@ -156,21 +156,54 @@ knob loses, so the default stays off.** D-Modem's Agere and Broadcom dialled
   retrains, and one NO CARRIER. Knob on: V.34 31200 twice, and V.90
   **3429/33600 up** (46666 down) on the first attempt.
 
-The Agere's failure is its own Phase 3 giving up, not a missed S of ours. In
-a good call its S comes 17404 Jd symbols (2.2 s) into Jd; in the failures
-Tone A/silence comes at about 760 ms, with no S. Our downstream Sd/TRN1d/Jd
-are the same in both arms. Offline it reproduces only without the analogue
-loop:
-- `NET_LOOP=0.45` (the matrix): 3429/33600, with or without v90ras's
-  environment, and also with `MODEM_REALTIME=1` (2 of 2).
-- No loop (`NET=8000:8000:ulaw` alone): the same retrain at Jd, then V.34,
-  3 of 3 in BOTH arms.
+**Is the Agere loss ours? Checked field by field; the evidence says no.**
+- **Our Phase 3 transmit is byte-identical.** We compared our live TX taps
+  aligned at Sd: the failing knob-on call (`line0-422083`) and a passing
+  knob-off call (`line0-421652`) agree on 100% of bytes from Sd through
+  Sd/S-bar-d, TRN1d (20004 symbols) and Jd. They agree up to Sd+3.3 s,
+  where the Agere's Tone A begins. Two knob-off calls agree the same way.
+  The Ja-to-Sd hold (0 ms) and every stage time are the same in both arms.
+  So Jd's fields, the Sd/TRN1d lengths and the RTD hold do not depend on the
+  upstream baud.
+- **Phase 2 differences are conformant.** The Agere's own status log
+  (`half_agdbg` on the live calls) shows what it took from us. It accepted
+  INFO0d bit 40 and INFO1d's 3429 row and chose 3429 at 1959 Hz, with
+  pre-emphasis 0 and Tx power -3 dB. Those are the same fields as at 3200
+  (1920 Hz, 0, -3 dB). Its L2 analysis projects 33600 at 3429 (in-band SNR
+  36.1-36.3 dB). It measured the same RTD (83-93 ms) in both arms.
+- **The Agere fails on its own downstream training.** After "S/S~ to
+  acknowledge Ja detected" (our Sd/S-bar-d), it reports a PCM
+  Signal/Noise Ratio on our TRN1d and retrains with exception 40009326 when
+  that is low. On a bit-exact SIP bearer the figure is bimodal from call to
+  call, in both arms, while our bytes stay identical:
 
-A SIP bearer is that loop-free line. The note on `agere_v92_qc` in D-Modem's
-`interop_test.cpp` already says the Agere's V.90 training fails at some
-delays on such a line. Live, the knob-off delay evidently suits it at 3200,
-and the same line does not suit it at 3429. That is an inference: the Agere's
-own receiver was not instrumented.
+  | arm | first-attempt PCM SNR (Agere's log) | outcome |
+  |---|---|---|
+  | off (3200) | 17.4, 0.9, 34.4 dB | retrain, retrain, V.90 |
+  | on (3429) | 12.1, 1.2 dB | retrain, retrain (3200 retry: 34.4 dB, V.90) |
+
+  Counting the A/B above: the Agere reached V.90 on the first attempt 4 of 6
+  times at 3200 and 0 of 5 at 3429. The failure mode itself is not specific
+  to 3429.
+- **Offline it needs the loop-free line.** With `NET_LOOP=0.45` (a codec
+  sampling the analogue loop) the Agere passes 3429/33600 every time,
+  including with v90ras's environment and with `MODEM_REALTIME=1` (2 of 2).
+  Without the loop it retrains at Jd 3 of 3 in BOTH arms. D-Modem's own
+  note on `agere_v92_qc` says its V.90 training fails at some delays on such
+  a line.
+
+So the measured case is the Agere's PCM receiver on a sample-exact digital
+bearer. It reads our identical TRN1d at 1-17 dB on some calls and 34 dB on
+others, and in this small sample it was unlucky more often when its own
+upstream ran at 3429. We have not shown why its alignment luck would depend
+on its own symbol rate, and nothing we transmit differs. A real analogue line
+(a codec in the path) is what the Agere is built for, and offline it passes
+there at 3429.
+
+**Default:** stays off. The live per-peer rates are in the A/B above, and
+offline the Agere and Broadcom rows run 3429/33600. Switching the default
+would still cost the Agere's SIP-bearer first attempts 0 of 5 against 4 of 6,
+and it would need the Intel/Conexant check (`serial-x0-2052`).
 
 **Knob off:** the full 27-row matrix gave 25 of 27 in one sweep. The two misses
 were `hsf_v92_ulaw` and `we_broadcom_v34_ulaw`, and the sweep ran alongside
