@@ -590,6 +590,16 @@ netsim path cannot reproduce the bug: whether a 256-symbol window closes on S
 before PP is timing luck, and offline it lands well. The replays of the live
 taps are the only evidence that separates the two builds.
 
+**Live on 42901c91 (2026-11-30, 08:32-08:37, user-approved `/run` drop-in
+`ME_V90_SD_JA_PHASE=10`, clamp on, drop-in removed afterwards).** 6 Agere
+calls through SIP: 3 recovered to V.90 53333 after one tx_phase 6 retrain,
+and 3 fell back to V.34 after two tx_phase 6 retrains. All 3 fallbacks
+connected 31200 with V.42bis and PPP 10/10 echoes and pings. That is the
+route of fb1, the one fallback that also worked on the old build. The six that
+ended NO CARRIER had retrained at tx_phase 6 and then 15, and a bad Sd phase
+does not produce that, so live, the failing route still has only the replay
+evidence.
+
 **3429 re-run on f07cb576 (2026-11-29, 20:34-20:51).** `ME_V90_UPSTREAM_3429=1`
 against `=0` through a runtime drop-in, 4 rounds alternated, `AT+MS=V90`.
 Per call: first attempt, then retrains, then the final result.
