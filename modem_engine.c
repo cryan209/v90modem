@@ -2027,13 +2027,15 @@ static bool v92_pcm_upstream_advertised(void)
     di_get_v250_settings(&cfg);
     return cfg.pig == 0;
 }
-/* ME_V90_UPSTREAM_3429=1: V.90 6.2's optional 3429-symbol/s upstream.
- * Digital role: INFO0d bit 40 (Table 7), INFO1d's 3429 row, an INFO1a with
- * Table 10 bits 34:36 = 5 accepted, and the upstream receivers run at
- * 3429 (33600 max, V.34 Table 2).  Analogue role: select 3429 when the
- * digital modem offers it.  Off by default: the Intel/Conexant V.92 already
- * picks 3429 unoffered (reference-data/artifacts/serial-x0-2052), so the
- * default needs a live A/B (docs/dmodem_interop.md). */
+/* ME_V90_UPSTREAM_3429 (default on; 0 disables): V.90 6.2's optional
+ * 3429-symbol/s upstream.  Digital role: INFO0d bit 40 (Table 7), INFO1d's
+ * 3429 row, an INFO1a with Table 10 bits 34:36 = 5 accepted, and the
+ * upstream receivers run at 3429 (33600 max, V.34 Table 2).  Analogue role:
+ * select 3429 when the digital modem offers it.  On by the maintainer's
+ * decision (2026-11-29), knowing the live A/B: D-Modem's Agere reached V.90
+ * first try 2 of 4 with it against 4 of 4 without, on byte-identical Phase 3
+ * transmit of ours; a failed 3429 attempt withdraws it for the call
+ * (g_v90_3429_withdrawn).  See docs/dmodem_interop.md. */
 static bool me_v90_upstream_3429_enabled(void)
 {
     static int cached = -1;
@@ -2041,7 +2043,7 @@ static bool me_v90_upstream_3429_enabled(void)
     if (cached < 0) {
         const char *v = getenv("ME_V90_UPSTREAM_3429");
 
-        cached = (v && *v && *v != '0') ? 1 : 0;
+        cached = (v && *v) ? (*v != '0') : 1;
     }
     return cached != 0;
 }

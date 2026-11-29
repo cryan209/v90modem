@@ -27,7 +27,7 @@ SETTINGS = [
     ("ME_MODE", "Power-on modulation offer (`--mode`); `AT+MS` overrides it per call."),
     ("ME_V90_ROLE", "`digital` (default) or `analogue` for V.90/V.92."),
     ("ME_V92_PCM_UPSTREAM", "Offer V.92 PCM upstream (Table 18)."),
-    ("ME_V90_UPSTREAM_3429", "1 enables V.90 6.2's optional 3429-baud upstream (to 33600): as the digital modem INFO0d bit 40 and INFO1d's 3429 row, as the analogue modem 3429 when offered. Off until a live A/B (docs/dmodem_interop.md)."),
+    ("ME_V90_UPSTREAM_3429", "Default on; 0 disables V.90 6.2's optional 3429-baud upstream (to 33600): as the digital modem INFO0d bit 40 and INFO1d's 3429 row, as the analogue modem 3429 when offered. On by maintainer decision 2026-11-29 (docs/dmodem_interop.md)."),
     ("ME_DATA_FRAMING", "Force `v14` or `lapm`; normally `AT+ES` decides."),
     ("ME_DATA_COMPRESSION", "Force a compressor; normally `AT+DS`/`AT+DS44` decide."),
     ("ME_V42_T400_MS", "V.42 T400 (9.1.1)."),

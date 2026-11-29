@@ -2061,3 +2061,18 @@ Its log gives Agere's view of every phase: L1/L2 level, SNR, frequency and
 timing offsets, the RBS verdict, RTD, `S detected`, `Jd detected`, CPt sent,
 R detected and exception codes.
 
+### 3429-baud upstream on by default (2026-11-29)
+
+`ME_V90_UPSTREAM_3429` is now on unless set to 0. This was the maintainer's
+call, made after the live A/B above: on v90ras the Agere reached V.90 on its
+first attempt 2 of 4 times with it on, against 4 of 4 off, on Phase 3
+transmit of ours that was byte-identical in both arms. A failed 3429 attempt
+withdraws the offer for the rest of the call (bc8435d8).
+
+- D-Modem matrix with the default: 27 of 27, data exact. Agere V.90, Agere
+  V.92 (which runs V.90), Broadcom V.90 and PCTel V.90 took 3429 at 33600 up.
+  ESS, Intel, SmartLink and SM56 stayed at 3200 / 31200.
+- fast.list: 19 rows that test other things on the 3200 path now pin
+  `ME_V90_UPSTREAM_3429=0`, so that path stays covered for peers without
+  3429. One row checks the default: our analogue role and digital role meet
+  at 3429 / 33600. `make test-fast` 797 of 797.
