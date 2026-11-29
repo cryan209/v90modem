@@ -2407,3 +2407,26 @@ Live from CT 128 (`half_sip_call2.py`, 2950, `AT+MS=V90`), PPP checked:
 - Broadcom: CONNECT 40000/LAPM/V42BIS after 50.6 s, echoes and pings 10/10.
 
 Both are V.90 again, as in the knob-off arm of the A/B above.
+
+## Deployed f07cb576 (2026-11-29)
+
+f07cb576: the V.90 initial attempt waits 250 ms after Ja before Sd
+(§9.3.1.3, `ME_V90_SD_DELAY_MS=0` restores Sd at once). The 3429 default
+stays off. Built in `/root/deploy-5640b4d3` at f07cb576 while idle; the log is
+`/root/deploy-f07cb576.build.log`. Binary md5 `0d2ecb2d…`, kept as
+`/opt/v90ras/sip_v90_modem.f07cb576`; the previous one (6e08609d,
+`ab9fe46e…`) as `sip_v90_modem.pre-f07cb576`. Installed by rename at 20:16,
+with `/run/v90ras/busy` empty and no PPP interface up. Only `v90ras`
+restarted.
+
+Live A/B, binaries swapped by rename between arms, 4 rounds alternated,
+`half_sip_call2.py` to 2950, `AT+MS=V90`:
+
+| peer | f07cb576 | 6e08609d |
+|---|---|---|
+| Broadcom | V.90 46666 at 23.0-23.3 s, first attempt, 4/4 | V.34 31200 3 (32-42 s), V.90 40000 at 50.6 s 1 |
+| Agere (`half_agdbg`) | V.90 50666 3 (23.8-32.1 s; one PPP pings 6/10), NO CARRIER 1 | V.90 50666 2 (22.5-23.0 s, both PPP failures from a data-mode retrain), V.34 31200 2 |
+
+f07cb576 is left installed. The 3429 A/B on it (`ME_V90_UPSTREAM_3429=1`
+against 0 by drop-in, removed afterwards) is in `docs/dmodem_interop.md`:
+Broadcom V.90 1/4 with 3429 against 4/4 without; Agere V.90 4/4 in both arms.

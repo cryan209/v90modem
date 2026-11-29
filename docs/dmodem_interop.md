@@ -228,6 +228,85 @@ the failure takes the same path every time: CPd deadline, two Phase 2
 restarts, then a V.34 fallback that never connects. Over 8 calls (both laws, 4 each),
 the knob off gave 7 of 8 and the knob on 6 of 8.
 
+## Live first attempts need a 9.3.1.3 wait before Sd (f07cb576, 2026-11-29)
+
+**The Broadcom's "retrain during our MP" (tx_phase 15) at 3200 was our Sd
+timing.** §9.3.1.3: "After receiving Ja, the digital modem may wait for up to
+500 ms and shall then transmit signal Sd". We sent Sd at once. Since f07cb576
+the V.90 initial attempt waits 250 ms (`ME_V90_SD_DELAY_MS` overrides; 0 is the
+old behaviour). The wait is cut so Sd still meets 9.3.2.4's 1500 ms and the
+950 ms Sd-arrival deadline when the Ja age and round trip are known. V.92 is
+unchanged: offline the Agere's V.92 row connected 49333 against 53333 with it.
+
+What was checked first, failing against passing knob-off Broadcom first
+attempts on v90ras (loop-free SIP via `half_sip_call2.py`):
+- **Our transmit.** `tools/v90_trn2d_spec_decode.py` on our TX tap: TRN2d
+  descrambles to all ones and every MP is CRC-valid (342-349 frames), drn 12
+  (28800 up), ack 0, in failing and passing calls alike. Ri/R-bar-i end in one
+  Ri plus 4 barred repetitions in all of them.
+- **Our DIL.** It is byte-identical between failing and passing calls (0
+  differing bytes over about 25000 samples each).
+- **The bearer.** What the Broadcom received is byte-identical to our TX tap
+  (0 differing bytes over 52-60 s). RTP send and receive gaps never exceed
+  24.4 ms.
+- **Its CPt.** We decoded it CRC-clean every time. The failing calls are
+  those where the Broadcom designed an unusual constellation from that
+  identical DIL: Ucode 70 in place of 71, or a 9- or 32-point set.
+- **Our offer.** INFO1d is the same on every retrain.
+
+What differed was the Sd wait. Over 11 knob-off calls, every Broadcom attempt
+that held in data at CP drn 15 was a retry from our retrain cycle's 250 ms
+slot. Every attempt with Sd at once either retrained in MP and declined V.90,
+or dropped CP from drn 15 to 10 and retrained about 1 s into data. The peer
+log for the Agere (`half_agdbg`) shows its PCM SNR on our TRN1d moving with the
+wait as well: 1-2 dB at 0 ms on every recent call, 17-35 dB at 250 ms.
+
+Live, alternated arms on v90ras, 4 rounds each:
+
+| A/B | Broadcom first attempt V.90 | Broadcom final | Agere final V.90 |
+|---|---|---|---|
+| `ME_V90_SD_DELAY_MS=250` vs default (6e08609d) | 3/4 vs 0/4 | 46666 at 23 s x3 + V.34 1 / 40000 at 50.6 s x3 + NO CARRIER 1 | 8/8 vs 2/8 (two A/Bs) |
+| f07cb576 vs 6e08609d binaries | 4/4 vs 0/4 | 46666 at 23 s x4 / V.34 31200 x3 + 40000 at 50.6 s x1 | 3/4 (1 NO CARRIER) vs 2/4 |
+
+- **Agere caveat.** Its first attempt still fails often in both arms: at
+  250 ms it retrained during our Jd on 3 of 4 calls of the binary A/B, and the
+  retrain cycle's 0 ms retry then held twice. With Sd at once, 2 of 4 failed in
+  Jd, and 2 of 4 reached data, retrained about 1 s into data, and ended in
+  V.34. The "PPP FAIL" calls in both arms are that data-mode retrain. So for
+  the Agere the gain is partly that the first attempt and the retry now use
+  different waits. Neither wait is reliably good for it on this bearer.
+- **Offline**, D-Modem matrix V.90/V.92 rows: 17/17 exact at base and 17/17
+  with the 250 ms wait. On f07cb576 the Agere and Broadcom V.90 and V.92 rows
+  and the SmartLink, ESS, Intel, SM56 and PCtel V.90 rows pass exact.
+  test-fast 797/797.
+- **Open.** The retrain cycle still starts at 0 ms, then 250, then 500
+  (`prepare_v90_phase3_locked()`). The Broadcom fails at 0 and also failed the
+  one 500 ms attempt seen. The Agere's data-mode retrain shortly after CONNECT
+  is uninvestigated.
+
+**3429 re-run on f07cb576 (2026-11-29, 20:34-20:51).** `ME_V90_UPSTREAM_3429=1`
+against `=0` through a runtime drop-in, 4 rounds alternated, `AT+MS=V90`.
+Per call: first attempt, then retrains, then the final result.
+
+| peer | arm | first attempt | after it | final, CONNECT |
+|---|---|---|---|---|
+| Broadcom | 3429=1 | 3429, retrain in our MP | V.90 declined | V.34 31200, 31.2 s |
+| Broadcom | 3429=1 | 3429, retrain in our MP | V.90 declined | V.34 31200, 42.4 s |
+| Broadcom | 3429=1 | 3429, retrain in our MP | 3200, retrain in our MP, declined | V.34 31200, 46.0 s |
+| Broadcom | 3429=1 | 3429, retrain in our Jd | 3200 holds | V.90 46666 (28800 up), 32.8 s |
+| Broadcom | 3429=0 | 3200 holds (x4) | - | V.90 46666 (28800 up), 23.0-23.3 s |
+| Agere | 3429=1 | 3429 holds | - | V.90 50666 (33600 up), 22.6 s |
+| Agere | 3429=1 | 3429, retrain in our Jd | 3200 holds | V.90 50666, 32.4 s |
+| Agere | 3429=1 | 3429, retrain in our MP | 3200 data at 36000, retrains in data, ends V.34 | CONNECT 36000, 41.6 s, PPP pings 7/10 |
+| Agere | 3429=1 | 3429, retrain in our Jd | 3200 holds; later data retrain and renegotiation to 52000/26400 | V.90 50666, 32.1 s |
+| Agere | 3429=0 | 3200, retrain in our Jd (x4) | 3200 with Sd at once holds (x4); one call retrains later in data | V.90 50666, 32.1-32.4 s (one call PPP pings 8/10) |
+
+**3429 does not win on either peer.** Broadcom: V.90 1/4 with it against
+4/4 without. Its 3429 attempts retrain in our MP, the same failure 3200 had
+before f07cb576. Agere: V.90 at CONNECT 4/4 in both arms. 3429 reached 33600
+up once on the first attempt, but one call fell to V.34 in data. The code
+default stays off.
+
 ## Full matrix run, live rows included (2026-11-27, d91b4de3)
 
 `LIVE=1 SIP_V90MODEM=<checkout>/sip_v90_modem tools/dmodem_matrix.sh` on CT
