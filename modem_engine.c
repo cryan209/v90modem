@@ -1869,6 +1869,13 @@ static bool           g_v92_p4_refit_armed = false;
  * stays V.92 Phase 2, with a V.34 upstream the peer completes reliably. */
 static bool           g_v92_retrain_pending_data = false;
 static bool           g_v92_pcm_upstream_withdrawn = false;
+/* ME_V90_UPSTREAM_3429: a 3429 attempt that retrained before data withdraws
+ * 3429 for the rest of the call (V.90 6.2; the retrain's INFO1d has its 3429
+ * row at zero and INFO1a must be "consistent with INFO1d", Table 10), as the
+ * V.92 CPd-deadline retrain withdraws INFO1d bit 70 above.  The D-Modem
+ * Agere over SIP failed its own PCM training on 5 of 5 first attempts at 3429
+ * and reached V.90 on its 3200 retry (docs/dmodem_interop.md). */
+static bool           g_v90_3429_withdrawn = false;
 /* When a RETRAINED PCM-upstream attempt entered data mode; cleared once its
  * error-control link is up.  Still set at the next retrain = not proven. */
 static int64_t        g_v92_data_since_ms = 0;
@@ -2042,9 +2049,15 @@ static bool me_v90_upstream_3429_enabled(void)
  * mandatory and 3000/3429 optional; starting on 3429 (33600, V.34 Table 2)
  * is what lets INFO1d offer the 3429 row and lets its rate reach MP.  The
  * rows below it stay capped at their own Table 2 maxima. */
+/* Offered on this attempt: enabled, and not withdrawn by an earlier failed
+ * 3429 attempt of this call (g_v90_3429_withdrawn). */
+static bool me_v90_upstream_3429_offered(void)
+{
+    return me_v90_upstream_3429_enabled() && !g_v90_3429_withdrawn;
+}
 static int me_v90_start_baud(void)
 {
-    return me_v90_upstream_3429_enabled() ? 3429 : 3200;
+    return me_v90_upstream_3429_offered() ? 3429 : 3200;
 }
 static int            g_v34_fallback_status = 0;
 static int            g_last_v90_bridge_rx_stage = -1;
@@ -11213,6 +11226,13 @@ static bool restart_v90_phase2_locked(const char *reason)
      * an HSF that then declined V.90 left the V.34 fallback without one. */
     bps = me_v90_upstream_cap(g_v34_start_bps ? g_v34_start_bps
                                              : max_v34_bps_for_baud(3200));
+    if (me_v90_upstream_3429_offered() && g_state != ME_DATA
+        && v90_selected_upstream_baud_locked() == 5) {
+        g_v90_3429_withdrawn = true;
+        ME_LOG("[ME] V.90 6.2: the 3429 upstream attempt retrained before data (%s); "
+               "withdrawing 3429 for the rest of the call\n", reason);
+        trace_phase("V90 3429 upstream withdrawn after a failed attempt");
+    }
     if (v34_restart(g_v34, 3200, bps, true) != 0) {
         ME_LOG("[ME] V.90 Phase 2 restart failed (%d baud, %d bps)\n", 3200, bps);
         trace_phase("V90 Phase2 restart failed");
@@ -11349,7 +11369,7 @@ static bool restart_v90_phase2_locked(const char *reason)
     v34_set_v92_pcm_upstream_capability(g_v34,
                                         (v92_pcm_upstream_advertised()
                                          && !g_v92_pcm_upstream_withdrawn) ? 1 : 0);
-    v34_set_v90_upstream_3429(g_v34, me_v90_upstream_3429_enabled() ? 1 : 0);
+    v34_set_v90_upstream_3429(g_v34, me_v90_upstream_3429_offered() ? 1 : 0);
     /* v34_restart() cleared the peer's INFO0a bits and the retrain will not
      * resend them; restore what the startup exchange established. */
     v34_set_v90_peer_info0_flags(g_v34,
@@ -11400,6 +11420,15 @@ static bool restart_v90_analogue_phase2_locked(const char *reason)
     if (g_mod != ME_MOD_V90 || !me_v90_analogue_role() || !g_v34)
         return false;
     bps = g_v34_start_bps ? g_v34_start_bps : max_v34_bps_for_baud(3200);
+    /* As the digital side: our own 3429 choice (INFO1a code 5) that
+       retrained before data is not repeated in this call. */
+    if (me_v90_upstream_3429_offered() && g_state != ME_DATA
+        && v34_get_tx_baud_rate(g_v34) == 5) {
+        g_v90_3429_withdrawn = true;
+        ME_LOG("[ME] V.90 6.2 (analogue): the 3429 upstream attempt retrained before data (%s); "
+               "not selecting 3429 again in this call\n", reason);
+        trace_phase("V90 analogue 3429 upstream withdrawn after a failed attempt");
+    }
 
     v92a_free(g_v92a);
     g_v92a = NULL;
@@ -11455,7 +11484,7 @@ static bool restart_v90_analogue_phase2_locked(const char *reason)
     v34_set_v92_info0_capabilities(g_v34, g_enable_v92, 0);
     v34_set_v92_pcm_upstream_capability(g_v34,
         g_enable_v92 && v92_pcm_upstream_advertised());
-    v34_set_v90_upstream_3429(g_v34, me_v90_upstream_3429_enabled() ? 1 : 0);
+    v34_set_v90_upstream_3429(g_v34, me_v90_upstream_3429_offered() ? 1 : 0);
     v34_tx_power(g_v34, -10.0f);
     v34_v90_start_analogue_retrain(g_v34);
 
@@ -15750,7 +15779,7 @@ static void v8_result_handler(void *user_data, v8_parms_t *result)
                                                 me_short_phase2_enabled() ? 1 : 0);
                 v34_set_v92_pcm_upstream_capability(g_v34,
                     g_enable_v92 && v92_pcm_upstream_advertised());
-                v34_set_v90_upstream_3429(g_v34, me_v90_upstream_3429_enabled() ? 1 : 0);
+                v34_set_v90_upstream_3429(g_v34, me_v90_upstream_3429_offered() ? 1 : 0);
             }
             g_v90a_started = false;
             g_v90a_complete_logged = false;
@@ -15830,7 +15859,7 @@ static void v8_result_handler(void *user_data, v8_parms_t *result)
                                              && me_short_phase2_enabled()) ? 1 : 0);
             v34_set_v92_pcm_upstream_capability(g_v34,
                                                 v92_pcm_upstream_advertised() ? 1 : 0);
-            v34_set_v90_upstream_3429(g_v34, me_v90_upstream_3429_enabled() ? 1 : 0);
+            v34_set_v90_upstream_3429(g_v34, me_v90_upstream_3429_offered() ? 1 : 0);
         }
         v90_cp_rx_init(&g_v90_cp_rx,
                        4,
@@ -16349,6 +16378,7 @@ static void v92_call_state_reset_locked(void)
 {
     g_v92_retrain_pending_data = false;
     g_v92_pcm_upstream_withdrawn = false;
+    g_v90_3429_withdrawn = false;
     g_v92_data_since_ms = 0;
     g_v92_active = false;
     g_v92_v8_offered = false;
@@ -19807,7 +19837,7 @@ static bool get_strict_v90_info1a_locked(v90_info1a_t *info, bool *v92_selected)
      * baud rate nothing here can decode (reference-data/artifacts/serial-x0-2052: repeated CPt
      * at 3429, no frame ever accepted, the modem retrained 2.8 s into Ri).  It
      * picks 3200 on the retrain that follows. */
-    if (received.upstream_symbol_rate_code == 5 && !me_v90_upstream_3429_enabled()) {
+    if (received.upstream_symbol_rate_code == 5 && !me_v90_upstream_3429_offered()) {
         static bool logged;
 
         if (!logged) {
