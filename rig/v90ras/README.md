@@ -2390,3 +2390,20 @@ Details and the Agere per-attempt SNRs: `docs/dmodem_interop.md`, "Why a
 failed 3429 attempt ends in V.34". v90ras still runs 04891375 (md5
 `73324f11…`, default on); main has had the default off since 6e08609d,
 not yet deployed.
+
+## Deployed 6e08609d (2026-11-29)
+
+6e08609d puts the 3429-baud V.90 upstream back off by default
+(`ME_V90_UPSTREAM_3429=1` enables it). The maintainer asked for this until
+the live V.34 fallbacks above are dealt with. Built in `/root/deploy-5640b4d3`
+at 6e08609d; the log is `/root/deploy-6e08609d.build.log`. Binary md5
+`ab9fe46e…`, kept as `/opt/v90ras/sip_v90_modem.6e08609d`; the previous one
+(04891375, `73324f11…`) as `sip_v90_modem.pre-6e08609d`. Installed by
+rename at 16:57, after the A/B drop-in was removed, with `/run/v90ras/busy`
+empty and no PPP interface up. Only `v90ras` restarted.
+
+Live from CT 128 (`half_sip_call2.py`, 2950, `AT+MS=V90`), PPP checked:
+- Agere: CONNECT 50666 V42bis after 22.5 s, echoes and pings 10/10.
+- Broadcom: CONNECT 40000/LAPM/V42BIS after 50.6 s, echoes and pings 10/10.
+
+Both are V.90 again, as in the knob-off arm of the A/B above.
