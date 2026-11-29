@@ -643,6 +643,8 @@ struct v90_state_s {
     /* Per-attempt override for the pre-Sd delay; < 0 uses the default of 0.
      * See v90_set_sd_delay_ms(). */
     int              sd_delay_override_samples;
+    int              sd_phase_gate;        /* v90_set_sd_phase_gate() */
+    int              sd_phase_held;        /* samples Sd was held for it */
 
     /* Phase 3/4 TX state */
     v90_tx_phase_t   tx_phase;
@@ -953,19 +955,13 @@ void v90_cap_sd_delay_ms(v90_state_t *s, int ms)
         s->sd_delay_override_samples = ms * 8;
 }
 
-int v90_get_sd_delay_samples(const v90_state_t *s)
+/* ME_V90_SD_JA_PHASE (engine): whether the codeword about to be produced may
+ * be the last before Sd.  1 = yes, 0 = hold Sd (at most 96 more samples),
+ * -1 = no gate. */
+void v90_set_sd_phase_gate(v90_state_t *s, int ok)
 {
-    return v90_sd_delay_samples(s);
-}
-
-/* Lengthen the pre-Sd wait by `n` samples (0..47; see ME_V90_SD_JA_PHASE). */
-void v90_add_sd_delay_samples(v90_state_t *s, int n)
-{
-    if (!s || n <= 0)
-        return;
-    if (s->sd_delay_override_samples < 0)
-        s->sd_delay_override_samples = 0;
-    s->sd_delay_override_samples += n;
+    if (s)
+        s->sd_phase_gate = ok;
 }
 
 /* Make the pre-Sd wait at least `ms`, keeping a longer one already set. */
@@ -4370,6 +4366,13 @@ static uint8_t v90_phase3_codeword(v90_state_t *s)
          * everything else; env-tunable per peer. */
         if (++s->sample_count >= v90_sd_delay_samples(s)
             && v90_sd_may_start_next(s)) {
+            if (s->sd_phase_gate == 0 && s->sd_phase_held < 96) {
+                s->sd_phase_held++;
+                return v90_pcm_idle(s->law);
+            }
+            if (s->sd_phase_gate >= 0)
+                fprintf(stderr, "[V90] Phase 3: Sd held %d samples for the Ja phase%s\n",
+                        s->sd_phase_held, s->sd_phase_gate ? "" : " (gave up)");
             s->tx_phase = V90_TX_SD;
             s->sample_count = 0;
             s->rep_count = 0;
@@ -5142,6 +5145,7 @@ v90_state_t *v90_init_with_v34(v34_state_t *v34, v90_law_t law)
     s->v34 = v34;
     s->law = law;
     s->sd_delay_override_samples = -1;
+    s->sd_phase_gate = -1;
     s->tx_align_phase = -1;
     s->tx_phase = V90_TX_PHASE2;
     s->u_info = 80;
@@ -5440,7 +5444,8 @@ bool v90_handle_rx_event(v90_state_t *s, v90_rx_event_t event)
         if (s->tx_phase == V90_TX_WAIT_JA) {
             int delay_samples = v90_sd_delay_samples(s);
 
-            if (delay_samples > 0 || s->tx_align_phase >= 0) {
+            s->sd_phase_held = 0;
+            if (delay_samples > 0 || s->tx_align_phase >= 0 || s->sd_phase_gate >= 0) {
                 fprintf(stderr,
                         "[V90] Phase 3: analogue Ja detected, delaying Sd by %d ms%s\n",
                         delay_samples / 8,

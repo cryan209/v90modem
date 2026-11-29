@@ -11546,8 +11546,18 @@ static bool v90_dil_capture_has_preamble(int start)
 static void v90_note_ja_confirmed_by_descriptor(void);
 /* Bits since the parsed Ja frame began; see v90_hold_sd_for_round_trip_locked(). */
 static int g_v90_ja_frame_age_bits = -1;
-/* Ja's age in samples when it parsed; see v90_steer_sd_ja_phase_locked(). */
-static int g_v90_sd_ja_age_samples = -1;
+/* Experiment ME_V90_SD_JA_PHASE (docs/dmodem_interop.md, 2026-11-30): the
+ * emulated Agere judges our TRN1d by where Sd reaches it, modulo 48 samples,
+ * from the start of its Ja.  g_v90_ja_onset_rx is the receive index of the
+ * first loud sample after >= 400 quiet ones while we wait for Ja (the Agere
+ * is silent between TRN and Ja, 9.3.2.3-9.3.2.4); -1 = none seen.  The
+ * transmitter then holds Sd (up to 96 samples, inside 9.3.1.3's 500 ms) until
+ * Sd's first sample + the round trip - the onset is the target mod 48. */
+#define ME_V90_JA_ONSET_QUIET 400
+#define ME_V90_JA_ONSET_LEVEL 1024
+static int64_t g_v90_ja_onset_rx = -1;
+static int     g_v90_ja_quiet_run = 0;
+static int     g_v90_sd_ja_target = -1;
 /* The initial attempt's pre-Sd wait when ME_V90_SD_DELAY_MS is unset; see
  * prepare_v90_phase3_locked().  g_v90_sd_default_wait says it is in force, so
  * the round-trip hold may shorten it to meet the Sd deadlines. */
@@ -11874,11 +11884,8 @@ static void v90_hold_sd_for_round_trip_locked(void)
     int want_ms;
 
     g_v90_ja_frame_age_bits = -1;
-    g_v90_sd_ja_age_samples = -1;
     if (!g_v90 || !g_v34 || g_v92_active || age_bits < 0)
         return;
-    g_v90_sd_ja_age_samples = (int) ((int64_t) age_bits * 8000
-        / (2 * v90_upstream_baud_hz(v90_selected_upstream_baud_locked())));
     rtd = v34_get_v90_rtded_samples(g_v34);
     if (rtd <= 0)
         rtd = v34_get_round_trip_delay_samples(g_v34);
@@ -11915,35 +11922,6 @@ static void v90_hold_sd_for_round_trip_locked(void)
                 want_ms, rtd_ms, age_ms);
 }
 
-/* Experiment: lengthen the pre-Sd wait (§9.3.1.3, up to 500 ms) by up to 47
- * samples so that Sd reaches the analogue modem at a chosen phase, modulo 48
- * samples, of the start of its Ja: Ja's age when it parsed, plus the wait,
- * plus the round trip.  The emulated Agere's verdict on our TRN1d is a
- * function of that phase (docs/dmodem_interop.md, 2026-11-30).  The estimate
- * scatters by up to about 15 samples, so this is a probe, not a fix. */
-static void v90_steer_sd_ja_phase_locked(void)
-{
-    /* ME_V90_SD_JA_PHASE (experiment): 0..47, the target phase in samples. */
-    int target = parse_env_int("ME_V90_SD_JA_PHASE", -1);
-    int rtd;
-    int wait;
-    int extra;
-
-    if (target < 0 || target > 47 || !g_v90 || !g_v34 || g_v90_sd_ja_age_samples < 0)
-        return;
-    rtd = v34_get_v90_rtded_samples(g_v34);
-    if (rtd <= 0)
-        rtd = v34_get_round_trip_delay_samples(g_v34);
-    if (rtd < 0)
-        rtd = 0;
-    wait = v90_get_sd_delay_samples(g_v90);
-    extra = ((target - (g_v90_sd_ja_age_samples + wait + rtd)) % 48 + 48) % 48;
-    v90_add_sd_delay_samples(g_v90, extra);
-    ME_LOG("[ME] V.90 Sd Ja-phase steer: Ja age %d, wait %d, round trip %d samples; "
-           "+%d samples for phase %d (mod 48)\n",
-           g_v90_sd_ja_age_samples, wait, rtd, extra, target);
-}
-
 static void v90_note_ja_confirmed_by_descriptor(void)
 {
     /* Restart the deadline clock: it measures Phase 3 time WITHOUT a
@@ -11959,7 +11937,6 @@ static void v90_note_ja_confirmed_by_descriptor(void)
     if (v90_get_tx_phase(g_v90) != V90_TX_WAIT_JA)
         return;
     v90_hold_sd_for_round_trip_locked();
-    v90_steer_sd_ja_phase_locked();
     accepted = v90_handle_rx_event(g_v90, V90_RX_EVENT_J);
     ME_LOG("[ME] V.90: Ja confirmed by CRC-valid DIL descriptor; starting Phase 3 "
            "without waiting for the energy gap or look-ahead (accepted=%d)\n",
@@ -20990,6 +20967,12 @@ static void prepare_v90_phase3_locked(void)
             if (g_v90 && g_v90_pending_dil_valid)
                 v90_set_dil_descriptor(g_v90, &g_v90_pending_dil);
             g_v90_sd_default_wait = false;
+            g_v90_ja_onset_rx = -1;
+            g_v90_ja_quiet_run = 0;
+            /* ME_V90_SD_JA_PHASE (experiment): 0..47, Sd's target phase against the analogue's Ja onset. */
+            g_v90_sd_ja_target = parse_env_int("ME_V90_SD_JA_PHASE", -1);
+            if (g_v90_sd_ja_target > 47 || g_v92_active)
+                g_v90_sd_ja_target = -1;
             if (g_v90 && g_v90_phase2_restarts == 0) {
                 /* §9.3.1.3: "After receiving Ja, the digital modem may wait
                  * for up to 500 ms and shall then transmit signal Sd".  The
@@ -21405,6 +21388,9 @@ static bool generate_v90_raw_codewords_locked(uint8_t *codewords, int len)
             return false;
         }
 
+        int64_t sd_log_idx = -1;
+        int sd_log_rtd = 0;
+
         while (pos < len && v90_get_tx_phase(g_v90) != V90_TX_DATA) {
             v90_tx_phase_t phase_before = v90_get_tx_phase(g_v90);
 
@@ -21426,9 +21412,36 @@ static bool generate_v90_raw_codewords_locked(uint8_t *codewords, int len)
 
                 v90_set_tx_frame_phase(g_v90, (int) ((idx - g_qc_qts_abs) % 6));
             }
+            if (g_v90_sd_ja_target >= 0
+                && (phase_before == V90_TX_WAIT_JA || phase_before == V90_TX_SD_DELAY)) {
+                int ok = -1;
+
+                if (g_v90_ja_onset_rx >= 0 && codewords + pos >= g_tx_chunk_ptr
+                    && codewords + pos < g_tx_chunk_ptr + g_tx_chunk_len) {
+                    int64_t idx = (int64_t) g_tx_chunk_base
+                                + (int64_t) ((codewords + pos) - g_tx_chunk_ptr);
+                    int rtd = v34_get_v90_rtded_samples(g_v34);
+
+                    if (rtd <= 0)
+                        rtd = v34_get_round_trip_delay_samples(g_v34);
+                    if (rtd < 0)
+                        rtd = 0;
+                    /* Sd's first sample is the next codeword. */
+                    ok = ((idx + 1 + rtd - g_v90_ja_onset_rx) % 48 + 48) % 48
+                         == g_v90_sd_ja_target;
+                    if (ok && phase_before == V90_TX_SD_DELAY)
+                        sd_log_idx = idx + 1, sd_log_rtd = rtd;
+                }
+                v90_set_sd_phase_gate(g_v90, ok);
+            }
             if (v90_phase3_tx_codewords(g_v90, codewords + pos, 1) != 1)
                 return false;
             pos++;
+            if (sd_log_idx >= 0 && v90_get_tx_phase(g_v90) == V90_TX_SD)
+                ME_LOG("[ME] V.90 Sd Ja phase: onset rx %lld, Sd tx %lld, round "
+                       "trip %d -> phase %d\n", (long long) g_v90_ja_onset_rx,
+                       (long long) sd_log_idx, sd_log_rtd, g_v90_sd_ja_target);
+            sd_log_idx = -1;
 
             /* §9.3.2.4/§9.3.2.7 make the analogue modem silent for exactly as
                long as we are sending Jd, so energy there means it has left
@@ -23693,6 +23706,20 @@ static void me_rx_g711_impl(const uint8_t *codewords, int count)
     pthread_mutex_lock(&g_state_mtx);
     first_sample = g_g711_rx_octets;
     g_g711_rx_octets += (uint64_t)count;
+    if (g_v90_sd_ja_target >= 0 && g_v90
+        && v90_get_tx_phase(g_v90) == V90_TX_WAIT_JA) {
+        for (int i = 0; i < count; i++) {
+            int v = pcm_to_linear(codewords[i]);
+
+            if (v >= ME_V90_JA_ONSET_LEVEL || v <= -ME_V90_JA_ONSET_LEVEL) {
+                if (g_v90_ja_quiet_run >= ME_V90_JA_ONSET_QUIET)
+                    g_v90_ja_onset_rx = (int64_t) (first_sample + (uint64_t) i);
+                g_v90_ja_quiet_run = 0;
+            } else {
+                g_v90_ja_quiet_run++;
+            }
+        }
+    }
     /* x2 client: the server's script and data mapper are codeword sequences
        (Draft 0.33 3.5, 10, 11); the linear copy still reaches
        me_x2_rx_locked below for the stage bookkeeping. */
