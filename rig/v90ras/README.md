@@ -2281,3 +2281,36 @@ empty and no PPP interface up. Only v90ras restarted.
 
 Live from CT 128 (`half_sip_call.py --harness ./half_hsf`, 2950, plain
 V.34): 2 of 2, CONNECT after 17.5 s and 17.9 s, LCP echoes and pings 40/40.
+
+## Deployed db70cf9c (2026-11-29)
+
+On top of 6b462b2b, this deploy adds b0ed59d6 and db70cf9c. They are the
+opt-in 3429-baud V.90 upstream (V.90 6.2, `ME_V90_UPSTREAM_3429`, default
+off) and its 41-tap T/3 FSE at 3429. With the knob off, the T/3 receiver is
+unchanged at 3000/3200 (21 taps; the 3200 replay is byte-identical). The
+3429 start profile and INFO0d bit 40 appear only with the knob.
+
+Built in `/root/deploy-5640b4d3` at db70cf9c while idle
+(`/root/deploy-db70cf9c.build.log`). Binary md5 `b7420498…`, kept as
+`/opt/v90ras/sip_v90_modem.db70cf9c`; the previous one (6b462b2b,
+`2139cfc9…`) as `sip_v90_modem.pre-db70cf9c`. Installed by rename at 15:25,
+with busy empty and no PPP interface up. Only v90ras restarted: 20
+"registration success" lines, 10 lines ready.
+
+**Live A/B of the knob**: D-Modem's Agere and Broadcom on CT 128
+(`half_sip_call2.py --harness ./half_<peer> --at 'ATX3;AT+MS=V90'`, 2950, u-law,
+20 LCP echoes and 20 pings). The arms alternated off/on, on/off, off/on, set
+by a runtime drop-in (`/run/systemd/system/v90ras.service.d/u3429-exp.conf`)
+that was removed at the end. Every call passed its PPP check.
+
+| peer | knob off | knob on |
+|---|---|---|
+| Agere | V.90 50666 down, 3200/28800 up, first attempt, 3 of 3 | 3429 picked 3/3. The peer retrained during our Jd each time; then V.34 31200 twice, and V.90 3200/28800 once |
+| Broadcom | V.34 31200; V.90 40000 down, 28800 up after two retrains; NO CARRIER | V.34 31200 twice; V.90 46666 down, **3429/33600 up**, first attempt |
+
+**The knob loses on Agere, so the default stays off.** The 3429 upstream is
+reached and decodes live (Broadcom 33600). But the Agere fails its own
+Phase 3 at 3429 over SIP, where it never does offline
+(`tools/dmodem_matrix.sh`, 3429/33600; still 2 of 2 with this unit's
+environment added). Broadcom's V.90 is flaky in both arms. Details:
+`docs/dmodem_interop.md`, "Optional 3429-baud upstream".

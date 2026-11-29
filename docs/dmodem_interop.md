@@ -145,6 +145,33 @@ The same 41 taps read 37.0 dB on the 3200 row's tap, against 32.6 dB at 21.
 That would be a rate gain at 3200 too, but it has never run live, so it stays
 behind `V90_T3_FSE_TAPS=41` until an A/B.
 
+**Live A/B on v90ras (2026-11-29, db70cf9c, `rig/v90ras/README.md`): the
+knob loses, so the default stays off.** D-Modem's Agere and Broadcom dialled
+2950 over SIP from CT 128, with the arms alternated:
+- **Agere, knob off:** V.90 on the first attempt 3 of 3 (3200/28800 up).
+- **Agere, knob on:** 3429 was picked 3 of 3, and each time the peer
+  retrained about 760 ms into our Jd. The calls ended in V.34 31200 twice and
+  in V.90 3200/28800 once, after a retrain.
+- **Broadcom:** flaky in both arms. Knob off: V.34 31200, V.90 28800 after two
+  retrains, and one NO CARRIER. Knob on: V.34 31200 twice, and V.90
+  **3429/33600 up** (46666 down) on the first attempt.
+
+The Agere's failure is its own Phase 3 giving up, not a missed S of ours. In
+a good call its S comes 17404 Jd symbols (2.2 s) into Jd; in the failures
+Tone A/silence comes at about 760 ms, with no S. Our downstream Sd/TRN1d/Jd
+are the same in both arms. Offline it reproduces only without the analogue
+loop:
+- `NET_LOOP=0.45` (the matrix): 3429/33600, with or without v90ras's
+  environment, and also with `MODEM_REALTIME=1` (2 of 2).
+- No loop (`NET=8000:8000:ulaw` alone): the same retrain at Jd, then V.34,
+  3 of 3 in BOTH arms.
+
+A SIP bearer is that loop-free line. The note on `agere_v92_qc` in D-Modem's
+`interop_test.cpp` already says the Agere's V.90 training fails at some
+delays on such a line. Live, the knob-off delay evidently suits it at 3200,
+and the same line does not suit it at 3429. That is an inference: the Agere's
+own receiver was not instrumented.
+
 **Knob off:** the full 27-row matrix gave 25 of 27 in one sweep. The two misses
 were `hsf_v92_ulaw` and `we_broadcom_v34_ulaw`, and the sweep ran alongside
 other CT 128 load. Re-run three times each on this change and on unpatched
