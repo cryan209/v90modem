@@ -1624,6 +1624,24 @@ static bool           g_v90_fallback_v34_logged = false;
 /* Consecutive Phase 3 attempts that ended without a CRC-valid Ja descriptor.
  * Per call, not per process -- this server runs many calls in one. */
 static int            g_v90_ja_failed_attempts = 0;
+/* Adaptive Sd phase on V.90 retries (ME_V90_SD_ADAPT, default on).  An
+ * analogue modem may judge TRN1d by where our Sd reaches it against its own
+ * Ja, modulo the 48-sample Sd period (the emulated Agere does: SNR in dB
+ * roughly equals that phase from 17 to 48, docs/dmodem_interop.md).  The
+ * phase an attempt used is measured (Sd's first sample + one round trip -
+ * the Ja onset, mod 48, with the round trip frozen at its first value in the
+ * call so attempts compare in one frame).  When the peer retrains while we
+ * are still in Sd..J'd -- it rejected our downstream training -- the next
+ * attempt sends Sd at the phase farthest from every phase that failed; when
+ * it retrains later, the phase passed and the next attempt repeats it.  The
+ * first attempt is never steered, so peers that are phase-blind see no
+ * change.  Per call (reset with g_v90_phase2_restarts). */
+static int            g_v90_sd_last_phase = -1;
+static int            g_v90_sd_call_rtd = -1;
+static int            g_v90_sd_adapt_target = -1;
+static uint64_t       g_v90_sd_failed_mask = 0;  /* bit p: phase p failed TRN1d */
+static int            g_v90_sd_good_phase = -1;
+static bool           g_v90_sd_measured = false;  /* this attempt's Sd phase is stamped */
 /* g_rx_audio_samples at the FIRST Phase 3 entry of this call, 0 if not yet.
  * Deliberately the AUDIO clock and not the wall clock: it is the same quantity
  * in a live call and in a replay, so this trigger can be tested offline at all
@@ -10779,6 +10797,11 @@ static void cleanup_v34_v90_training_locked(void)
     g_v90_fallback_v34_logged = false;
     g_v90_fallback_phase4_released = false;
     g_v90_ja_failed_attempts = 0;
+    g_v90_sd_last_phase = -1;
+    g_v90_sd_call_rtd = -1;
+    g_v90_sd_adapt_target = -1;
+    g_v90_sd_failed_mask = 0;
+    g_v90_sd_good_phase = -1;
     g_v90_phase3_first_samples = 0;
     g_v90_dil_capture_start_logged = false;
     g_v90_phase2_restarts = 0;
@@ -11570,6 +11593,96 @@ static int     g_v90_sd_ja_rtd = -1;
  * the round-trip hold may shorten it to meet the Sd deadlines. */
 #define ME_V90_INITIAL_SD_WAIT_MS 250
 static bool g_v90_sd_default_wait = false;
+
+static bool v90_sd_adapt_enabled(void)
+{
+    /* ME_V90_SD_ADAPT: 0 disables the adaptive Sd phase on V.90 retries; 2 measures and logs the phases but never steers. */
+    return parse_env_int("ME_V90_SD_ADAPT", 1) != 0;
+}
+
+static bool v90_sd_adapt_steers(void)
+{
+    return parse_env_int("ME_V90_SD_ADAPT", 1) == 1;
+}
+
+/* The phase in 0..47 farthest (circularly) from every failed phase; ties go
+ * to the one nearest the opposite of the last failure. */
+static int v90_sd_pick_phase(uint64_t failed, int last)
+{
+    int best = -1, best_d = -1, best_tie = 99;
+
+    for (int p = 0; p < 48; p++) {
+        int d = 48;
+
+        if (failed & (1ull << p))
+            continue;
+        for (int q = 0; q < 48; q++) {
+            if (failed & (1ull << q)) {
+                int e = abs(p - q);
+
+                if (48 - e < e)
+                    e = 48 - e;
+                if (e < d)
+                    d = e;
+            }
+        }
+        int tie = abs(p - (last + 24) % 48);
+
+        if (48 - tie < tie)
+            tie = 48 - tie;
+        if (d > best_d || (d == best_d && tie < best_tie)) {
+            best = p;
+            best_d = d;
+            best_tie = tie;
+        }
+    }
+    return best;
+}
+
+/* The steer's round trip in samples: ME_V90_SD_JA_RTD if set, else RTDEd
+ * (or the V.34 round trip), frozen at its first value in the call so every
+ * attempt's phase is measured in one frame -- RTDEd is re-measured on each
+ * Phase 2 and scatters by about 20 samples. */
+static int v90_sd_round_trip_locked(void)
+{
+    int rtd;
+
+    if (g_v90_sd_ja_rtd >= 0)
+        return g_v90_sd_ja_rtd;
+    if (g_v90_sd_call_rtd >= 0)
+        return g_v90_sd_call_rtd;
+    rtd = v34_get_v90_rtded_samples(g_v34);
+    if (rtd <= 0)
+        rtd = v34_get_round_trip_delay_samples(g_v34);
+    if (rtd <= 0)
+        return 0;
+    g_v90_sd_call_rtd = rtd;
+    return rtd;
+}
+
+/* Called when the peer retrains: tx_phase is where our transmitter was. */
+static void v90_sd_adapt_note_retrain(v90_tx_phase_t tx_phase)
+{
+    if (!v90_sd_adapt_enabled() || g_v90_sd_last_phase < 0)
+        return;
+    if (tx_phase >= V90_TX_SD && tx_phase <= V90_TX_JD_PRIME) {
+        g_v90_sd_failed_mask |= 1ull << g_v90_sd_last_phase;
+        if (g_v90_sd_good_phase >= 0 && g_v90_sd_good_phase != g_v90_sd_last_phase)
+            g_v90_sd_adapt_target = g_v90_sd_good_phase;
+        else
+            g_v90_sd_adapt_target = v90_sd_pick_phase(g_v90_sd_failed_mask,
+                                                      g_v90_sd_last_phase);
+        ME_LOG("[ME] V.90 Sd phase %d rejected (retrain at tx_phase %d); next "
+               "attempt steers Sd to phase %d\n", g_v90_sd_last_phase,
+               (int) tx_phase, g_v90_sd_adapt_target);
+    } else if (tx_phase > V90_TX_JD_PRIME) {
+        g_v90_sd_good_phase = g_v90_sd_last_phase;
+        g_v90_sd_adapt_target = g_v90_sd_last_phase;
+        ME_LOG("[ME] V.90 Sd phase %d passed Phase 3 (retrain at tx_phase %d); "
+               "next attempt repeats it\n", g_v90_sd_last_phase, (int) tx_phase);
+    }
+    g_v90_sd_last_phase = -1;
+}
 
 static bool v90_dil_capture_try_parse_at(int start)
 {
@@ -19057,6 +19170,7 @@ skip_8k_codewords:
                         v90_concede_to_v34_locked(why);
                     }
                     if (new_retrain_event && g_v90 && !g_v92_active) {
+                        v90_sd_adapt_note_retrain(v90_get_tx_phase(g_v90));
                         /* The peer gave up on Phase 3/4 and initiated a
                          * retrain: 70 ms silence then Tone A, waiting for our
                          * Tone B (V.90 §9.5.2.1).  §9.4.1/§9.3.1 require the
@@ -20976,8 +21090,12 @@ static void prepare_v90_phase3_locked(void)
             g_v90_sd_default_wait = false;
             g_v90_ja_onset_rx = -1;
             g_v90_ja_quiet_run = 0;
+            g_v90_sd_measured = false;
             /* ME_V90_SD_JA_PHASE (experiment): 0..47, Sd's target phase against the analogue's Ja onset. */
             g_v90_sd_ja_target = parse_env_int("ME_V90_SD_JA_PHASE", -1);
+            if (g_v90_sd_ja_target < 0 && g_v90_sd_adapt_target >= 0
+                && v90_sd_adapt_steers())
+                g_v90_sd_ja_target = g_v90_sd_adapt_target;
             if (g_v90_sd_ja_target > 47 || g_v92_active)
                 g_v90_sd_ja_target = -1;
             /* ME_V90_SD_JA_RTD (experiment): the steer's round trip in samples in place of RTDEd; -1 = RTDEd. */
@@ -21429,13 +21547,7 @@ static bool generate_v90_raw_codewords_locked(uint8_t *codewords, int len)
                     && codewords + pos < g_tx_chunk_ptr + g_tx_chunk_len) {
                     int64_t idx = (int64_t) g_tx_chunk_base
                                 + (int64_t) ((codewords + pos) - g_tx_chunk_ptr);
-                    int rtd = (g_v90_sd_ja_rtd >= 0)
-                            ? g_v90_sd_ja_rtd : v34_get_v90_rtded_samples(g_v34);
-
-                    if (rtd <= 0 && g_v90_sd_ja_rtd < 0)
-                        rtd = v34_get_round_trip_delay_samples(g_v34);
-                    if (rtd < 0)
-                        rtd = 0;
+                    int rtd = v90_sd_round_trip_locked();
                     /* Sd's first sample is the next codeword. */
                     ok = ((idx + 1 + rtd - g_v90_ja_onset_rx) % 48 + 48) % 48
                          == g_v90_sd_ja_target;
@@ -21443,6 +21555,22 @@ static bool generate_v90_raw_codewords_locked(uint8_t *codewords, int len)
                         sd_log_idx = idx + 1, sd_log_rtd = rtd;
                 }
                 v90_set_sd_phase_gate(g_v90, ok);
+            }
+            if (phase_before == V90_TX_SD && !g_v90_sd_measured
+                && g_v90_ja_onset_rx >= 0 && !g_v92_active && v90_sd_adapt_enabled()
+                && codewords + pos >= g_tx_chunk_ptr
+                && codewords + pos < g_tx_chunk_ptr + g_tx_chunk_len) {
+                /* The first codeword sent in Sd.  Sd may be started from the
+                   receive path (no pre-Sd delay), so stamp the codeword
+                   rather than the phase transition. */
+                int64_t idx = (int64_t) g_tx_chunk_base
+                            + (int64_t) ((codewords + pos) - g_tx_chunk_ptr);
+
+                g_v90_sd_measured = true;
+                g_v90_sd_last_phase = (int) (((idx + v90_sd_round_trip_locked()
+                                               - g_v90_ja_onset_rx) % 48 + 48) % 48);
+                ME_LOG("[ME] V.90 Sd went out at Ja phase %d (attempt %u)\n",
+                       g_v90_sd_last_phase, g_v90_phase2_restarts + 1);
             }
             if (v90_phase3_tx_codewords(g_v90, codewords + pos, 1) != 1)
                 return false;
@@ -23716,8 +23844,8 @@ static void me_rx_g711_impl(const uint8_t *codewords, int count)
     pthread_mutex_lock(&g_state_mtx);
     first_sample = g_g711_rx_octets;
     g_g711_rx_octets += (uint64_t)count;
-    if (g_v90_sd_ja_target >= 0 && g_v90
-        && v90_get_tx_phase(g_v90) == V90_TX_WAIT_JA) {
+    if ((g_v90_sd_ja_target >= 0 || (!g_v92_active && v90_sd_adapt_enabled()))
+        && g_v90 && v90_get_tx_phase(g_v90) == V90_TX_WAIT_JA) {
         for (int i = 0; i < count; i++) {
             int v = pcm_to_linear(codewords[i]);
 
