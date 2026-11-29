@@ -193,6 +193,10 @@ Two things are now visible that were hidden behind it:
   changes what every live V.90 caller may pick. The Intel/Conexant V.92 picks
   3429 even unoffered (`serial-x0-2052`), so it needs a live A/B, not only this
   matrix.)
+  (2026-11-29, the maintainer's decision: the 3429 upstream is to be built
+  opt-in in a session of its own, and V.92 keeps the −6 dBm0 INFO0d
+  ceiling. The HSF stays on its V.34 26400 fallback rather than every other
+  peer losing downstream rate.)
 - Agere retrains during our Jd, and HSF during our DIL. Agere's is explained
   in the next section; HSF's is not yet.
 
