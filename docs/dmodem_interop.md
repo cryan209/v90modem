@@ -564,6 +564,20 @@ With the fix the failed one flips on S, PP residual 0.168, and receives the J;
 the good one is unchanged. Deployed, but not yet verified live on a
 fallback.
 
+All 25 taps of that window replayed (`--sync --echo-ref`, v90ras env,
+`ME_V90_SHAPING_CLAMP=0`) on 33e2069e and on 42901c91 contain exactly 7
+fallbacks, as live. 33e2069e reproduces the live result: the far-end J is
+received on 1 of 7 (PP residual 0.118); the other 6 sit at 0.304 with no J. On
+42901c91 the J is received on 7 of 7 (0.118 on the good one, 0.168 on the
+six). Each replay stops being evidence at our first changed transmission,
+so this shows we now answer the Agere's Phase 3. It does not show the call
+reaches data. Giving the fallback a fresh flip budget as well (eye_flips = 0
+at entry) leaves the six at 0.170, so the budget is not what holds them above
+0.118. Offline (`interop_call ./half_agdbg`, netsim loop 0.45) the Agere did
+not fall back once in 40 calls, even with `ME_V90_SD_JA_PHASE=10`, so that
+harness cannot test this path. Both builds connected V.90 on all 40 with
+identical data.
+
 **3429 re-run on f07cb576 (2026-11-29, 20:34-20:51).** `ME_V90_UPSTREAM_3429=1`
 against `=0` through a runtime drop-in, 4 rounds alternated, `AT+MS=V90`.
 Per call: first attempt, then retrains, then the final result.
