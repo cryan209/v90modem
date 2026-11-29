@@ -657,6 +657,42 @@ So those calls are the Agere's TRN1d verdict failing on both attempts (the
 Sd/Ja phase dependence described above, `ME_V90_SD_JA_PHASE`),
 not this miss.
 
+**Live peer matrix on 3950503d defaults (2026-11-30, 10:54-11:33, 3 calls per
+row, no drop-in).** PPP passed on 40 of 42 calls, and no call fell back to V.34.
+- Agere V.90 and V.92 rows: 3/3 each, all V.90 at 50666-53333; 3 of the 6 needed one tx_phase 6 retrain.
+- Broadcom, HSF, PCtel, Intel: 27/27, first attempt.
+- SM56: 3/3 at 52000, each after one tx_phase 22 retrain.
+- ESS: 2/6 clean. The other four connected at 50666-52000 and each lost one echo or ping (known, not investigated).
+- Courier V.22bis: 3/3.
+- Courier V.32bis: 2/3. The third connected 14400/ARQ but PPP died (echoes 4/10, pings 0/10). It is the same loss as on 42901c91 and is not investigated.
+
+**SM56 retrain at tx_phase 22 (open, 2026-11-30).** Offline (`half_sm56`
+against `half_v90modem`, `NET_LOOP=0.45 NET=8000:8000:ulaw`) the SM56 retrains
+about 82 ms into data on about half our calls, and live on 4 of 5. Every retry
+holds at 52000. The predictor is exact over 24 offline calls. When its CPt asks
+drn 8 (TRN2d D=16, K=11), there is no retrain. When it asks drn 6 or 7, it
+retrains when data starts at drn 18. Against D-Modem's own digital modem
+(`half_open8`) the SM56 sends the identical CPt drn 8 at symbol 15080 on 10 of
+10 calls, so the SM56 is deterministic for a given input. Our runs vary because
+our timing varies from call to call. Our transmitted codewords from Sd through
+DIL are byte-identical between drn 8 and drn 6 calls. Only their offset against
+the SM56's stream differs, and a Jd that is 72 codewords longer on some calls
+(that does not predict drn either). The SM56 decides before DIL ends: its CPt
+follows D-Modem's DIL end within 4 ms. So the variable is the alignment of our
+Phase 3 against the SM56's own stream, not our content. Ruled out as causes:
+- `ME_V90_SD_JA_PHASE` 0-40;
+- a TRN1d of 8000;
+- an Sd delay of 0;
+- ending DIL at the segment after the analogue's S (§9.3.1.6);
+- TRN1d dither;
+- TRN1d scrambler and initial state (same as D-Modem's).
+
+D-Modem's `S after 99 Jd` counts whole Jd repetitions, not symbols. Its
+`interop_test.cpp` notes the same kind of alignment-dependent rate choice for
+the Agere through `NET_LOOP` ("at some alignments it takes 33333 for 53333").
+Cost live: the call connects in 37 s instead of about 23 s, at the same rate.
+Not fixed.
+
 **3429 re-run on f07cb576 (2026-11-29, 20:34-20:51).** `ME_V90_UPSTREAM_3429=1`
 against `=0` through a runtime drop-in, 4 rounds alternated, `AT+MS=V90`.
 Per call: first attempt, then retrains, then the final result.

@@ -2501,3 +2501,13 @@ missed and the call fell back. Built in `/root/deploy-5640b4d3` (log
 Installed by rename with `/run/v90ras/busy` empty and no PPP interface up;
 only `v90ras` was restarted. Live check (10:37-10:48, no drop-in): Agere
 `AT+MS=V92;AT+PQC=0` V.90 6/8 (was 0/5), `AT+MS=V90` 3/4, PPP 10/10 on all 12.
+
+## Deployed 8abe0c6a (2026-11-30 11:34)
+
+On top of 3950503d: adaptive Sd phase on V.90 retries (`ME_V90_SD_ADAPT`,
+default 1). When a retrain comes during Sd..J'd, the next attempt steers Sd
+away from the Ja phases that failed, using the Agere's TRN1d verdict on the
+Sd/Ja phase (`docs/dmodem_interop.md`). Built in `/root/deploy-5640b4d3` (log
+`/root/sda.build.log`), md5 `862e7331…`, previous binary kept as
+`/opt/v90ras/sip_v90_modem.pre-8abe0c6a`. Installed by rename while idle; only
+`v90ras` was restarted.
