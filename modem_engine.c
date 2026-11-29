@@ -1624,7 +1624,11 @@ static bool           g_v90_fallback_v34_logged = false;
 /* Consecutive Phase 3 attempts that ended without a CRC-valid Ja descriptor.
  * Per call, not per process -- this server runs many calls in one. */
 static int            g_v90_ja_failed_attempts = 0;
-/* Adaptive Sd phase on V.90 retries (ME_V90_SD_ADAPT, default on).  An
+/* Adaptive Sd phase on V.90 retries (ME_V90_SD_ADAPT, default OFF: =1 steers,
+ * =2 measures only).  Live A/B on the Agere V.92 row (2026-11-30, 8+8 calls,
+ * alternated): steered V.90 6/8 at 46666-52000 vs natural retry 7/8 at
+ * 50666-53333 -- the steer moved the retry off the phases that give the
+ * highest rate, so it stays opt-in.  An
  * analogue modem may judge TRN1d by where our Sd reaches it against its own
  * Ja, modulo the 48-sample Sd period (the emulated Agere does: SNR in dB
  * roughly equals that phase from 17 to 48, docs/dmodem_interop.md).  The
@@ -11596,13 +11600,13 @@ static bool g_v90_sd_default_wait = false;
 
 static bool v90_sd_adapt_enabled(void)
 {
-    /* ME_V90_SD_ADAPT: 0 disables the adaptive Sd phase on V.90 retries; 2 measures and logs the phases but never steers. */
-    return parse_env_int("ME_V90_SD_ADAPT", 1) != 0;
+    /* ME_V90_SD_ADAPT: 1 enables the adaptive Sd phase on V.90 retries; 2 measures and logs the phases but never steers. */
+    return parse_env_int("ME_V90_SD_ADAPT", 0) != 0;
 }
 
 static bool v90_sd_adapt_steers(void)
 {
-    return parse_env_int("ME_V90_SD_ADAPT", 1) == 1;
+    return parse_env_int("ME_V90_SD_ADAPT", 0) == 1;
 }
 
 /* The phase in 0..47 farthest (circularly) from every failed phase; ties go

@@ -176,7 +176,7 @@ or the makefile, `s` a script, `d` a current doc, `h` `docs/project_history.md`
 | `ME_V90_RENEG_RESPOND` | v34rx.c |  | ctdh | the subsequent CP/MP/E/B1 exchange against physical hardware. |
 | `ME_V90_RETRAIN_ON_LOSS` | modem_engine.c |  | sdh | How far this call has backed off the receive rate it asks for in MP.  See |
 | `ME_V90_RETRAIN_SD_DELAY_MS` | modem_engine.c |  | d | for every retrained attempt. |
-| `ME_V90_SD_ADAPT` | modem_engine.c | 1 | - | ME_V90_SD_ADAPT: 0 disables the adaptive Sd phase on V.90 retries; 2 measures and logs the phases bu |
+| `ME_V90_SD_ADAPT` | modem_engine.c | 0 | - | ME_V90_SD_ADAPT: 1 enables the adaptive Sd phase on V.90 retries; 2 measures and logs the phases but |
 | `ME_V90_SD_DELAY_MS` | modem_engine.c | -1 | dh | ME_V90_SD_DELAY_MS sets the initial wait instead (0..500 ms; 0 = Sd at once, the old default). |
 | `ME_V90_SD_JA_PHASE` | modem_engine.c | -1 | d | ME_V90_SD_JA_PHASE (experiment): 0..47, Sd's target phase against the analogue's Ja onset. |
 | `ME_V90_SD_JA_RTD` | modem_engine.c | -1 | d | ME_V90_SD_JA_RTD (experiment): the steer's round trip in samples in place of RTDEd; -1 = RTDEd. |

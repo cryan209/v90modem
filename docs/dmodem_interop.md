@@ -666,6 +666,20 @@ row, no drop-in).** PPP passed on 40 of 42 calls, and no call fell back to V.34.
 - Courier V.22bis: 3/3.
 - Courier V.32bis: 2/3. The third connected 14400/ARQ but PPP died (echoes 4/10, pings 0/10). It is the same loss as on 42901c91 and is not investigated.
 
+**Adaptive Sd phase on retries loses live (8abe0c6a, now opt-in).** After a
+TRN1d-verdict retrain, `ME_V90_SD_ADAPT=1` steers the next attempt's Sd to the
+Ja phase farthest from the one that failed. Live A/B on the Agere
+`AT+MS=V92;AT+PQC=0` row, 11:35-11:52, 8 calls per arm, arms alternated, PPP
+10/10 on all 16:
+- steered: V.90 on 6 of 8 (52000 x4, 46666 x2), V.34 31200 x2;
+- natural retry: V.90 on 7 of 8 (53333 x3, 50666 x4), V.34 31200 x1.
+
+The steer is deterministic: first-attempt phases 19, 7 and 3 went to 43, 31 and
+27, and 27 failed both times. The natural retry lands on phases that give the
+Agere a higher rate. So the measured phase (with its per-call RTDEd offset)
+does not place the Agere's good window well enough to steer by. The default is
+0 again; =2 logs the phases without steering.
+
 **SM56 retrain at tx_phase 22 (open, 2026-11-30).** Offline (`half_sm56`
 against `half_v90modem`, `NET_LOOP=0.45 NET=8000:8000:ulaw`) the SM56 retrains
 about 82 ms into data on about half our calls, and live on 4 of 5. Every retry
