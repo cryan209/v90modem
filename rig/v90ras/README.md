@@ -2485,3 +2485,7 @@ Live fallback check on 42901c91 (08:32-08:37): `/run` drop-in
 `sdbad-exp.conf` (`ME_V90_SD_JA_PHASE=10`), 6 Agere calls, 3 V.34 fallbacks,
 all 31200 with PPP 10/10. The drop-in is removed and v90ras restarted on its
 defaults.
+Failing-route check on 42901c91 (08:41-08:49): `/run` drop-in
+`clampoff-exp.conf` (`ME_V90_SHAPING_CLAMP=0`), 8 Agere calls, all retrained at
+tx_phase 6 then 15, fell back, and connected V.34 31200 with PPP 10/10 (was NO
+CARRIER on 6 of 7). The drop-in is removed and v90ras is back on its defaults.

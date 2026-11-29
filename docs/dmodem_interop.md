@@ -547,7 +547,7 @@ removes is the second attempt's later retrain at tx_phase 15, which reaches
 V.90's decline and the V.34 fallback. The 7/8 against 3/8 first-attempt
 difference is not significant at this sample size.
 
-**Our V.34 fallback against the Agere ended NO CARRIER** on 6 of 7
+**Our V.34 fallback against the Agere ended NO CARRIER (FIXED, 42901c91)** on 6 of 7
 fallbacks here (the Agere hangs up), so the "Agere V.90 first-attempt" figures
 above understate the old default's cost: without the clamp, a miss usually
 lost the call. It was OURS (42901c91). After a decline (9.2.1.1.8) we are the
@@ -597,8 +597,14 @@ and 3 fell back to V.34 after two tx_phase 6 retrains. All 3 fallbacks
 connected 31200 with V.42bis and PPP 10/10 echoes and pings. That is the
 route of fb1, the one fallback that also worked on the old build. The six that
 ended NO CARRIER had retrained at tx_phase 6 and then 15, and a bad Sd phase
-does not produce that, so live, the failing route still has only the replay
-evidence.
+does not produce that.
+
+**The failing route, live on 42901c91 (08:41-08:49, `/run` drop-in
+`ME_V90_SHAPING_CLAMP=0`, removed afterwards).** 8 Agere calls. All 8 retrained
+at tx_phase 6 and then at tx_phase 15 inside V90_CP, fell back to V.34, and
+connected 31200 with V.42bis and PPP 10/10 echoes and pings. The same
+conditions on 33e2069e's predecessors gave NO CARRIER on 6 of 7 such fallbacks.
+The fallback NO CARRIER is fixed.
 
 **3429 re-run on f07cb576 (2026-11-29, 20:34-20:51).** `ME_V90_UPSTREAM_3429=1`
 against `=0` through a runtime drop-in, 4 rounds alternated, `AT+MS=V90`.
