@@ -654,7 +654,7 @@ row, 1 on V.90) connected V.34 31200. On their TX taps, L1 follows the
 Agere's reversal within ~280 ms of the start of Tone B in every retrain, and
 replays show SECOND_B completing on the reversal at 145 bauds in all three.
 So those calls are the Agere's TRN1d verdict failing on both attempts (the
-Sd/Ja phase dependence, `docs/dmodem_interop.md` above, `ME_V90_SD_JA_PHASE`),
+Sd/Ja phase dependence described above, `ME_V90_SD_JA_PHASE`),
 not this miss.
 
 **3429 re-run on f07cb576 (2026-11-29, 20:34-20:51).** `ME_V90_UPSTREAM_3429=1`

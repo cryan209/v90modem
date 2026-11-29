@@ -2489,3 +2489,15 @@ Failing-route check on 42901c91 (08:41-08:49): `/run` drop-in
 `clampoff-exp.conf` (`ME_V90_SHAPING_CLAMP=0`), 8 Agere calls, all retrained at
 tx_phase 6 then 15, fell back, and connected V.34 31200 with PPP 10/10 (was NO
 CARRIER on 6 of 7). The drop-in is removed and v90ras is back on its defaults.
+
+## Deployed 3950503d (2026-11-30 10:36)
+
+On top of 42901c91: the V.90 digital retrain marks INFO0 received (§9.5).
+Before this, the pre-INFO0a 2400 Hz bin gate stayed on and blanked the
+analogue modem's 50 ms 9.2.2.1.6 Tone A, so the Agere's retrain reversal was
+missed and the call fell back. Built in `/root/deploy-5640b4d3` (log
+`/root/deploy-3950503d.build.log`), md5 `602579cf…`, kept as
+`/opt/v90ras/sip_v90_modem.3950503d` (previous as `.pre-3950503d`).
+Installed by rename with `/run/v90ras/busy` empty and no PPP interface up;
+only `v90ras` was restarted. Live check (10:37-10:48, no drop-in): Agere
+`AT+MS=V92;AT+PQC=0` V.90 6/8 (was 0/5), `AT+MS=V90` 3/4, PPP 10/10 on all 12.
