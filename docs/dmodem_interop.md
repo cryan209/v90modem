@@ -680,6 +680,25 @@ Agere a higher rate. So the measured phase (with its per-call RTDEd offset)
 does not place the Agere's good window well enough to steer by. The default is
 0 again; =2 logs the phases without steering.
 
+**First-attempt Sd steer `ME_V90_SD_JA_PHASE=36` cannot be a default (live A/B,
+2026-11-30 11:58-12:40, 2fc7b0ae, arms alternated per call).** A fixed target
+phase helps the Agere and breaks two other peers:
+
+| row | steer 36 | unset |
+|---|---|---|
+| Agere V.92 (`+PQC=0`) | 6/6 V.90 first attempt, 49333-52000, 23 s | 6/6 V.90 after one tx_phase 6 retrain, 50666-53333, 32 s |
+| Agere V.90 | 4/4 first attempt, 50666-52000 | 4/4, 50666-53333; 2 after one retrain |
+| Broadcom V.90 | **2/2 fell back to V.34 31200** (two tx_phase 6 retrains) | 2/2 V.90 first attempt, 46666-52000 |
+| Intel V.90 | **retrains at tx_phase 15 (CP)**: 1 call lost PPP, 1 took 71 s | 2/2 first attempt, 52000 |
+| SM56 V.90 | 2/2 at 54666, no retrain | 54666 x1, 52000 x1 after the tx_phase 22 retrain |
+| ESS, PCtel V.90 | no change | no change |
+
+The PPP failures: one call on the Intel steer arm, and one lost echo on the ESS
+steer arm (the known ESS loss). The Agere's TRN1d window and the
+Broadcom/Intel preferences are different Sd/Ja phases, so no single fixed
+phase works for every peer. The Agere only costs one retrain and ~9 s at the
+same or a higher rate. The knob stays an experiment, off.
+
 **SM56 retrain at tx_phase 22 (open, 2026-11-30).** Offline (`half_sm56`
 against `half_v90modem`, `NET_LOOP=0.45 NET=8000:8000:ulaw`) the SM56 retrains
 about 82 ms into data on about half our calls, and live on 4 of 5. Every retry
