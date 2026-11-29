@@ -11546,6 +11546,11 @@ static bool v90_dil_capture_has_preamble(int start)
 static void v90_note_ja_confirmed_by_descriptor(void);
 /* Bits since the parsed Ja frame began; see v90_hold_sd_for_round_trip_locked(). */
 static int g_v90_ja_frame_age_bits = -1;
+/* The initial attempt's pre-Sd wait when ME_V90_SD_DELAY_MS is unset; see
+ * prepare_v90_phase3_locked().  g_v90_sd_default_wait says it is in force, so
+ * the round-trip hold may shorten it to meet the Sd deadlines. */
+#define ME_V90_INITIAL_SD_WAIT_MS 250
+static bool g_v90_sd_default_wait = false;
 
 static bool v90_dil_capture_try_parse_at(int start)
 {
@@ -11855,7 +11860,8 @@ static bool v90_ja_heuristic_allowed(const char *source)
  *
  * ME_V90_SD_RTD_HOLD=0 disables it; ME_V90_SD_RTD_MARGIN_MS is the margin
  * (default 60).  ME_V90_SD_DELAY_MS and the retrain probe in
- * prepare_v90_phase3_locked() still apply; this only ever lengthens them. */
+ * prepare_v90_phase3_locked() still apply; this only ever lengthens them,
+ * except that the DEFAULT initial wait is cut to fit the deadlines. */
 static void v90_hold_sd_for_round_trip_locked(void)
 {
     int age_bits = g_v90_ja_frame_age_bits;
@@ -11866,8 +11872,7 @@ static void v90_hold_sd_for_round_trip_locked(void)
     int want_ms;
 
     g_v90_ja_frame_age_bits = -1;
-    if (!g_v90 || !g_v34 || g_v92_active || age_bits < 0
-        || parse_env_int("ME_V90_SD_RTD_HOLD", 1) == 0)
+    if (!g_v90 || !g_v34 || g_v92_active || age_bits < 0)
         return;
     rtd = v34_get_v90_rtded_samples(g_v34);
     if (rtd <= 0)
@@ -11877,6 +11882,22 @@ static void v90_hold_sd_for_round_trip_locked(void)
     baud = v90_upstream_baud_hz(v90_selected_upstream_baud_locked());
     age_ms = (int) ((int64_t) age_bits * 1000 / (2 * baud));   /* J: 2 bits a symbol */
     rtd_ms = rtd / 8;
+    if (g_v90_sd_default_wait) {
+        /* The default initial wait never pushes Sd past the deadlines the
+         * hold below respects (an explicit ME_V90_SD_DELAY_MS is left alone). */
+        int latest = v90_sd_latest_wait_ms(age_ms, rtd_ms);
+
+        if (latest < ME_V90_INITIAL_SD_WAIT_MS) {
+            v90_cap_sd_delay_ms(g_v90, latest);
+            ME_LOG("[ME] V.90 9.3.1.3: initial Sd wait cut to %d ms: Ja began "
+                   "%d ms ago and the round trip is %d ms\n",
+                   latest > 0 ? latest : 0, age_ms, rtd_ms);
+        }
+    }
+    /* ME_V90_SD_RTD_HOLD=0 disables the round-trip hold (not the cut above). */
+    if (parse_env_int("ME_V90_SD_RTD_HOLD", 1) == 0)
+        return;
+    /* ME_V90_SD_RTD_MARGIN_MS: the hold's margin past two round trips. */
     want_ms = v90_sd_round_trip_hold_ms(
         age_ms, rtd_ms, parse_env_int("ME_V90_SD_RTD_MARGIN_MS", 60));
     if (want_ms <= 0)
@@ -20933,11 +20954,31 @@ static void prepare_v90_phase3_locked(void)
             v90_set_downstream_rate_limits(g_v90, g_lim[LIM_MIN_TX], g_lim[LIM_MAX_TX]);
             if (g_v90 && g_v90_pending_dil_valid)
                 v90_set_dil_descriptor(g_v90, &g_v90_pending_dil);
+            g_v90_sd_default_wait = false;
             if (g_v90 && g_v90_phase2_restarts == 0) {
-                /* Experiment: the initial attempt's pre-Sd wait (§9.3.1.3,
-                 * 0..500 ms; the default is 0). */
+                /* §9.3.1.3: "After receiving Ja, the digital modem may wait
+                 * for up to 500 ms and shall then transmit signal Sd".  The
+                 * initial attempt waits 250 ms.  Sent at once, Sd costs two
+                 * analogue chipsets their first attempt on a loop-free SIP
+                 * bearer with byte-identical Phase 3 transmit (2026-11-29,
+                 * v90ras, alternated): Broadcom first-attempt V.90 3/4 at
+                 * 250 ms against 0/4 at 0 ms (0/11 earlier) -- at 0 ms its CP
+                 * drops drn 15 to 10 and it retrains, or it retrains in our
+                 * MP and declines V.90 -- and the Agere 8/8 V.90 against 2/8,
+                 * its own PCM SNR on our TRN1d 18-35 dB against 1-2 dB.  Every
+                 * Broadcom attempt that held at drn 15 was a 250 ms one.
+                 * v90_hold_sd_for_round_trip_locked() keeps the wait inside
+                 * the 9.3.2.4 and Sd-arrival deadlines.
+                 * ME_V90_SD_DELAY_MS sets the initial wait instead (0..500 ms; 0 = Sd at once, the old default). */
                 int initial_delay = parse_env_int("ME_V90_SD_DELAY_MS", -1);
 
+                /* V.90 only: offline the Agere's V.92 row connects 49333
+                 * at 250 ms against 53333 at 0 (two runs each), and none of
+                 * the live evidence above is V.92. */
+                if (initial_delay < 0 && !g_v92_active) {
+                    initial_delay = ME_V90_INITIAL_SD_WAIT_MS;
+                    g_v90_sd_default_wait = true;
+                }
                 if (initial_delay >= 0)
                     v90_set_sd_delay_ms(g_v90, initial_delay);
             }

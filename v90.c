@@ -913,6 +913,19 @@ void v90_set_sd_delay_ms(v90_state_t *s, int ms)
  * so above about 320 ms it loses this hold; chosen 2026-11-17 in favour of
  * the fixed deadline (docs/v90_hardware_interop.md). */
 #define V90_SD_ARRIVAL_MAX_MS 950
+
+/* The longest pre-Sd wait that still meets both deadlines above (9.3.2.4's
+ * 1500 ms with 100 ms in hand, and Sd arriving by 950 ms after the start of
+ * Ja); negative when Ja is already too old for either. */
+int v90_sd_latest_wait_ms(int ja_age_ms, int rtd_ms)
+{
+    int latest = 1500 - 100 - 48 - rtd_ms - ja_age_ms;
+
+    if (latest > V90_SD_ARRIVAL_MAX_MS - rtd_ms - ja_age_ms)
+        latest = V90_SD_ARRIVAL_MAX_MS - rtd_ms - ja_age_ms;
+    return latest;
+}
+
 int v90_sd_round_trip_hold_ms(int ja_age_ms, int rtd_ms, int margin_ms)
 {
     int want;
@@ -921,14 +934,23 @@ int v90_sd_round_trip_hold_ms(int ja_age_ms, int rtd_ms, int margin_ms)
     if (ja_age_ms < 0 || rtd_ms <= 0)
         return 0;
     want = 2 * rtd_ms + margin_ms - ja_age_ms;
-    latest = 1500 - 100 - 48 - rtd_ms - ja_age_ms;
-    if (latest > V90_SD_ARRIVAL_MAX_MS - rtd_ms - ja_age_ms)
-        latest = V90_SD_ARRIVAL_MAX_MS - rtd_ms - ja_age_ms;
+    latest = v90_sd_latest_wait_ms(ja_age_ms, rtd_ms);
     if (want > latest)
         want = latest;
     if (want > 500)
         want = 500;
     return want > 0 ? want : 0;
+}
+
+/* Make the pre-Sd wait at most `ms` (0 if negative), keeping a shorter one. */
+void v90_cap_sd_delay_ms(v90_state_t *s, int ms)
+{
+    if (!s || s->sd_delay_override_samples < 0)
+        return;
+    if (ms < 0)
+        ms = 0;
+    if (s->sd_delay_override_samples > ms * 8)
+        s->sd_delay_override_samples = ms * 8;
 }
 
 /* Make the pre-Sd wait at least `ms`, keeping a longer one already set. */

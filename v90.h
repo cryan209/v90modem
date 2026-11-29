@@ -403,6 +403,8 @@ void v90_set_sd_delay_ms(v90_state_t *s, int ms);
 void v90_set_retrained_attempt(v90_state_t *s, bool retrained);
 void v90_raise_sd_delay_ms(v90_state_t *s, int ms);
 int v90_sd_round_trip_hold_ms(int ja_age_ms, int rtd_ms, int margin_ms);
+int v90_sd_latest_wait_ms(int ja_age_ms, int rtd_ms);
+void v90_cap_sd_delay_ms(v90_state_t *s, int ms);
 
 /* Copy the currently prepared Type-0 MP/MP' bitstream for diagnostics/tests.
  * Returns its bit length, or 0 if the V.90 Phase 4 mapper is not configured. */

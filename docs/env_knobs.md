@@ -176,8 +176,8 @@ or the makefile, `s` a script, `d` a current doc, `h` `docs/project_history.md`
 | `ME_V90_RENEG_RESPOND` | v34rx.c |  | ctdh | the subsequent CP/MP/E/B1 exchange against physical hardware. |
 | `ME_V90_RETRAIN_ON_LOSS` | modem_engine.c |  | sdh | How far this call has backed off the receive rate it asks for in MP.  See |
 | `ME_V90_RETRAIN_SD_DELAY_MS` | modem_engine.c |  | d | for every retrained attempt. |
-| `ME_V90_SD_DELAY_MS` | modem_engine.c | -1 | dh | 0..500 ms; the default is 0). |
-| `ME_V90_SD_RTD_MARGIN_MS` | modem_engine.c | 60 | d | J: 2 bits a symbol |
+| `ME_V90_SD_DELAY_MS` | modem_engine.c | -1 | dh | ME_V90_SD_DELAY_MS sets the initial wait instead (0..500 ms; 0 = Sd at once, the old default). |
+| `ME_V90_SD_RTD_MARGIN_MS` | modem_engine.c | 60 | d | ME_V90_SD_RTD_MARGIN_MS: the hold's margin past two round trips. |
 | `ME_V90_SWEEP_EYE_ABS` | v34rx.c |  | sdh | ME_V90_SWEEP_EYE_ABS=1 restores the absolute eye test that used to gate the |
 | `ME_V90_SWEEP_NEEDS_EVIDENCE` | v34rx.c |  | sdh |  |
 | `ME_V90_T3_CPPRIME_LOOKAHEAD` | v34rx.c |  | d | CP' is decoded behind the physical input: B1 may already be in |
@@ -426,7 +426,7 @@ or the makefile, `s` a script, `d` a current doc, `h` `docs/project_history.md`
 | `ME_V90_PHASE_FORCE_OFFSET` | v34rx.c |  | dh | ME_V90_PHASE_FORCE_OFFSET=n displaces the decoder n |
 | `ME_V90_RENEG_AFTER_MS` | modem_engine.c | 0 | tsdh |  |
 | `ME_V90_RETRAIN_AFTER_MS` | modem_engine.c | 0 | td | Phase 2 -- which needs a retrain to check.  Zero, the default, means never. |
-| `ME_V90_SD_RTD_HOLD` | modem_engine.c | 1 | td | prepare_v90_phase3_locked() still apply; this only ever lengthens them. |
+| `ME_V90_SD_RTD_HOLD` | modem_engine.c | 1 | td | ME_V90_SD_RTD_HOLD=0 disables the round-trip hold (not the cut above). |
 | `ME_V90_UPSTREAM_TEST_FIRST_BPS` | modem_engine.c | 0 | td | ME_V90_UPSTREAM_MAX_BPS it is not a ceiling for the call. |
 | `ME_V90_V8_FAIL_HOLD` | modem_engine.c | 0 | dh | ends and the peer retries.  Default off: unchanged behaviour. |
 | `ME_V92_MH_AFTER_MS` | modem_engine.c | 20000 | h |  |
