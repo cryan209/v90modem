@@ -505,9 +505,31 @@ open; the default stays off.
 |b2| above 1 (`v90_evaluate_shaper_rule`, `v90.c`), which 5.4.5.6 does not
 permit. A CP inside that range is shaped exactly as before. Every data-mapper
 line logged since 67af0d02 is the Agere's (a1=64 a2=-64 b1=63 b2=-65 /64: 84
-on v90ras, 219 on CT 128). No other peer's coefficients have been logged yet,
-so the clamp has not been checked against another peer that sends out-of-range
-values.
+on v90ras, 219 on CT 128). **The Broadcom sends the same b2 = -65/64, and the clamp fixes its first-attempt
+retrains too.** In a peer sweep (2026-11-30, 02:26-03:11, v90ras, 2 calls per
+arm), the CPs logged were: Broadcom a1=64 a2=-64 b1=63 b2=-65; ESS a1=64; HSF
+a1=63; PCtel a1=64 (each with a2=b1=b2=0); Intel a1=63 b1=-26/64. Only the
+Agere and the Broadcom are out of range, so for the others the clamp changes
+nothing. In that sweep HSF, PCtel and Intel matched in both arms. ESS
+connected at 52000 with the clamp and steer, against 50666 with neither (one
+LCP echo lost). The SmartLink harness never placed a call in either arm, a
+harness fault.
+
+Broadcom alone, 3 arms, 4 rounds with the order rotated, 2 calls per arm per
+round (03:12-03:35):
+
+| arm | V.90 | V.34 fallback | peer retrains | time to CONNECT |
+|---|---|---|---|---|
+| defaults | 4/8 (46666) | 4/8 (31200) | 10 in 8 calls | 23-39 s; one call pings 6/10 |
+| `ME_V90_SHAPING_CLAMP=1` | 8/8, first attempt (46666 x6, 52000 x2) | 0 | 0 | 23.0-23.3 s |
+| clamp + `ME_V90_SD_JA_PHASE=38` | 0/8 | 8/8 (31200) | 2 per call | 35 s |
+
+With the clamp, the Broadcom's habit of retraining on the first attempt goes
+away. Until now, f07cb576's Sd wait was the only thing that rescued its second
+attempt. The Sd steer at target 38 is the Agere's timing: it puts every
+Broadcom attempt at the same failing phase, which removes the retry diversity,
+so V.90 is declined after 2 retrains. **The steer must not be a global default
+at 38**. The clamp has no such cost on any peer measured.
 
 **3429 re-run on f07cb576 (2026-11-29, 20:34-20:51).** `ME_V90_UPSTREAM_3429=1`
 against `=0` through a runtime drop-in, 4 rounds alternated, `AT+MS=V90`.
