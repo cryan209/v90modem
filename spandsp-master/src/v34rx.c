@@ -12685,10 +12685,17 @@ static void process_primary_half_baud(v34_rx_state_t *s, const complexf_t *sampl
            and line noise, and at 28 dB that noise clears the
            V34_EYE_MIN_MAG gate (mean |z| 0.13).  64-symbol windows flipped
            four times on it in 0.36 s and used up V34_EYE_MAX_FLIPS, so
-           Phase 4 TRN had no flip left, read 3.2 dB and offered 7200. */
+           Phase 4 TRN had no flip left, read 3.2 dB and offered 7200.
+           A V.90 decline (9.2.1.1.8) makes us exactly that plain V.34 call
+           modem, but rx.v90_mode stays set, so it used to get 256-symbol
+           windows: against the Agere (S at ~baud 300, PP at 464-486) whether
+           one closed on S before PP was luck.  When none did, PP trained at
+           the eye crossing (residual 0.304 against 0.118), its J never
+           decoded, we stayed silent per 11.3.1.1.1 and the Agere hung up
+           (NO CARRIER on 6 of 7 fallbacks, 2026-11-30). */
         int eye_window = ((s->hdx_primary_resync && s->stage == V34_RX_STAGE_PHASE4_S)
                           || (!s->duplex && s->stage == V34_RX_STAGE_PHASE3_WAIT_S)
-                          || (s->duplex  &&  !s->v90_mode
+                          || (s->duplex  &&  (!s->v90_mode  ||  s->v90_v34_fallback)
                               &&  s->stage == V34_RX_STAGE_PHASE3_TRAINING
                               &&  !s->phase3_pp_started
                               &&  !v34_rx_answerer_sending_own_phase3(s)))
