@@ -536,6 +536,7 @@ int main(int argc, char **argv)
     double gap_hangup_lo = -1.0, gap_hangup_hi = -1.0;
     int gap_start = -1, gap_end = -1;      /* frames, for grading */
     long gap_s0 = -1, gap_s1 = -1;          /* samples: the silence itself */
+    int gap_insert = 0;
 
     memset(side, 0, sizeof(side));
     side[0].name = "call";
@@ -611,6 +612,11 @@ int main(int argc, char **argv)
             payload_first = 1;
         } else if (!strcmp(argv[i], "--gap-ms") && i + 1 < argc) {
             gap_ms = atof(argv[++i]);
+        } else if (!strcmp(argv[i], "--gap-insert")) {
+            /* The gap is INSERTED, not substituted: everything after it
+               arrives gap-ms late, as when a fixed jitter buffer underruns,
+               plays fill, then plays the late packet (122f34c7). */
+            gap_insert = 1;
         } else if (!strcmp(argv[i], "--gap-after-ms") && i + 1 < argc) {
             gap_after_ms = atof(argv[++i]);
         } else if (!strcmp(argv[i], "--gap-hangup-s") && i + 2 < argc) {
@@ -797,10 +803,35 @@ int main(int argc, char **argv)
     for (int f = 0; f < frames; f++) {
         uint8_t next[2][2*FRAME];
 
-        /* --gap-ms: the answering side hears digital silence instead. */
-        for (long n = 0; gap_s0 >= 0 && n < FRAME; n++)
-            if ((long) f*FRAME + n >= gap_s0 && (long) f*FRAME + n < gap_s1)
-                tx[0][n] = alaw ? 0xD5 : 0xFF;
+        /* --gap-ms: the answering side hears digital silence instead;
+           with --gap-insert the silence is inserted and the call side's
+           audio after it is delayed by its length for the rest of the call. */
+        if (gap_insert) {
+            static uint8_t fifo[2*8000 + FRAME];
+            static long head, count;
+            uint8_t out[FRAME];
+
+            for (long n = 0; n < FRAME; n++) {
+                fifo[(head + count) % sizeof(fifo)] = tx[0][n];
+                count++;
+            }
+            for (long n = 0; n < FRAME; n++) {
+                long at = (long) f*FRAME + n;
+
+                if (gap_s0 >= 0 && at >= gap_s0 && at < gap_s1) {
+                    out[n] = alaw ? 0xD5 : 0xFF;
+                } else {
+                    out[n] = fifo[head];
+                    head = (head + 1) % (long) sizeof(fifo);
+                    count--;
+                }
+            }
+            memcpy(tx[0], out, FRAME);
+        } else {
+            for (long n = 0; gap_s0 >= 0 && n < FRAME; n++)
+                if ((long) f*FRAME + n >= gap_s0 && (long) f*FRAME + n < gap_s1)
+                    tx[0][n] = alaw ? 0xD5 : 0xFF;
+        }
         for (int k = 0; k < 2; k++) {
             if (exchange(side, k, tx[1 - k], next[k])) {
                 fprintf(stderr, "%s side stopped at frame %d\n", side[k].name, f);
@@ -939,7 +970,8 @@ int main(int argc, char **argv)
     if (expect_hangup && done_frame < 0)
         failed = 1;
     if (gap_start >= 0)
-        printf("  gap: %.3f ms into the answering side from %.4f s%s\n", gap_ms,
+        printf("  gap: %.3f ms %s the answering side from %.4f s%s\n", gap_ms,
+               gap_insert ? "inserted into" : "into",
                gap_s0 / 8000.0, done_frame >= 0 && done_frame < gap_start
                ? " (call over before it began)" : "");
     /* A short gap is only tested if the payload was still crossing it. */

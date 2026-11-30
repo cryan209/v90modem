@@ -1104,9 +1104,40 @@ ns=14) and its own poll commands. Regression:
 ns=40).
 
 The fill itself comes from `ME_JB_MS=40` on v90ras (chosen for PPP round
-trip). Any arrival spike above 40 ms still inserts 20 ms into every mode's
-received stream. V.32bis now rides through it; other modes have not been
-checked against it.
+trip). Any arrival spike above 40 ms inserts fill into the received stream.
+
+### Every mode against an inserted gap
+
+`engine_pair_test --gap-insert` makes `--gap-ms` an insertion instead of a
+substitution: the answering side hears the fill, and the call side's audio
+after it arrives that much later for the rest of the call, as on the live
+bearer. The insertion goes in as the payload starts.
+
+| inserted | V.22bis | V.32bis 122f34c7 | V.32bis now | V.34 | V.90 | V.92 |
+|---|---|---|---|---|---|---|
+| 20, 60 ms | pass | pass | pass | pass | pass | pass |
+| 100, 140 ms | pass | **fail** | pass | pass | pass | pass |
+| 200 ms | pass | pass | pass | pass | pass | pass |
+| 300 ms | pass | **fail** | pass | pass | pass | pass |
+| 500 ms | | | pass | | | |
+
+With the 60 ms hold removed, the 60 ms insertion fails V.32bis, so the test
+does see the live fault (a 20 ms insertion does not, in the pair). V.32bis had
+two further faults past the hold:
+
+- **Deaf after a carrier drop.** V.17 restarts into a training the far modem
+  never sends, and the decision-error watch counts only decisions. Now, if
+  the line signal is back for 500 ms with V.17 out of normal operation, this
+  side starts a 7.1/7.2 retrain ("a means of detecting unsatisfactory
+  signal reception").
+- **A false renegotiation on the signal's return.** At 300 ms the answer
+  modem's 8 watch took resumed data for a preamble. It decoded a junk R4,
+  went to 12000 alone, and then never heard the call modem's retrain. While
+  deaf, only the 7 retrain watch (tone for more than 128T) runs now.
+
+The emulated Courier's dd4 tap itself goes silent for more than 60 ms inside
+its own renegotiation. We now retrain from our side at 19.3 s instead of
+waiting for its retrain at 22.3 s. Eye 0.159, no reception loss.
 
 ## Reference vs SpanDSP
 

@@ -252,6 +252,9 @@ struct v32bis_state_s
     int retrain_count;
     /* Retrains this end has started on lost reception (7.1/7.2). */
     int loss_retrains;
+    /*! Samples in data with the line signal present but the V.17 receiver
+        out of normal operation (it dropped carrier and was restarted). */
+    int deaf_samples;
     /* The first conditioning signal's TRN is extended by trn_ec_symbols and
        trains the echo canceller; tx_cond_count counts conditionings sent. */
     int trn_ec_symbols;

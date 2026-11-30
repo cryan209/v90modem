@@ -438,6 +438,10 @@ static int v32bis_retrain_watch(v32bis_state_t *s, const int16_t amp[], int len,
 #define V32BIS_LOST_ERROR_POWER  0.2f
 #define V32BIS_LOST_SYMBOLS      4800
 #define V32BIS_LOST_RETRAINS     3
+/* 7.1/7.2 deaf receiver: line signal back for 500 ms after a carrier drop in
+   data, with no far end retrain tone caught by the retrain watch (it needs
+   about 128T + 40T, 70 ms). */
+#define V32BIS_DEAF_SAMPLES      4000
 
 static void v32bis_begin_retrain(v32bis_state_t *s, int64_t rx_line_sample, bool local);
 static bool v32bis_trace(void);
@@ -473,7 +477,55 @@ static int v32bis_rx_clean(v32bis_state_t *s, const int16_t amp[], int len)
     }
     /*endif*/
     if (s->startup_complete  &&  s->reactive_startup
-        &&  v32bis_rx_carrying_data(s))
+        &&  v32bis_rx_carrying_data(s)
+        &&  s->rx.training_stage != 0  /* TRAINING_STAGE_NORMAL_OPERATION */
+        &&  s->rx.signal_present > 0)
+    {
+        /* A dropout longer than the 3.1 carrier hold (V17_V32BIS_HOLD_SAMPLES)
+           restarts V.17 into a training the far end never sends: it went on
+           transmitting data, and the decision-error watch above counts only
+           decisions, so nothing ever retrained and LAPM ran out (T401 x N400)
+           with the far end still there.  7.1/7.2: a modem that detects
+           unsatisfactory reception may retrain.  A far end retrain of its own
+           is caught by the retrain watch long before this. */
+        s->deaf_samples += len;
+        if (s->deaf_samples >= V32BIS_DEAF_SAMPLES  &&  s->loss_retrains < V32BIS_LOST_RETRAINS)
+        {
+            s->loss_retrains++;
+            s->deaf_samples = 0;
+            if (v32bis_trace())
+                fprintf(stderr, "[V32BIS %s] receiver restarted in data and line signal back for %d ms: retrain %d\n",
+                        s->calling_party ? "call  " : "answer", V32BIS_DEAF_SAMPLES/8, s->loss_retrains);
+            /*endif*/
+            v32bis_begin_retrain(s, s->rx_line_samples, true);
+        }
+        /*endif*/
+    }
+    else
+    {
+        s->deaf_samples = 0;
+    }
+    /*endif*/
+    if (s->startup_complete  &&  s->reactive_startup
+        &&  v32bis_rx_carrying_data(s)
+        &&  s->rx.training_stage != 0  /* TRAINING_STAGE_NORMAL_OPERATION */)
+    {
+        /* Deaf after a dropout (above): the line signal coming back is not
+           an 8 preamble, but its first 40T can read as one -- on a 300 ms
+           insertion the answer modem took resumed data for a preamble,
+           decoded a junk R4 and renegotiated to 12000 alone, then never
+           heard the call modem's retrain.  Only a 7 retrain (tone for more
+           than 128T) is looked for until this side retrains. */
+        used = v32bis_retrain_watch(s, amp, len, false);
+        if (used >= 0)
+        {
+            v32bis_begin_retrain(s, s->rx_line_samples + used, false);
+            return v32bis_rx_clean(s, &amp[used], len - used);
+        }
+        /*endif*/
+    }
+    else if (s->startup_complete  &&  s->reactive_startup
+             &&  v32bis_rx_carrying_data(s))
     {
         /* 8.1/8.2 clamp at detection, not at the start of the containing
            callback.  The watcher feeds the prefix as data before installing
