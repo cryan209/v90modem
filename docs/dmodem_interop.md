@@ -874,6 +874,45 @@ Results on CT 128:
 - **Full matrix:** 33/33. The HSF V.92 row failed once and passed 3/3 on
   re-run; it does not take this path.
 
+## ESS calling us at V.34: retrains around 31200 (2026-11-30, open)
+
+The ESS (`half_ess`) calls us in plain V.34 with the v90ras environment
+(`ME_V34_BAUD=3200`, `/root/bcoff.sh` with `PEER=ess` on CT 128). Every call
+reaches LAPM, but about half need one or two retrains first.
+- **At 3200:** the retrain falls after DATA. We decode the ESS (B1
+  correlation 1.000), but it never receives our XID response. It repeats
+  XID three times, then sends the 11.5 retrain tone. It often settles with
+  a2c stepped down to 28800.
+- **Against open8, same harness:** 4/4 at 33600 in 13.9 s with no retrain.
+  But the ESS picks **3429** against open8 (its codec moves to 10285.7 Hz),
+  even when capped to 31200 with `AT+MS=V34,1,300,31200`. So there is no
+  3200 reference.
+
+Measured and ruled out:
+- **Non-linear encoder (§9.7).** The ESS (and the Broadcom) set MP bit 21.
+  With our warp switched off, 4/8 calls fail outright, against 8/8 LAPM with
+  it on, so our encoder is right.
+- **Our transmitted waveform.** A widely-linear least-squares fit of the
+  recorded line to our own `V34_DATA_TX_DUMP` symbols reads 38-39 dB at
+  3429. That is the G.711 μ-law limit.
+- **Levels.** Our data RMS matches our Phase 4 TRN RMS: 3150 vs 3200 on the
+  line (10.1.3). `ESS_DEBUG=1` shows the ESS receiving us at 8-10k, the
+  same as open8.
+- **Phase 3 TRN length.** We send 2048T, then J. At 4096T: 12 restarts in
+  8 calls, against 9 at 2048T.
+- **Phase 4 TRN length.** 4675T before MP, the same in passing and
+  failing calls.
+
+**At 3429** (`ME_V34_BAUD=3429`, the engine default without the v90ras pin),
+12/12 calls reach 33600 both ways with LAPM and never retrain in data. About
+half retrain inside Phase 4 instead, with 34 s to CONNECT. Our receiver
+accepts the ESS's MP, then sees 216 more of its MP frames, none with the
+acknowledge bit. So the ESS never decoded our MP, and then sent the 11.5
+tone. The Broadcom at 3429 lands at c2a 26400, against 31200 at 3200. So
+lifting the v90ras 3200 pin is not a clean win yet.
+
+`ESS_DEBUG=2` prints no receiver status from the driver.
+
 ## Full matrix run, live rows included (2026-11-27, d91b4de3)
 
 `LIVE=1 SIP_V90MODEM=<checkout>/sip_v90_modem tools/dmodem_matrix.sh` on CT
