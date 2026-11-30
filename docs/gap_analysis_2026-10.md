@@ -1,6 +1,75 @@
 # Open work: reliability and interoperability
 
-## Refresh, 18 November 2026 (read first)
+## Refresh, 1 December 2026 (read first)
+
+A documentation review against history through `9d787c77`, not a new test
+run. Where the 18 November refresh or the 29 October list below disagrees,
+this wins. The [README status table](../readme.md#status-1-december-2026) is
+the summary; this is the work list.
+
+**New evidence since 18 November.** D-Modem runs other vendors' own soft-modem
+DSP code (Agere, Broadcom, ESS, HSF, Intel 537EP, PCTel, SM56, SmartLink, an
+emulated Courier) on emulated hardware. It calls our engine offline through
+`half_v90modem`, and live over SIP into `v90ras`
+([dmodem_interop.md](dmodem_interop.md), [v90ras deploys](../rig/v90ras/README.md)).
+That is the vendors' real code, not their chips on a real line.
+- Offline matrix: every row passes (27/27 at the last full run).
+- Live V.90: 14/14 with PPP on 705e04e7.
+- Live V.34: 12/12 with LAPM and PPP on aee37bb4.
+- Live V.92 offer: 8/8 on ccd7b329.
+
+**Closed since 18 November:**
+- Diva over an A-law route (23 Nov): it was the route's A-mu-A hop, not our
+  A-law. 56000 A-law, 600 s soaks on two controllers, no errors or retrains.
+- Upstream U0 constraint dropped on noise (705e04e7): ESS "V0 phase lost"
+  317 -> 0 in the same live window.
+- The Intel 537EP got no LAPM: our ODP detector judged spacing, not
+  characters (6bfe0648, V.42 7.2.1.3). Intel V.90/V.92 now 54666 with LAPM,
+  12/12 live, and its one-step renegotiation 5 s into data (13b33ae1, "open,
+  not power") is gone with it: it followed our V.14 fallback.
+- V.34 answerer L2 ended before Tone B (aee37bb4, 11.2.1.2.6): the Broadcom
+  read our probe as a 9600 line. Broadcom and Agere now 31200 with no
+  startup retrain.
+- Our V.34 MP offered the peer's INFO1 projection instead of our ceiling
+  (8f09ee82, 10.1.3.9), and JM carried the PCM category without the CM's
+  (176e851e, V.8 7.4): Agere and Broadcom failed every V.34 answer.
+- MNP establishment lost across a retrain (043d9794, V.42 A.7.1.2/A.7.1.3).
+- ESS echo/ping loss: our 2 s renegotiation TRN2d against its rate hunting
+  (7f093948, §9.6.1.2.2-.3), live 11/12.
+- V.32bis PPP loss on a 20 ms jitter-buffer fill (122f34c7 carrier hold,
+  c632dfa9 deaf retrain); every mode now passes inserted 60-500 ms gaps.
+- Agere V.34 fallback NO CARRIER: our pre-PP eye window (42901c91), 8/8 live.
+  Agere/Broadcom b2 = -65/64 shaping: clamp on by default (33e2069e).
+- Intel V.92 with no CPu: we kept repeating an acknowledged CPd. We now stop
+  on SUVu' and retrain without the PCM upstream offer (ccd7b329, 9.6.1.1.3),
+  so the Intel lands on V.90 at 52000 offline, 3/3.
+
+**Still open (P1/P2):**
+- **Agere first-attempt retrain.** Its TRN1d verdict follows Sd's phase
+  against its Ja. The exact steer (`ME_V90_SD_JA_PHASE=36`) gives 7/8 vs 3/8
+  but breaks Broadcom and Intel live, so it is off. No peer-safe fix yet
+  ([agere notes in dmodem_interop.md](dmodem_interop.md)).
+- **Live V.92 PCM upstream is untested.** Every live vendor-peer V.92 offer
+  settled on V.90 with a V.34 upstream. Only the offline matrix and slmodemd
+  exercise PCM upstream. No hardware V.92 peer yet (CX93001 is the candidate).
+- **HSF V.92 at our -6 dBm0 INFO0d** falls back to V.34 26400; -12 dBm0
+  connects but costs other peers rate. Kept at -6 by decision.
+- **ESS calling us at V.34, 3200 baud:** about half the calls retrain once or
+  twice before LAPM. 3429 is clean 12/12 but drops the Broadcom from 31200 to
+  26400, so the `v90ras` 3200 pin stays.
+- **3429-baud V.90 upstream** (41-tap FSE, 24000 -> 33600 offline) is off by
+  default: the live A/B lost on the Agere.
+- **Still deployed and never live-verified:** post-§9.6 B1 re-acquisition
+  (60ecf54c); the Sd round-trip hold (49a33091) on the AudioCodes path; the
+  rate A/B for DIL repeat-until-S (809636b2) on peers other than the Diva.
+- **Not retried since October:** the Intel/Conexant serial modem that stalled
+  after our Jd. Its VG224 port now carries the Courier.
+- **K56flex client:** the compact-CL MS and the MP stop on the final record
+  (9d787c77) are offline only; no live K56flex call on them yet.
+- **V.91:** upstream mask and data-mode renegotiation still missing. Our
+  analogue role still does not answer V.92 retrains.
+
+## Refresh, 18 November 2026
 
 A documentation review against history through `6c3a41f7`, not a new test
 run. Where the 29 October list below disagrees, this wins:
@@ -53,8 +122,8 @@ gate. The V.34 caller-direction corruption is closed (see Completed below).
 
 | Work | What is already demonstrated | Remaining qualification / next action | Source |
 |---|---|---|---|
-| **V.92 with physical hardware** | slmodemd PCM upstream at 36000 / 53333 downstream, clean for 170 s; Quick Connect in engine tests. The old claim that PCM upstream has never worked is superseded. | Full startup and exact payload with a hardware V.92 peer, then retrain, Quick Connect/short phases and modem-on-hold. slmodemd's retrained PCM-upstream startup is separately open. | [V.92 startup](v92_full_startup.md), [Quick Connect](v92_quick_connect.md), [README status](../readme.md#status-18-november-2026) |
-| **Broader hardware coverage** | V.90 analogue caller has Eicon hardware soaks, both laws, LAPM/V.42bis, PPP and exact HTTP. Legacy families have engine-pair payload; V.22bis also has hardware evidence. | Expand peers and networks for V.90 analogue, V.92 analogue and the legacy ladder. V.91/V.110/V.120 need a foreign digital endpoint and byte-exact bearer. Do not infer qualification from two instances of our own engine. | [Eicon soaks](eicon_soak_ppp.md), [hardware procedure](v90_hardware_interop.md), [README status](../readme.md#status-18-november-2026) |
+| **V.92 with physical hardware** | slmodemd PCM upstream at 36000 / 53333 downstream, clean for 170 s; Quick Connect in engine tests. The old claim that PCM upstream has never worked is superseded. | Full startup and exact payload with a hardware V.92 peer, then retrain, Quick Connect/short phases and modem-on-hold. slmodemd's retrained PCM-upstream startup is separately open. | [V.92 startup](v92_full_startup.md), [Quick Connect](v92_quick_connect.md), [README status](../readme.md#status-1-december-2026) |
+| **Broader hardware coverage** | V.90 analogue caller has Eicon hardware soaks, both laws, LAPM/V.42bis, PPP and exact HTTP. Legacy families have engine-pair payload; V.22bis also has hardware evidence. | Expand peers and networks for V.90 analogue, V.92 analogue and the legacy ladder. V.91/V.110/V.120 need a foreign digital endpoint and byte-exact bearer. Do not infer qualification from two instances of our own engine. | [Eicon soaks](eicon_soak_ppp.md), [hardware procedure](v90_hardware_interop.md), [README status](../readme.md#status-1-december-2026) |
 | **Fax upper rate and robustness** | Real Eicon pages in both directions and both laws up to 28800. T.30 Annex F is no longer a missing integration task. | Qualify 33600/class 2.1 on hardware and extend page/turnaround/recovery coverage. Check the later results in the fax notes rather than their early “absent” descriptions. | [Eicon fax results](eicon_v34_fax_20261009.md), [Annex F investigation](t30_annex_f_v34_fax.md), [HDX audit](v34_hdx_conformance_audit.md) |
 | **Multi-line deployment and setup load** | `--lines N` provides supervised process-per-line operation; local concurrent payload and a single-line CPU measurement exist. A per-call context rewrite is not a prerequisite for a pool of lines. | Qualify the supervisor behind the rig PBX, including registration/contact limits, restart/recycle, simultaneous training and sustained payload. Re-measure CPU under concurrent setup; the 10 October numbers below are not a current capacity guarantee. | [multi-line](multi_line.md), historical CPU measurement below |
 | **Cross-platform test baseline** | `tools/run_tests.py` runs fast/slow lists independently and reports all failures; the old stop-at-first-failure runner blocker is resolved. A fresh clone builds with `make -j` on macOS/ARM and on Debian 12 x86-64 (gcc 12, glibc 2.36; 29 October, a new CT on vmhost). `make test-fast` there: 638/645. Two are the HSF rows (they need the sibling `../cruft` checkout). The other five were V.34 duplex rows (fast.list 136, 180, 190, 202, 260), traced to the Phase 4 TRN slicer in P1 and fixed; `make test-fast` is now 645/645 on macOS and 643/645 on Linux, the two being the HSF rows that need `../cruft`. Row 180's rates are identical on both platforms; the 40 dB A-law row is bounded (`V34_DUPLEX_EXPECT_MAX_RATES`) because its step within the noise band is platform-dependent. | Run the HSF rows on Linux with a `cruft` checkout. Establish clean macOS/ARM and Linux/x86-64 results. Recheck the historical K56flex floating-point-margin row before calling it a current failure; do not carry forward the old 86/87 count. | [test runner](../tools/run_tests.py), [fast list](../tests/fast.list), [slow list](../tests/slow.list) |
