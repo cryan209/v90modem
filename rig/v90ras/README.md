@@ -2526,3 +2526,16 @@ A renegotiation's TRN2d ends once the analogue modem's CP is accepted
 also carries a5e33804 (`V42_FRAME_LOG=2` logs sent I-frames). md5 `4e47c0bd…`,
 previous binary kept as `/opt/v90ras/sip_v90_modem.pre-7f093948`. Installed
 while idle. Live check: ESS PPP 11/12 (was ~2/6); Agere, Broadcom and HSF 6/6.
+
+## Deployed 122f34c7 (2026-11-30 13:58)
+
+A V.32bis data carrier now rides through 60 ms of low power (V.32bis 3.1;
+`docs/v32bis_compliance_plan.md`). The Courier's lost PPP sessions came from
+one 20 ms frame of jitter-buffer fill (a packet 51.7 ms late against
+`ME_JB_MS=40`). That fill restarted our receiver and left it deaf. Built in
+`/root/deploy-5640b4d3` (log `/root/deploy-122f34c7.build.log`), md5
+`d6600e02…`, kept as `/opt/v90ras/sip_v90_modem.122f34c7` (previous as
+`.pre-122f34c7`). Installed by rename while idle; only `v90ras` was
+restarted. Live check: Courier V.32bis PPP 6/6. The old build had gone 20/20
+in the same session, because the failure needs a >40 ms arrival spike; the
+proof is the replay of the failing call.
