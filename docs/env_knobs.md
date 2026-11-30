@@ -70,7 +70,7 @@ or the makefile, `s` a script, `d` a current doc, `h` `docs/project_history.md`
 | `ME_G711_CAPTURE` | line_supervisor_test.c, modem_engine.c | Record the wire codewords both ways. |
 | `VPCM_ME_VERBOSE` | modem_engine.c | Engine log verbosity. |
 
-## Live-path switches (168, 18 with no test/script/doc reference)
+## Live-path switches (168, 17 with no test/script/doc reference)
 
 | name | read in | default | refs | nearest comment |
 |---|---|---|---|---|
@@ -174,7 +174,7 @@ or the makefile, `s` a script, `d` a current doc, `h` `docs/project_history.md`
 | `ME_V90_PHASE_NO_MARKS` | v34rx.c |  | sdh |  |
 | `ME_V90_RENEG` | modem_engine.c |  | sdh | broad loss policy.  ME_V90_RENEG_AFTER_MS remains the healthy-call probe. |
 | `ME_V90_RENEG_RESPOND` | v34rx.c |  | ctdh | the subsequent CP/MP/E/B1 exchange against physical hardware. |
-| `ME_V90_RENEG_TRN2D_ON_CP` | v90.c |  | - | ME_V90_RENEG_TRN2D_ON_CP: 0 keeps a renegotiation's TRN2d at its full length after the peer's CP. |
+| `ME_V90_RENEG_TRN2D_ON_CP` | v90.c |  | d | ME_V90_RENEG_TRN2D_ON_CP: 0 keeps a renegotiation's TRN2d at its full length after the peer's CP. |
 | `ME_V90_RETRAIN_ON_LOSS` | modem_engine.c |  | sdh | How far this call has backed off the receive rate it asks for in MP.  See |
 | `ME_V90_RETRAIN_SD_DELAY_MS` | modem_engine.c |  | d | for every retrained attempt. |
 | `ME_V90_SD_ADAPT` | modem_engine.c | 0 | d | ME_V90_SD_ADAPT: 1 enables the adaptive Sd phase on V.90 retries; 2 measures and logs the phases but |
@@ -328,7 +328,7 @@ or the makefile, `s` a script, `d` a current doc, `h` `docs/project_history.md`
 | `FAX_TEST_LOG` | fax_class2.c, fax_class2_test.c |  | t |  |
 | `ME_GUI_PORT` | modem_engine.c, sip_modem.c, v34rx.c |  | sd | Launcher-owned diagnostic port; enable bounded passive GUI taps. |
 | `ME_K56FLEX_CLIENT_DATA_TAP` | modem_engine.c | 17 | d | V.34 10.1.3.1, Phase 4: B1 straight after E, then data at the |
-| `ME_RX_BIT_DUMP` | modem_engine.c |  | d | ME_RX_BIT_DUMP=<file>: every bit the V.34/V.90 receiver hands up, one |
+| `ME_RX_BIT_DUMP` | modem_engine.c |  | d | ME_RX_BIT_DUMP=<file>: every bit the V.34/V.90/V.32bis receiver hands up, one |
 | `ME_V34_DATA_TIMING_DIAG_FREEZE` | v34rx.c |  | dh | ME_V34_DATA_TIMING_DIAG_FREEZE=1 holds the Godard symbol timing loop for |
 | `ME_V34_DUMP_MP_DIBITS` | v34rx.c |  | - | Guard against NaN/Inf from coefficient divergence — reset to |
 | `ME_V34_EQ_DIAG` | v34rx.c |  | - | equalizer trace is explicitly requested. |
@@ -377,7 +377,7 @@ or the makefile, `s` a script, `d` a current doc, `h` `docs/project_history.md`
 | `V34_RETRAIN_TONE_DEBUG` | v34rx.c |  | dh |  |
 | `V34_TRACE` | v34rx.c | &cache | dh |  |
 | `V34_TRN_RX_DUMP` | v34rx.c |  | d | V34_TRN_RX_DUMP (diagnostic): one line per Phase 4 TRN symbol -- |
-| `V42_FRAME_LOG` | v42.c |  | d | V42_FRAME_LOG=1: one stderr line per received or transmitted U/S frame |
+| `V42_FRAME_LOG` | v42.c |  | td | V42_FRAME_LOG=1: one stderr line per received or transmitted U/S frame |
 | `V42_STATS` | v42.c |  | tsdh |  |
 | `V90A_CP_DUMP` | v90_analogue_phase3.c |  | td | a replay of one call and wrong for a server taking many. |
 | `V90A_RX_CODEWORD_DUMP` | modem_engine.c |  | d | handed TRN1d and asked to hunt Sd". |

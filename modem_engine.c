@@ -12758,7 +12758,7 @@ static bool me_x2_upstream_squelched(void)
     return g_x2_squelch;
 }
 
-/* ME_RX_BIT_DUMP=<file>: every bit the V.34/V.90 receiver hands up, one
+/* ME_RX_BIT_DUMP=<file>: every bit the V.34/V.90/V.32bis receiver hands up, one
    ASCII '0'/'1' each ('x' for a status), so two builds' decodes of the same
    replay can be compared bit for bit (diagnostic). */
 static void me_rx_bit_dump(int bit)
@@ -13432,6 +13432,7 @@ static int v32bis_get_bit_cb(void *user_data)
 static void v32bis_put_bit_cb(void *user_data, int bit)
 {
     (void)user_data;
+    me_rx_bit_dump(bit);
     /* V.17's receiver reports carrier/training status through put_bit.  The
        V.32bis start-up is its own state machine and reports completion
        through v32bis_startup_complete(), which the RX path polls; these

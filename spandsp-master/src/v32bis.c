@@ -1963,6 +1963,9 @@ static int startup_enter_data_rx(v32bis_state_t *s,
     s->rx.v32bis_dd_err = 0.0f;
     s->rx.v32bis_lost_symbols = 0;
     s->rx.v32bis_lost_threshold = V32BIS_LOST_ERROR_POWER;
+    /* 3.1: from here only clause 5/7/8 sequences change circuit 109. */
+    s->rx.v32bis_hold_carrier = true;
+    s->rx.v32bis_low_samples = 0;
     /* Data-mode carrier loop.  V.32bis trains through its own symbol sink,
        so V.17's trainer, which narrows the loop to its tracking gains once
        trained, never runs, and data kept the acquisition gains
@@ -3928,6 +3931,7 @@ static void v32bis_begin_retrain(v32bis_state_t *s, int64_t rx_line_sample, bool
              local ? "initiated" : "requested by the far end");
     v17_rx_restart(&s->rx, s->bit_rate, false);
     s->rx.v32bis_lost_threshold = 0.0f;
+    s->rx.v32bis_hold_carrier = false;
     s->rx.v32bis_lost_symbols = 0;
     s->retrain_tone_run = 0;
     s->retrain_count++;
@@ -4067,6 +4071,7 @@ SPAN_DECLARE(int) v32bis_startup_remote_rates(v32bis_state_t *s)
 
 static void startup_rx_reset(v32bis_state_t *s)
 {
+    s->rx.v32bis_hold_carrier = false;
     s->startup_rx_symbol_count = 0;
     s->startup_rx_stage = V32BIS_RX_SEARCH_S;
     s->startup_rx_acq_count = 0;

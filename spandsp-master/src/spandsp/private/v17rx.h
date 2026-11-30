@@ -101,6 +101,13 @@ struct v17_rx_state_s
     float v32bis_dd_err;
     float v32bis_lost_threshold;
     int v32bis_lost_symbols;
+    /*! V.32bis 3.1: in data, circuit 109 changes "solely in accordance with
+        the operating sequences defined in 5" -- never on a power threshold.
+        While set, signal_detect() rides through V17_V32BIS_HOLD_SAMPLES of
+        low power before it turns the carrier off. */
+    bool v32bis_hold_carrier;
+    /*! Consecutive samples below the turn-off threshold while held. */
+    int v32bis_low_samples;
 
 #if defined(SPANDSP_USE_FIXED_POINTx)
     /*! \brief The scaling factor assessed by the AGC algorithm. */

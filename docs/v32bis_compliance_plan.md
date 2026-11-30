@@ -1060,6 +1060,54 @@ Measured over the e1 and dd4 taps shifted to 0, +-1..+-7 and +-9 Hz (34 taps):
   Parallel runs shared `/tmp/modem-replay`, and one in eight lost its `--at`
   and never dialled.
 
+## One frame of jitter-buffer fill deafened the receiver (2026-11-30)
+
+The real Courier (FXS 7800) calling v90ras at 14400 lost about 1 PPP
+session in 7: LAPM connected, and 31 s later our side disconnected with
+"T401 retries exhausted (N400 20) vs=15 va=14 vr=36", while the Courier
+kept transmitting a data signal for a further 16 s (no retrain tones).
+
+The bearer did nothing wrong. One RTP packet arrived 51.7 ms late, and the
+40 ms fixed jitter buffer v90ras runs (`ME_JB_MS=40`) underran. We fed one
+160-sample frame of fill (0xFF) at 15.08 s and then played the late packet
+after it. At 2400 baud that is exactly 48 symbols and 36 cycles of 1800 Hz,
+so it causes no timing or phase step. But V.17's receiver under V.32bis
+turns the carrier off on a power threshold after about 60 samples. It
+reported CARRIER_DOWN, CARRIER_UP and TRAINING_FAILED, and restarted into a
+training the Courier never sends. From then on it handed up no bits: the
+replay decodes nothing after the Courier's I-frame ns=35. The 7.1/7.2
+lost-reception watch could not fire either, because it only counts
+decisions in data.
+
+V.32bis 3.1 says transitions of circuit 109 "should occur solely in
+accordance with the operating sequences defined in § 5. Thresholds and
+response times are inapplicable". So in data, V.32bis now sets
+`v17_rx_state_t.v32bis_hold_carrier`, and `signal_detect()` rides through
+up to 60 ms (480 samples, `V17_V32BIS_HOLD_SAMPLES`) below the turn-off
+threshold before it drops the carrier. That covers three fill frames, i.e.
+an arrival spike up to about 100 ms against a 40 ms buffer. The flag is cleared by a retrain and
+by a start-up reset.
+
+The hold cannot be unconditional. The emulated Courier in
+`courier-v32bis-data-carrier-ring/dd4` goes truly silent for 1.76 s
+before a retrain. With no bound, our receiver decoded that silence as data
+and the eye went 0.16 -> 0.35 rms. A 200 ms bound still took the -7 Hz
+copy of that tap to 0.231 (limit 0.22). At 60 ms the four Courier replays
+read 0.177 (dd4), 0.156 (e1), 0.170 (dd4 -7 Hz) and 0.168 (e1 +7 Hz). Real loss of reception with the far end still
+transmitting is still caught by the decision-error watch, which retrains
+after 2 s.
+
+Replaying the same tap, the receiver decodes straight through the fill: the
+Courier's ns=36 to 40, then its RR polls (nr=15, which would have acked our
+ns=14) and its own poll commands. Regression:
+`reference-data/courier-v32bis-fill-frame` (first 22 s, must decode I
+ns=40).
+
+The fill itself comes from `ME_JB_MS=40` on v90ras (chosen for PPP round
+trip). Any arrival spike above 40 ms still inserts 20 ms into every mode's
+received stream. V.32bis now rides through it; other modes have not been
+checked against it.
+
 ## Reference vs SpanDSP
 
 The Python reference layer follows the ITU-T Recommendation by default.

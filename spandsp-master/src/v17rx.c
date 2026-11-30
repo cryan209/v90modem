@@ -78,6 +78,13 @@
 #include "spandsp/private/godard.h"
 #include "spandsp/private/v17rx.h"
 
+/* V.32bis 3.1 carrier hold in data: samples below the turn-off threshold
+   ridden through before the carrier is dropped.  60 ms is three frames of
+   jitter-buffer fill (an arrival spike to ~100 ms against v90ras's 40 ms
+   buffer); 200 ms held so much of the emulated Courier's pre-retrain
+   silence as data that its -7 Hz replay's eye went 0.17 -> 0.23 rms. */
+#define V17_V32BIS_HOLD_SAMPLES 480
+
 #if defined(SPANDSP_USE_FIXED_POINTx)
 #define FP_SCALE(x)                     FP_Q6_10(x)
 #define FP_FACTOR                       1024
@@ -1311,8 +1318,24 @@ static __inline__ int signal_detect(v17_rx_state_t *s, int16_t amp)
     }
     /*endif*/
 #endif
-    if (s->signal_present > 0)
+    if (s->signal_present > 0  &&  s->v32bis_hold_carrier
+        &&  power < s->carrier_off_power
+        &&  ++s->v32bis_low_samples < V17_V32BIS_HOLD_SAMPLES)
     {
+        /* V.32bis 3.1: circuit 109 follows the clause 5/7/8 sequences, not a
+           power threshold, so data rides through short dropouts.  A 20 ms
+           frame of jitter-buffer fill (one late RTP packet) used to restart
+           this receiver into a training the far modem never sends, and the
+           call sat deaf until LAPM gave up (T401 x N400).  Silence that
+           outlasts the hold is still the far end stopping: the emulated
+           Courier's 1.76 s silences before a retrain must drop the carrier
+           so the retrain tone is met by a fresh receiver. */
+    }
+    else if (s->signal_present > 0)
+    {
+        if (power >= s->carrier_off_power)
+            s->v32bis_low_samples = 0;
+        /*endif*/
         /* Look for power below turn-off threshold to turn the carrier off */
 #if defined(IAXMODEM_STUFF)
         if (s->carrier_drop_pending  ||  power < s->carrier_off_power)
@@ -1343,6 +1366,7 @@ static __inline__ int signal_detect(v17_rx_state_t *s, int16_t amp)
             return 0;
         /*endif*/
         s->signal_present = 1;
+        s->v32bis_low_samples = 0;
 #if defined(IAXMODEM_STUFF)
         s->carrier_drop_pending = false;
 #endif
