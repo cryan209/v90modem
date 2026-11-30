@@ -167,7 +167,8 @@ This is the most important part of the current SpanDSP V.34 startup.
 
 The original `slmodemd` binary is not present in this repo, but two local sources are enough to reconstruct the practical flow:
 
-- `slmodem call to courier modem.md`
+- `slmodem call to courier modem.md`, a raw slmodemd call log (removed from the
+  tree 2026-12-01; `git show 6de2d3c3:'slmodem call to courier modem.md'`)
 - decompiled `D-Modem` notes for `VPcmV34Progress`, `v34handshak`, and related VPCM symbols
 
 ### Architecture shape
