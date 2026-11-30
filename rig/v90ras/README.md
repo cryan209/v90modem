@@ -2646,3 +2646,21 @@ echoes and pings, LAPM on every call. Intel 54666, ESS 50666-52000, Broadcom
 52000, Agere 50666-53333 (one tx_phase 6 retrain each, as before). All came up
 V.90 with a V.34 upstream (28800-31200), so the new Phase 4 paths did not run
 live; only the D-Modem matrix exercises them.
+
+## Deployed 9606dc3f (2026-12-01 08:25)
+
+On top of ccd7b329 this carries 9d787c77 (K56flex client: MS mirrors a
+compact extended CL; MP stops once the final record acknowledges it). The
+K56flex client is not on v90ras's answer path; the rest is docs. Built in
+`/root/deploy-5640b4d3` at 9606dc3f (`/root/deploy-9606dc3f.build.log`), md5
+`647a16dd…`, kept as `/opt/v90ras/sip_v90_modem.9606dc3f` (previous as
+`.pre-9606dc3f`). Installed by rename with `/run/v90ras/busy` empty and no PPP
+interface up; only `v90ras` was restarted, and the lines re-registered.
+
+Live V.90 round from CT 128 (`half_sip_call.py` to 2950, `AT+MS=V90`, 08:29-08:34):
+3/3 PASS, LCP echoes and pings 10/10 each.
+- Agere 50666 V42bis, 22.9 s.
+- Broadcom 46666 LAPM/V42bis, 22.8 s.
+- Intel 54666, 22.5 s. Run the Intel without `INTEL_RATE=9600` here: that is
+  the offline netsim row's setting, and through the 8000 Hz SIP bridge the
+  Intel never answers `ATD` (first try).
