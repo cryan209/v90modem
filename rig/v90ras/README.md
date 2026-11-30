@@ -2641,5 +2641,8 @@ acknowledges it (9.6.1.1.3). A peer that acknowledges our CPd and sends no CPu
 offer withdrawn, so it lands on V.90. D-Modem matrix: all rows pass;
 `intel_v92` 52000 in 36.6 s, 3/3. Built at ccd7b329, md5 `d6be9d50…`, kept as
 `/opt/v90ras/sip_v90_modem.ccd7b329` (previous as `.pre-ccd7b329`). Installed
-by rename while idle; only `v90ras` was restarted. The live V.92 round
-(Intel/ESS/Broadcom/Agere, 2 calls each) was started but not yet scored.
+by rename while idle; only `v90ras` was restarted. Live V.92-offer round (22:40-22:47), 2 calls each: 8/8 PASS, PPP 10/10
+echoes and pings, LAPM on every call. Intel 54666, ESS 50666-52000, Broadcom
+52000, Agere 50666-53333 (one tx_phase 6 retrain each, as before). All came up
+V.90 with a V.34 upstream (28800-31200), so the new Phase 4 paths did not run
+live; only the D-Modem matrix exercises them.
