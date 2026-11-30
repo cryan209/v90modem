@@ -768,6 +768,22 @@ the Agere through `NET_LOOP` ("at some alignments it takes 33333 for 53333").
 Cost live: the call connects in 37 s instead of about 23 s, at the same rate.
 Not fixed.
 
+**Intel steps down one rate about 5 s into data (open, 2026-11-30).** Against
+us, offline (`half_intel`, 364ddebd) and live, the Intel 537EP renegotiates
+once 5-6 s into data, from CP drn 20 to drn 19 (53333 -> 52000). Against
+D-Modem's `half_open8` it holds 53333 with no renegotiation. The PPP link
+survives, and every row passes. What we measured:
+- Line recordings (`WAV=` in `interop_call`, both directions): our data-mode
+  downstream RMS is about 5750 against open8's 4020 (+3 dB). Spectral tilt and
+  DC are the same.
+- Power is not the trigger. With `ME_V90_MAX_TX_DBM0_CODE` 11, 17 and 23 the
+  Intel still renegotiates; at code 23 it starts at 50666 and still steps down.
+- `INTEL_DEBUG=2` logs only interrupt counts, peak levels and DCD, so the
+  Intel gives no reason for the renegotiation.
+Its decision is not visible from outside. Next would be to
+compare our B1d and the first data frames against open8's. Cost: one rate
+step and about 1 s of renegotiation per call. Not fixed.
+
 **3429 re-run on f07cb576 (2026-11-29, 20:34-20:51).** `ME_V90_UPSTREAM_3429=1`
 against `=0` through a runtime drop-in, 4 rounds alternated, `AT+MS=V90`.
 Per call: first attempt, then retrains, then the final result.
