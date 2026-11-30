@@ -152,8 +152,7 @@ Where to start:
 
 ## Reference material
 
-The PDFs, `.HEX`/`.XMD`/`.xmf` files and the `*adsp2100*`/`*_hardware`
-directories here are vendor datasheets, application notes and firmware images
-(ADSP-21xx manuals and EE notes, the AD1847 codec, a Silicon Labs DAA, the
-Courier `SV25.XMD` image) used by the firmware and DAA work. ITU
-Recommendations are in `ITU Docs/`.
+[`reference/`](reference/) holds vendor datasheets, application notes and
+firmware images (ADSP-21xx manuals and EE notes, the AD1847 codec, a Silicon
+Labs DAA, the Courier `SV25.XMD` image) used by the firmware and DAA work. ITU
+Recommendations are in `ITU Docs/` at the repository root.

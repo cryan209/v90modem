@@ -8,7 +8,7 @@ our DIL, never sends CPt" blocker — see `courier-retrains-after-dil` memory).
 
 | | |
 |---|---|
-| File | `docs/SV25.XMD` |
+| File | `docs/reference/SV25.XMD` |
 | Size | 524,416 bytes = `0x80` header + `0x80000` (512 KB) image |
 | Date | 1998-03-13 |
 | MD5 | `872b9696eca7156ba22f1c874601b874` |
