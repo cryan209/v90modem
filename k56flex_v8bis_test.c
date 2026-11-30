@@ -36,7 +36,7 @@ static int clipped_cre_phases(unsigned tone_samples)
 {
     int hits = 0;
     for (unsigned phase = 0; phase < 160; phase += 5) {
-        k56flex_v8bis_cfg_t c = {K56FLEX_V8BIS_RESPOND, 0, 0, 1, 0, 0, 0, 0};
+        k56flex_v8bis_cfg_t c = {K56FLEX_V8BIS_RESPOND, 0, 0, 1, 0, 0, 0, 0, false};
         k56flex_v8bis_t *s = k56flex_v8bis_new(&c);
         int16_t tx[160], rx[160];
         unsigned t = 0, on = 8000 + phase;
@@ -55,7 +55,7 @@ static int clipped_cre_phases(unsigned tone_samples)
 
 int main(void)
 {
-    k56flex_v8bis_cfg_t ic = {K56FLEX_V8BIS_INITIATE, 1, 1, 1, 0, 0, 0, 0}, rc = {K56FLEX_V8BIS_RESPOND, 1, 1, 0, 0, 0, 0, 0};
+    k56flex_v8bis_cfg_t ic = {K56FLEX_V8BIS_INITIATE, 1, 1, 1, 0, 0, 0, 0, false}, rc = {K56FLEX_V8BIS_RESPOND, 1, 1, 0, 0, 0, 0, 0, false};
     k56flex_v8bis_t *ini, *rsp;
     const uint8_t *p;
     size_t n;
@@ -155,7 +155,7 @@ int main(void)
 
     /* The lab case: v90modem (digital server) dials, the analogue client answers. */
     {
-        k56flex_v8bis_cfg_t si = {K56FLEX_V8BIS_INITIATE, 1, 0, 0, 0, 0, 0, 0}, cr = {K56FLEX_V8BIS_RESPOND, 1, 0, 1, 0, 0, 0, 0};
+        k56flex_v8bis_cfg_t si = {K56FLEX_V8BIS_INITIATE, 1, 0, 0, 0, 0, 0, 0, false}, cr = {K56FLEX_V8BIS_RESPOND, 1, 0, 1, 0, 0, 0, 0, false};
         ini = k56flex_v8bis_new(&si);
         rsp = k56flex_v8bis_new(&cr);
         run(ini, rsp, 12, 0);
@@ -177,7 +177,7 @@ int main(void)
     {
         static const uint8_t hsf[15] = {0x11, 0xc1, 0x80, 0x80, 0x80, 0x09, 0xb5, 0x02, 0x00, 0x94,
                                         0x81, 0x81, 0x02, 0x47, 0x85};
-        k56flex_v8bis_cfg_t si = {K56FLEX_V8BIS_INITIATE, 1, 0, 0, 0, 0, 0, 0}, cr = {K56FLEX_V8BIS_RESPOND, 1, 0, 1, 0, 0, 20, 1};
+        k56flex_v8bis_cfg_t si = {K56FLEX_V8BIS_INITIATE, 1, 0, 0, 0, 0, 0, 0, false}, cr = {K56FLEX_V8BIS_RESPOND, 1, 0, 1, 0, 0, 20, 1, false};
         ini = k56flex_v8bis_new(&si);
         rsp = k56flex_v8bis_new(&cr);
         run(ini, rsp, 12, 0);
@@ -185,6 +185,22 @@ int main(void)
         CHECK(p && n == sizeof(hsf) && !memcmp(p, hsf, sizeof(hsf)), "client sent native HSF's MS (%zu octets)", p ? n : 0);
         p = k56flex_v8bis_peer_payload(ini, &n);
         CHECK(p && n == sizeof(hsf) && !memcmp(p, hsf, sizeof(hsf)), "server received it intact");
+        k56flex_v8bis_free(ini);
+        k56flex_v8bis_free(rsp);
+
+        /* Normal callers mirror the compact V.8bis parameter layout. */
+        static const uint8_t compact[] = {
+            0x11, 0xc9, 0x80, 0x80, 0x81, 0xc2, 0x09, 0xb5,
+            0x02, 0x00, 0x94, 0x81, 0x81, 0x02, 0x46, 0xc0
+        };
+        cr.match_peer_ms = true;
+        ini = k56flex_v8bis_new(&si);
+        rsp = k56flex_v8bis_new(&cr);
+        run(ini, rsp, 12, 0);
+        p = k56flex_v8bis_peer_payload(ini, &n);
+        CHECK(p && n == sizeof(compact) && !memcmp(p, compact, sizeof(compact)),
+              "server received the compact client MS");
+        CHECK(k56flex_v8bis_ack(rsp) == 1, "compact MS received ACK1");
         k56flex_v8bis_free(ini);
         k56flex_v8bis_free(rsp);
     }
@@ -212,7 +228,7 @@ int main(void)
 
     /* Blind client: no CRd ever comes, but the CL goes out and the wait is for an MS. */
     {
-        k56flex_v8bis_cfg_t bc = {K56FLEX_V8BIS_INITIATE, 1, 0, 1, 1, 0, 0, 0};
+        k56flex_v8bis_cfg_t bc = {K56FLEX_V8BIS_INITIATE, 1, 0, 1, 1, 0, 0, 0, false};
         int16_t a[160], b[160];
         double cl_energy = 0;
         unsigned i, k;

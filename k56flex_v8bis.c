@@ -227,8 +227,18 @@ static void queue_message(k56flex_v8bis_t *s, k56flex_v8bis_msg_t type)
         uint8_t over[18];
         size_t on = client_ms_override(over);
         if (!on && s->cfg.hsf_client_ms) {
-            memcpy(over, hsf_client_ms, sizeof(hsf_client_ms));
-            on = sizeof(hsf_client_ms);
+            int ns = k56flex_v8bis_ns_offset(s->peer, s->peer_len);
+            int version = k56flex_v8bis_flex_version(s->peer, s->peer_len);
+            /* Answer the compact extended CL in its own parameter layout.
+               The HSF short response remains the fallback for other CLs. */
+            if (s->cfg.match_peer_ms && s->peer_len == 16 && ns == 6 && s->peer[0] == 0x12
+                && version >= 0 && (version & 0x42) == 0x42) {
+                on = k56flex_v8bis_payload(type, s->cfg.v90_capable, s->cfg.mu_law, over);
+                over[ns + 7] = 0x02;
+            } else {
+                memcpy(over, hsf_client_ms, sizeof(hsf_client_ms));
+                on = sizeof(hsf_client_ms);
+            }
         }
         if (on) {
             memcpy(payload, over, on);

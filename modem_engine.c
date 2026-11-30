@@ -6046,6 +6046,14 @@ static void me_k56c_rx_locked(const int16_t *amp, int len)
                        c->param.rate, c->param.u, c->param.v, c->param.control, c->param.bit, c->param.final);
                 me_k56c_tx_options_from_record_locked(c);
             }
+            if (c->final_param_seen && i == (g_law == ME_LAW_ALAW) &&
+                g_k56c_up.stage == K56CT_MP && !getenv("ME_K56FLEX_CLIENT_MP_REPEATS") &&
+                g_k56c_up.frames < g_k56c_up.cfg.mp_repeats) {
+                /* The final record acknowledges MP. Finish this frame
+                   before sending MP' and E. Preserve the limit if a peer
+                   does not return the final record. */
+                g_k56c_up.cfg.mp_repeats = g_k56c_up.frames + 1;
+            }
             if (c->final_param_seen  &&  !(g_k56c_logged[i] & 2)) {
                 g_k56c_logged[i] |= 2;
                 ME_LOG("[K56C] +%llu ms %s-law model: final parameter record (rate field %u)\n",
@@ -6119,6 +6127,7 @@ static void me_k56_v8bis_new_locked(bool initiate)
         cfg.role = K56FLEX_V8BIS_RESPOND;
         cfg.detect_ms = 20;
         cfg.hsf_client_ms = 1;
+        cfg.match_peer_ms = true;
         cfg.listen_ms = 2500;
     } else if (me_k56s_call() && initiate) {
         /* The Lucent way, the 7910's: the server sends CRe (500 ms after

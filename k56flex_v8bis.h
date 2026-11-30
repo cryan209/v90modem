@@ -54,6 +54,7 @@ typedef struct {
     unsigned listen_ms;     /* responder CRe window / initiator CRd window; 0 = defaults */
     unsigned detect_ms;     /* CRe/CRd acceptance, continuous tone; 0 = 120 ms (env still wins) */
     int hsf_client_ms;      /* client model: send native HSF's MS (K56FLEX_CLIENT_MS_HEX still wins) */
+    bool match_peer_ms;     /* answer a compact extended CL using the same parameter layout */
 } k56flex_v8bis_cfg_t;
 
 k56flex_v8bis_t *k56flex_v8bis_new(const k56flex_v8bis_cfg_t *cfg);
