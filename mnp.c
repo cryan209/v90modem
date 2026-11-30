@@ -93,6 +93,7 @@ struct mnp_s {
     int lr_tries, lr_max_tries;
     uint64_t lr_next;               /* T401 (establishment) */
     uint64_t ans_deadline;          /* 0 = none */
+    uint64_t ans_wait;              /* the answerer's wait, bits (0 = none) */
     bool lr_resp_due;
     bool confirm_due;               /* initiator: (re)send the confirming LA */
     bool lr_seen_reported;
@@ -1270,7 +1271,37 @@ void mnp_set_establish_limit(mnp_t *m, int originator_lr_tries, int answerer_wai
         return;
     if (originator_lr_tries > 0)
         m->lr_max_tries = originator_lr_tries;
-    m->ans_deadline = (answerer_wait_ms > 0)  ?  m->now + ms_bits(m, answerer_wait_ms)  :  0;
+    m->ans_wait = (answerer_wait_ms > 0)  ?  ms_bits(m, answerer_wait_ms)  :  0;
+    m->ans_deadline = m->ans_wait  ?  m->now + m->ans_wait  :  0;
+}
+
+/* The physical layer has just retrained or renegotiated (V.34 11.5/11.6,
+ * V.90 9.5/9.6).  A.7.1.2 and A.7.1.3 reject an establishment after T401
+ * expires on a resent LR -- expiries on a working line.  Frames sent while
+ * the peer's receiver was failing (the reason it renegotiated) or training
+ * never reached it, so they do not count: an establishment in progress starts
+ * its LR exchange over, at once. */
+void mnp_line_restored(mnp_t *m)
+{
+    if (!m)
+        return;
+    switch (m->state)
+    {
+    case ST_ORIG_LR:
+        m->lr_tries = 0;
+        m->lr_next = m->now;
+        break;
+    case ST_ANS_LR_RESP:
+        m->lr_tries = 0;
+        m->lr_resp_due = true;
+        break;
+    case ST_ANS_WAIT:
+        if (m->ans_wait)
+            m->ans_deadline = m->now + m->ans_wait;
+        break;
+    default:
+        break;
+    }
 }
 
 void mnp_set_bit_rate(mnp_t *m, int bit_rate)

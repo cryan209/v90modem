@@ -903,6 +903,61 @@ static void test_mnp5_lr_selection(void)
     }
 }
 
+static int restore_status[4];
+static void restore_status_fn(void *user, int status)
+{
+    (void) user;
+    if (status == MNP_STATUS_ESTABLISH_FAILED)
+        restore_status[0]++;
+}
+
+/* Bits of transmit clock until the answerer gives up on its response LR, or
+ * max_bits.  restore_at > 0 calls mnp_line_restored() at that bit, as the
+ * engine does when a V.34 11.6 renegotiation completes. */
+static long answerer_lr_give_up_bits(long restore_at, long max_bits)
+{
+    uint8_t body[] = {23,1,2,1,6,1,0,0,0,0,255,2,1,3,3,1,8,4,2,64,0,8,1,3};
+    uint8_t etx = 3;
+    uint16_t crc = mnp_crc16(mnp_crc16(0, body, sizeof(body)), &etx, 1);
+    uint8_t frame[sizeof(body) + 7];
+    mnp_t *m = mnp_init(false, 3, 9600, NULL, NULL, restore_status_fn, NULL);
+    long t;
+
+    restore_status[0] = 0;
+    frame[0] = 0x16; frame[1] = 0x10; frame[2] = 2;
+    memcpy(frame + 3, body, sizeof(body));
+    frame[3 + sizeof(body)] = 0x10; frame[4 + sizeof(body)] = 3;
+    frame[5 + sizeof(body)] = (uint8_t) crc; frame[6 + sizeof(body)] = (uint8_t) (crc >> 8);
+    for (int i = 0; i < 20; i++) mnp_rx_bit(m, 1);
+    for (size_t i = 0; i < sizeof(frame); i++) {
+        mnp_async_octet(m, frame[i]);
+        if ((i >= 3 && i < 3 + sizeof(body)) || i >= 5 + sizeof(body))
+            if (frame[i] == 0x10) mnp_async_octet(m, 0x10);
+    }
+    for (t = 0; t < max_bits && !restore_status[0]; t++) {
+        if (t == restore_at)
+            mnp_line_restored(m);
+        mnp_tx_bit(m);
+    }
+    mnp_free(m);
+    return restore_status[0] ? t : -1;
+}
+
+static void test_mnp_establishment_survives_renegotiation(void)
+{
+    /* A live Broadcom V.34 call (2026-11-30): the caller sent its LR, then
+       renegotiated (11.6) because its receiver was failing; our response LRs
+       went into that, and A.7.1.3's resend budget ran out 1.5 s after the
+       renegotiation ended -- no error control.  A restored line restarts the
+       exchange. */
+    long plain = answerer_lr_give_up_bits(-1, 200000);
+    long restored = answerer_lr_give_up_bits(plain - 100, 400000);
+
+    CHECK(plain > 0, "MNP answerer: no LA rejects the establishment (A.7.1.3)");
+    CHECK(restored > plain + 9600,
+          "MNP answerer: a line restored late in the LR exchange restarts it");
+}
+
 static void test_mnp5_data_path(void)
 {
     static uint8_t payload[4096];
@@ -1236,6 +1291,7 @@ int main(void)
     test_mnp5_data_path();
     test_mnp5_expansion_busy();
     test_mnp_n401_facility();
+    test_mnp_establishment_survives_renegotiation();
     test_v42_answerer_t400_on_received_bits();
     test_mnp_alternative_then_v14_fallback();
     test_compression_error();

@@ -799,6 +799,15 @@ void ds_set_line_bit_rate(data_stack_t *s, int line_bit_rate)
         mnp_set_bit_rate(s->mnp, line_bit_rate);
 }
 
+void ds_line_restored(data_stack_t *s, int line_bit_rate)
+{
+    if (!s)
+        return;
+    ds_set_line_bit_rate(s, line_bit_rate);
+    if (s->mnp  &&  s->framing == DS_FRAMING_MNP)
+        mnp_line_restored(s->mnp);
+}
+
 bool ds_link_is_suspended(const data_stack_t *s)
 {
     return s && s->suspended;

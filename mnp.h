@@ -87,6 +87,10 @@ int mnp_set_compression(mnp_t *m, bool enable);
 void mnp_set_establish_limit(mnp_t *m, int originator_lr_tries, int answerer_wait_ms);
 
 void mnp_set_bit_rate(mnp_t *m, int bit_rate);
+/* The line has just retrained or renegotiated: an establishment in progress
+ * restarts its LR exchange (and the answerer its wait) rather than spending
+ * retries on frames the peer could not receive. */
+void mnp_line_restored(mnp_t *m);
 /* Receiver busy: advertise credit 0 until cleared. */
 void mnp_set_local_busy(mnp_t *m, bool busy);
 /* Leave the link and report MNP_STATUS_DISCONNECTED, without an LD (A.7.2.1

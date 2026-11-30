@@ -12886,6 +12886,17 @@ static void v34_put_bit_cb(void *user_data, int bit)
     if (bit < 0) {
         /* Status event from V.34 training state machine */
         trace_phase("V34 rx status=%s (%d)", signal_status_to_str(bit), bit);
+        if (bit == SIG_STATUS_TRAINING_SUCCEEDED && g_state == ME_DATA && g_v34) {
+            /* A §11.6 (or V.90 9.6) renegotiation has completed under the
+               data link; retrains come back through ME_TRAINING below.  An
+               MNP establishment the peer interrupted to renegotiate starts its
+               LR exchange over (V.42 A.7.1.3): a live Broadcom V.34 call
+               (2026-11-30) spent its last response LR into the renegotiation
+               and fell back to no error control 1.5 s after it.  The status
+               also arrives once at the first entry to data, where it restarts
+               nothing; rates stay with the paths that already carry them. */
+            ds_line_restored(&g_data_stack, 0);
+        }
         if (bit == SIG_STATUS_CARRIER_UP || bit == SIG_STATUS_TRAINING_SUCCEEDED) {
             if (g_state == ME_TRAINING) {
                 int rate = v34_get_current_bit_rate(g_v34);
@@ -12903,7 +12914,7 @@ static void v34_put_bit_cb(void *user_data, int bit)
                         if (g_retrain_from_data) {
                             g_retrain_from_data = false;
                             g_data_connect_rate = downstream_rate;
-                            ds_set_line_bit_rate(&g_data_stack, downstream_rate);
+                            ds_line_restored(&g_data_stack, downstream_rate);
                             ME_LOG("[ME] V.90 retrain complete; resuming the "
                                    "existing data link (%d bps)\n",
                                    downstream_rate);
@@ -12941,7 +12952,7 @@ static void v34_put_bit_cb(void *user_data, int bit)
                     if (g_retrain_from_data && !g_data_link_redetect) {
                         g_retrain_from_data = false;
                         g_data_connect_rate = rate;
-                        ds_set_line_bit_rate(&g_data_stack, rate);
+                        ds_line_restored(&g_data_stack, rate);
                         ME_LOG("[ME] V.34 retrain complete; resuming the "
                                "existing data link (%d bps)\n", rate);
                     } else {
@@ -21372,7 +21383,7 @@ static void enter_v90_data_locked(void)
            only the rate is refreshed. */
         g_retrain_from_data = false;
         g_data_connect_rate = downstream_rate;
-        ds_set_line_bit_rate(&g_data_stack, downstream_rate);
+        ds_line_restored(&g_data_stack, downstream_rate);
         ME_LOG("[ME] V.90 retrain complete; resuming the existing data link "
                "(downstream %d bps)\n", downstream_rate);
     } else {
@@ -22544,7 +22555,7 @@ static void me_v90_analogue_rx_codewords_locked(const uint8_t *codewords, int co
             /* §9.5.2 retrain complete: only the rate is refreshed. */
             g_retrain_from_data = false;
             g_data_connect_rate = line_rate;
-            ds_set_line_bit_rate(&g_data_stack, line_rate);
+            ds_line_restored(&g_data_stack, line_rate);
             ME_LOG("[ME] V.90 analogue retrain complete; resuming the "
                    "existing data link (upstream %d bps)\n", line_rate);
         } else {

@@ -251,6 +251,32 @@ recorded below.
 
 ## Live calls
 
+### Broadcom V.34 renegotiating through establishment, 30 November 2026
+
+A Broadcom (D-Modem, via v90ras 2950) answered at V.34 31200 sent ODPs and
+got our ADP. It sent an MNP LR 2.2 s later, presumably because its receiver
+never decoded the ADP. We answered the LR. At +23.0 s it opened a V.34 §11.6
+renegotiation, which ended at +25.2 s. At +26.7 s, 1.5 s (one T401) later,
+our answerer rejected the establishment. The call ran on with no error
+control (`CONNECT 26400/NONE`).
+
+The cause was A.7.1.3's budget (resend the response LR, then reject). It was
+spent on frames sent into the renegotiation, while the peer's receiver was
+failing or training. A.7.1.2/A.7.1.3 count T401 expiries on a working line.
+`mnp_line_restored()` now restarts an establishment in progress whenever the
+physical layer comes back:
+- after a §11.6/9.6 renegotiation, on the V.34 receiver's TRAINING_SUCCEEDED
+  in DATA;
+- after a §11.5/9.5 retrain, at every retrain-resume site.
+
+Across that restart, the originator gets its LR tries back at once, the
+answerer resends its response LR at once, and an answerer still waiting
+restarts its wait.
+
+Covered in `data_stack_test`
+(`test_mnp_establishment_survives_renegotiation`). LAPM establishment has the
+same exposure (N400 SABMEs) and is not covered.
+
 ### MT9234 V.90/MNP5, 1 November 2026
 
 With `AT+ES=4,4,6` and `AT%C1` at both ends, the new codec negotiates mode 3,
