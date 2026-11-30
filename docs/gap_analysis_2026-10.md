@@ -74,9 +74,9 @@ That is the vendors' real code, not their chips on a real line.
   62666, LAPM + V.42bis, data exact). What a retrain lacked was a lower rate:
   it measured the same DIL and picked the same drn. A repeat receive failure
   now steps our drn down (see the audit's 1 December section). Still untested
-  against D-Modem: retrain, escape to V.34, transparent mode. Our own V.91
-  loopback pair is unreliable here: 0.3-0.8% localhost RTP loss per leg, and
-  `--retrain` passes 2 of 8 single attempts at HEAD.
+  against D-Modem: retrain, escape to V.34, transparent mode. (The V.91
+  loopback pair's random failures were its answerer advertising the WireGuard
+  address; it binds 127.0.0.1 now.)
 - Our analogue role still does not answer V.92 retrains.
 
 ## Refresh, 18 November 2026

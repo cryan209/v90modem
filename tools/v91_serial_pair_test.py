@@ -154,10 +154,10 @@ def main() -> int:
         return last
 
     child_env = dict(os.environ)
-    # These tests are about the V.91 protocol, not the host's scheduling: on a
-    # busy Mac both processes stall for 100-200 ms at the same instants, which
-    # exhausts the engine's default 200 ms jitter buffer and puts idle codewords
-    # into the stream.  A deeper buffer keeps that out of the verdict.
+    # A deeper jitter buffer keeps host scheduling out of the verdict.  (The
+    # 40-100 ms stalls and 3-5 packet losses once blamed on a busy host were
+    # the answerer's RTP going through a VPN interface: it advertised the
+    # default-route address. Both ends now bind 127.0.0.1, see below.)
     child_env.setdefault("ME_JB_MS", "320")
     label = "bidirectional PTY payload over SIP/RTP"
     if args.robbed_phase is not None:
@@ -216,15 +216,20 @@ def main() -> int:
         answerer_log_path = temp / "answerer.log"
         caller_log = caller_log_path.open("wb")
         answerer_log = answerer_log_path.open("wb")
+        # Both ends on loopback: unbound, the answerer advertises the default
+        # route's address, and with a VPN up (WireGuard utun) that sent our
+        # "local" RTP through the tunnel driver, losing 0.3-0.8% of packets.
         answerer = subprocess.Popen(
-            [binary, "--mode", "v91", "--local-port", str(args.answerer_port),
+            [binary, "--mode", "v91", "--bind-addr", "127.0.0.1",
+             "--local-port", str(args.answerer_port),
              "--pty-link", str(answerer_pty), "--verbose"],
             stdout=answerer_log,
             stderr=subprocess.STDOUT,
             env=answerer_env,
         )
         caller = subprocess.Popen(
-            [binary, "--mode", "v91", "--sip-server", f"127.0.0.1:{args.answerer_port}",
+            [binary, "--mode", "v91", "--bind-addr", "127.0.0.1",
+             "--sip-server", f"127.0.0.1:{args.answerer_port}",
              "--local-port", str(args.caller_port),
              "--pty-link", str(caller_pty), "--verbose"],
             stdout=caller_log,

@@ -3442,6 +3442,18 @@ static void v91_live_rx_training_codeword_locked(uint8_t cw, long long abs_pos)
                             && !g_v91_rx.rx_robbed_bit_detected
                             && !g_v91_rx.rx_dil_ulaw_zero_sign_changed;
         g_v91_cp_local.transparent_mode_granted = g_v91_local_grant;
+        if ((g_v91_want_transparent || g_v91_peer_req_transparent)
+            && (g_v91_want_transparent_cd || g_v91_peer_req_transparent_cd)
+            && !g_v91_local_grant && !g_v91_cleardown_cp) {
+            /* 8.7: with bit 41 set, "the modems shall cleardown if either fails
+             * to grant the request".  We fail to, and know it before our CP
+             * goes out, so that CP is the cleardown (8.6: drn = 0).  Waiting
+             * for data mode instead let the requester's hang-up reach us
+             * before our own decision. */
+            ME_LOG("[ME] V.91 transparent mode not granted here: cleardown via CP drn 0 (8.7, 8.6)\n");
+            trace_phase("V91 transparent denied, cleardown (CP drn 0)");
+            g_v91_cleardown_cp = true;
+        }
         if (g_v91_rx.rx_dil_ulaw_zero_sign_changed)
             vpcm_cp_mask_set(g_v91_cp_local.masks[0], 0, false);
         if (g_v91_rx.rx_robbed_bit_detected && g_v91_rx.rx_robbed_slot_mask != 0

@@ -544,14 +544,36 @@ transmitting at 19 itself, and payload flows both ways after the step. This is
 our own endpoints on loopback: the trigger is simulated, and no foreign peer
 has retrained against us.
 
-**The loopback pair itself is unreliable on this Mac (measured 2026-12-01).**
-Each SIP leg loses 0.3-0.8% of its RTP packets on localhost (3-12 packets a
-call, in 80 ms bursts; pjsua's own stream statistics). V.91 has no way to ride
-through a lost 20 ms of codewords except a retrain. So a call fails wherever a
-burst lands: INFO' or CP decode at start-up (escape to V.34), or "frame decode
-failed" in data, where the received block turns to 0xFF fill part way through.
-At HEAD 30664b6d (before this change), `--retrain --attempts 1` passed 2 of 8
-runs. `--rx-fail` on this change passed 1 of 4; the other three failed at the
-initial start-up, before any data. `make v91-serial-pair-test` keeps
-`--attempts 3` for this reason. Finding where the packets go (sender pacing, or
-the receive socket) is the open item; it says nothing about a real bearer.
+**The loopback pair's losses were a test-setup fault, not V.91 (2026-12-01).**
+Each SIP leg lost 0.3-0.8% of its RTP packets, in 3-5 packet bursts after
+85-105 ms receive gaps, in both directions at once. V.91 rides through none of
+that, so start-ups (INFO', CP decode) and retrains failed at random:
+`--retrain --attempts 1` passed 2 of 8 at 30664b6d.
+
+The sender was not at fault. `rtp-tx.csv` had continuous sequence numbers and
+no send stall over 40 ms, and every `pjmedia_transport_send_rtp` returned
+success. The kernel was not at fault either: "dropped due to full socket
+buffers" stayed flat, and `lo0` carried 25 packets in a call of 1300.
+
+The cause was the address. The caller binds the address it uses to reach
+`--sip-server 127.0.0.1`, but the answerer had no SIP server and no
+`--bind-addr`. pjsua therefore advertised the default route's interface:
+WireGuard's `utun4` (10.69.220.8, route flags LOCAL, through the WireGuard
+network extension). Our "local" RTP went through the tunnel driver.
+
+Both ends now bind 127.0.0.1, as `sip_loop_test.py`, `sip_clearmode_test.py`
+and `multi_line_test.py` already did. Six `--retrain` runs then passed 6/6,
+with no mid-call loss and no receive gap over 40 ms. The only missing packets
+are the last few after the answerer hangs up. On a real bearer the media
+address is set by `--bind-addr` or the route to the SIP server, as before.
+
+That exposed one real defect. `--transparent caller --transparent-cleardown
+--robbed-phase 2` failed every time, at HEAD too. 8.7 says that with bit 41
+set "the modems shall cleardown if either fails to grant the request", but
+each modem only checked when its data transmitter started. The faster one
+(the requester) hung up first, and the other saw a dropped call instead of a
+cleardown. A modem that refuses the request knows at its own DIL analysis,
+before its CP goes out. It now sends that CP with drn = 0 (8.6, the existing
+CP-drn-0 path: twice, then 1 s for the peer's jitter buffer to drain). The
+check at data start stays as the backstop for a peer that refuses. The row now
+passes 3/3.
