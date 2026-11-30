@@ -2561,3 +2561,16 @@ was restarted. Live peer matrix, one round (14:33-14:46): 14/14 PASS with
 PPP 10/10, covering Agere, Broadcom, ESS, HSF, PCTel, Intel and SM56 on V.90
 and V.92, plus Courier V.32bis and V.22bis. "V0 phase lost" fired 0 times
 (317 in the 13:15-13:35 ESS window before).
+
+## Deployed 6bfe0648 (2026-11-30 17:48)
+
+V.42 detection judges the ODP/ADP by its characters, not their spacing
+(V.42 7.2.1.3). The Intel 537EP sends its two DC1s back to back, then ~600
+ones, so it never got LAPM from us: we fell back to V.14, and it renegotiated
+down a step 5 s into data. md5 `7f32261f…`, kept as
+`/opt/v90ras/sip_v90_modem.6bfe0648` (previous as `.pre-6bfe0648`). Installed
+by rename while idle; only `v90ras` was restarted. Live check (17:49-17:58),
+2 rounds: 12/12 PASS with PPP 10/10, LAPM on every call. Intel V.90 and V.92
+now CONNECT at 54666 in 22.7 s with no renegotiation. Agere, Broadcom V.92,
+ESS and Courier V.32bis are unchanged (ESS still renegotiates twice per call,
+its own rate hunting).
