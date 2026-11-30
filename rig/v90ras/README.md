@@ -2612,3 +2612,22 @@ decoding our transmit:
 - Both failing Broadcom V.34 calls today had its MP asking a2c=26400.
 - Every passing call had a2c=28800.
 - Open, physical layer.
+
+## Deployed aee37bb4 (2026-11-30 21:36)
+
+The V.34 answer modem holds L2 until Tone B (V.34 11.2.1.2.6). It used to
+send 400 ms of L2 and then Tone A. The Broadcom measures about 530 ms of L2,
+so it read our probe as a 9600 bit/s line, retrained in Phase 3, and on some
+calls then could not decode our data (`CONNECT 26400/NONE`). Built at
+c48eb569, md5 `bd69df7c…`, kept as `/opt/v90ras/sip_v90_modem.aee37bb4`
+(previous as `.pre-aee37bb4`). Installed by rename while idle; only `v90ras`
+was restarted.
+
+Live V.34 round (21:37-21:45), 3 calls each: 12/12 PASS, LAPM on every call,
+PPP 10/10.
+- **Broadcom:** 31200 ×3 with no startup retrain. Earlier today it reached
+  28800 with LAPM at best, and 2/6 calls came up without error control.
+- **Agere:** 31200 ×3, up from 28800-31200.
+- **Intel:** 31200, unchanged.
+- **ESS:** still retrains in startup (its own behaviour, as before), with
+  28800-31200.
