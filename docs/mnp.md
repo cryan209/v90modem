@@ -274,8 +274,9 @@ answerer resends its response LR at once, and an answerer still waiting
 restarts its wait.
 
 Covered in `data_stack_test`
-(`test_mnp_establishment_survives_renegotiation`). LAPM establishment has the
-same exposure (N400 SABMEs) and is not covered.
+(`test_mnp_establishment_survives_renegotiation`). LAPM establishment is not
+exposed. Our N400 is 20 (`ds_v42_n400`) at a T401 of at least 1 s, which rides
+through a 2-3 s renegotiation.
 
 ### MT9234 V.90/MNP5, 1 November 2026
 

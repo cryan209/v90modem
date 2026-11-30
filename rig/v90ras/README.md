@@ -2574,3 +2574,41 @@ by rename while idle; only `v90ras` was restarted. Live check (17:49-17:58),
 now CONNECT at 54666 in 22.7 s with no renegotiation. Agere, Broadcom V.92,
 ESS and Courier V.32bis are unchanged (ESS still renegotiates twice per call,
 its own rate hunting).
+
+## Deployed 8f09ee82 (2026-11-30 20:26)
+
+On V.34, our MP now offers our transmit ceiling and the peer's MP sets the
+rate (V.34 10.1.3.9). Before, we offered the peer's Phase 2 INFO1 projection,
+which held the Agere at 12000 and the Broadcom at 16800. This build also
+carries 176e851e: JM carries the PCM category only when the CM did (V.8 7.4).
+Without that, the Agere and Broadcom failed every V.34 answer. md5
+`63375634…`, kept as `/opt/v90ras/sip_v90_modem.8f09ee82` (previous as
+`.pre-8f09ee82`).
+
+Live check (20:26-20:36): 14/14 PASS with PPP 10/10. The Agere, Broadcom,
+ESS and Intel connect at V.34 26400-31200 (`ME_V34_BAUD=3200` still applies
+here). One Broadcom V.34 call came up without error control, because its §11.6
+renegotiation ate MNP's response LRs. That is fixed in 043d9794.
+
+## Deployed 043d9794 (2026-11-30 20:46)
+
+A retrain or renegotiation now restarts an MNP establishment that is still in
+progress (V.42 A.7.1.2/A.7.1.3). md5 `11587cb0…`, kept as
+`/opt/v90ras/sip_v90_modem.043d9794` (previous as `.pre-043d9794`). Installed
+by rename while idle; only `v90ras` was restarted.
+
+Live V.34 round (20:47-20:56), 3 calls each:
+- 11/12 PASS with PPP 10/10.
+- Agere, ESS and Intel: all LAPM, no renegotiation.
+- Broadcom: 2/3 at 28800 with LAPM.
+- broadcom_v34-3: `CONNECT 26400/NONE`.
+
+The fix did its job on broadcom_v34-3. Three fresh response LRs went out after
+the peer's §11.6, and the fallback came 6.5 s after it instead of 1.5 s. But
+the Broadcom never answered, and renegotiated again at +41 s.
+
+Our receive side read 37 dB throughout. The open problem is the Broadcom
+decoding our transmit:
+- Both failing Broadcom V.34 calls today had its MP asking a2c=26400.
+- Every passing call had a2c=28800.
+- Open, physical layer.
