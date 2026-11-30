@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import pathlib
 import select
 import signal
@@ -102,6 +103,10 @@ def main() -> int:
         "--robbed-lsb", choices=("0", "1", "alt"), default="0",
         help="value the simulated trunk writes into the robbed LSB: 0, 1, or alternating")
     parser.add_argument(
+        "--rx-fail", action="store_true",
+        help="answerer's receiver fails twice, 1.5 s into each data period; the second "
+             "failure at the same drn must step its receive rate down one drn (8.4.1, Table 4)")
+    parser.add_argument(
         "--retrain", action="store_true",
         help="caller starts a retrain 1.5 s into data mode (8.4); payload must flow after it")
     parser.add_argument(
@@ -170,6 +175,10 @@ def main() -> int:
     if args.retrain:
         caller_env["V91_TEST_RETRAIN_AFTER_MS"] = "1500"
         label += ", caller-initiated retrain"
+    if args.rx_fail:
+        answerer_env["V91_TEST_RX_FAIL_AFTER_MS"] = "1500"
+        answerer_env["V91_TEST_RX_FAIL_COUNT"] = "2"
+        label += ", answerer receive failures with rate step-down"
     if args.escape:
         for env in (caller_env, answerer_env):
             env["V91_TEST_ESCAPE_AFTER_MS"] = "700"
@@ -254,6 +263,9 @@ def main() -> int:
             if args.retrain:
                 time.sleep(12.0)           # 1.5 s to the hook + a full re-startup
                 drain([caller_fd, answerer_fd])
+            if args.rx_fail:
+                time.sleep(24.0)           # two hooks, each 1.5 s + a full re-startup
+                drain([caller_fd, answerer_fd])
 
             c2a = b"V91-CALLER-TO-ANSWERER-0123456789\r\n"
             a2c = b"V91-ANSWERER-TO-CALLER-9876543210\r\n"
@@ -306,6 +318,23 @@ def main() -> int:
             if args.retrain and ("V91 retrain complete" not in clog
                                  or "V91 retrain complete" not in alog):
                 raise RuntimeError("retrain did not complete on both ends")
+            if args.rx_fail:
+                # Loopback RTP loss on a loaded host can add retrains of its
+                # own after these, so check the first three data entries.
+                drns = [int(m) for m in re.findall(r"V91 enter DATA: rate=\d+ \(rx drn=(\d+)", alog)]
+                if len(drns) < 3 or drns[1] != drns[0] or drns[2] != drns[0] - 1:
+                    raise RuntimeError(f"answerer rx drn should go d, d, d-1: {drns}")
+                if f"V91 rate step-down: drn {drns[0]} -> ceiling {drns[2]}" not in alog:
+                    raise RuntimeError("answerer did not log its step-down")
+                # The caller sees each of those retrains as data loss; both
+                # must be judged the peer's, and must not lower its rate.
+                verdicts = re.findall(r"V91 (receive loss was the peer's retrain|rate step-down)", clog)
+                if verdicts[:2] != ["receive loss was the peer's retrain"] * 2:
+                    raise RuntimeError(f"caller misjudged the answerer's retrains: {verdicts[:2]}")
+                cdrns = [int(m) for m in re.findall(r"V91 enter DATA: rate=\d+ \(rx drn=\d+ tx drn=(\d+)", clog)]
+                if len(cdrns) < 3 or cdrns[2] != drns[2]:
+                    raise RuntimeError(f"caller does not transmit at the stepped-down drn: {cdrns}")
+                label += f"; answerer rx drn {drns[0]} -> {drns[2]}, caller kept its rate"
             if args.escape:
                 if "V91 escape to V34" not in clog or "V91 escape to V34" not in alog:
                     raise RuntimeError("V.91 did not escape to V.34 on both ends")
@@ -331,7 +360,7 @@ def main() -> int:
                         raise RuntimeError("control channel was not negotiated on both directions")
                     if "peer cleardown (control channel)" not in alog:
                         raise RuntimeError("peer did not see the control-channel cleardown")
-            if not (args.retrain or args.escape):
+            if not (args.retrain or args.escape or args.rx_fail):
                 decode = subprocess.run(
                     [sys.executable, str(pathlib.Path(__file__).with_name("v91_spec_decode.py")),
                      str(temp / "caller-taps" / "live-tx.g711"),

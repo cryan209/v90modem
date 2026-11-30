@@ -499,3 +499,59 @@ startup differences surfaced in order:
 The call negotiated 52000 bit/s from D-Modem to us and 62666 bit/s in the
 other direction. V.42 LAPM established with V.42bis and both ends received
 1900 bytes exactly.
+
+## Rate step-down on a repeat receive failure, 1 December 2026
+
+The open list used to carry "V.91 upstream mask and data-mode renegotiation"
+(from the July bring-up notes). Neither is in the Recommendation. CP has no
+rate mask: bits 35:101 are reserved and sent as 0 (Table 4), and the spec
+decoder checks that. There is no renegotiation either. The only way to a new
+rate is a retrain (8.4), which reruns the start-up from 8.2.1.2, and each
+receiver picks its own drn in its CP (Table 4 bits 20:24).
+
+Our retrains did that, but nothing made them pick a lower rate. A retrain
+measures the DIL again, and the DIL cannot show errors in data, so
+`v91_select_drn` landed on the same drn. A line that failed at that rate went
+through the four-retrain limit at one rate and hung up.
+
+Now, when our receiver fails in data (control-channel frame sync loss, or a
+frame that will not decode; 8.5), `v91_live_rx_failure_retrain_locked()`
+retrains as before and holds a verdict until the peer's start-up is seen. The
+verdict is `v91_live_rx_failure_verdict_locked()`, called at Ez sync or at the
+INFO onset.
+
+A retrain the peer starts without the optional bit 17 warning (8.4.1) also ends
+our data in a decode failure. In the first test runs that made the caller step
+down on the answerer's retrains. So it must not count:
+- A peer that retrained first is already sending its 75 ms of silence and Ez
+  when our decode fails. Its start-up arrives within 600 + 2 x 48 + 160
+  codewords of the failure (measured: 680).
+- A peer answering our retrain cannot start until a round trip later.
+- Inside that bound the loss is logged as the peer's retrain and ignored.
+
+Otherwise, if the previous receive failure was at the same drn and data ran
+less than `ME_V91_STEPDOWN_WINDOW_MS` (default 30000; 0 turns it off), our drn
+ceiling for the call drops by one step (8000/6 bit/s). A single failure keeps
+the rate: one slip is not a rate problem. A retrain we start on request, a
+local cleardown and transparent mode are unaffected.
+
+Test: `v91_serial_pair_test.py --rx-fail` (in `make v91-serial-pair-test`).
+`V91_TEST_RX_FAIL_AFTER_MS=1500` and `V91_TEST_RX_FAIL_COUNT=2` on the
+answerer fail its receiver 1.5 s into each data period, through the same
+path. The answerer's receive rate goes drn 19, 19, then 18 (52000, 52000,
+then 50666). The caller judges both of those retrains the peer's and keeps
+transmitting at 19 itself, and payload flows both ways after the step. This is
+our own endpoints on loopback: the trigger is simulated, and no foreign peer
+has retrained against us.
+
+**The loopback pair itself is unreliable on this Mac (measured 2026-12-01).**
+Each SIP leg loses 0.3-0.8% of its RTP packets on localhost (3-12 packets a
+call, in 80 ms bursts; pjsua's own stream statistics). V.91 has no way to ride
+through a lost 20 ms of codewords except a retrain. So a call fails wherever a
+burst lands: INFO' or CP decode at start-up (escape to V.34), or "frame decode
+failed" in data, where the received block turns to 0xFF fill part way through.
+At HEAD 30664b6d (before this change), `--retrain --attempts 1` passed 2 of 8
+runs. `--rx-fail` on this change passed 1 of 4; the other three failed at the
+initial start-up, before any data. `make v91-serial-pair-test` keeps
+`--attempts 3` for this reason. Finding where the packets go (sender pacing, or
+the receive socket) is the open item; it says nothing about a real bearer.

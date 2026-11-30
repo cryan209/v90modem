@@ -2261,6 +2261,15 @@ static long long g_v91_startup_t0;        /* TX clock when INFO sending begins (
 static long long g_v91_test_escape_abs;   /* V91_TEST_ESCAPE_AFTER_MS, codewords from t0, 0 = off */
 static long long g_v91_test_retrain_abs;  /* V91_TEST_RETRAIN_AFTER_MS from entering data, 0 = off */
 static long long g_v91_data_enter_abs;
+/* Our receive-rate ceiling for this call (Table 4 bits 20:24: the receiver
+ * selects drn).  A repeat receive failure lowers it before the retrain. */
+static uint8_t g_v91_drn_ceiling = 28;
+static uint8_t g_v91_rx_fail_drn;         /* drn of the last receive-failure retrain, 0 = none */
+static uint8_t g_v91_fail_pending_drn;    /* our receiver failed at this drn; who retrained is not known yet */
+static long long g_v91_fail_pending_ran;  /* codewords of data before that failure */
+static long long g_v91_fail_rx_pos;       /* RX clock at that failure */
+static long long g_v91_test_rx_fail_abs;  /* V91_TEST_RX_FAIL_AFTER_MS, codewords into data, 0 = off */
+static int g_v91_test_rx_fail_left;       /* V91_TEST_RX_FAIL_COUNT firings left */
 static bool g_v91_retrain_warn_pending;   /* waiting for bit 17 to go out whole */
 static void v91_live_escape_to_v34_locked(const char *why);
 static void start_v34_training(void);
@@ -2575,7 +2584,7 @@ static bool v91_live_begin_startup_locked(bool keep_clock)
      * send once the DIL shows where the trunk steals bits (7.2, 5.4.4/V.90).
      * Law is carried by INFO bit 39, and CP bit 35 is reserved in V.91. */
     vpcm_cp_init(&g_v91_cp_template);
-    g_v91_cp_template.drn = 28;
+    g_v91_cp_template.drn = g_v91_drn_ceiling;   /* 28 unless a step-down lowered it */
     vpcm_cp_enable_all_ucodes(g_v91_cp_template.masks[0]);
     g_v91_cp_local = g_v91_cp_template;
     g_v91_cp_total_bits = vpcm_cp_v91_bit_length(&g_v91_cp_template);
@@ -2612,8 +2621,27 @@ static bool v91_live_begin_startup_locked(bool keep_clock)
 
 static bool v91_live_start_locked(void)
 {
+    const char *env;
+
     g_v91_retraining = false;
     g_v91_retrain_count = 0;
+    g_v91_drn_ceiling = 28;
+    g_v91_rx_fail_drn = 0;
+    g_v91_fail_pending_drn = 0;
+    /* Test hook: act as if our receiver failed this many ms into each data
+     * period (V91_TEST_RX_FAIL_COUNT times, default 2), through the same path
+     * as a real failure, so the step-down below can be exercised. */
+    g_v91_test_rx_fail_abs = 0;
+    g_v91_test_rx_fail_left = 0;
+    /* Test hook: fail our V.91 receiver this many ms into each data period */
+    env = getenv("V91_TEST_RX_FAIL_AFTER_MS");
+    if (env && atoi(env) > 0) {
+        /* Test hook: how many V91_TEST_RX_FAIL_AFTER_MS failures (default 2) */
+        const char *n = getenv("V91_TEST_RX_FAIL_COUNT");
+
+        g_v91_test_rx_fail_abs = (long long)atoi(env) * 8;
+        g_v91_test_rx_fail_left = (n && atoi(n) > 0) ? atoi(n) : 2;
+    }
     g_v91_cleardown_cp_req = false;
     g_v91_cleardown_cp = false;
     g_v91_cleardown_cp_sent = 0;
@@ -2673,6 +2701,69 @@ static void v91_live_retrain_locked(const char *why)
     g_v91_retrain_deadline = g_v91_tx_abs_pos + 10 * 8000;
     g_state = ME_TRAINING;
     g_phase_start_ms = trace_now_ms();
+}
+
+/* Our receiver lost the data stream (8.5: frame sync, or a frame that would
+ * not decode) and we retrain (8.4.1).  The drn each receiver puts in its CP is
+ * its own choice (Table 4 bits 20:24), and the DIL a retrain measures again
+ * says nothing about errors in data, so on its own a retrain picks the same
+ * rate.  A first failure keeps it: one slip is not a rate problem.  A second
+ * failure at the same drn within ME_V91_STEPDOWN_WINDOW_MS (default 30000 ms,
+ * 0 = never step down) of entering data lowers our ceiling by one drn step
+ * (8000/6 bit/s) for the rest of the call.
+ *
+ * A retrain the peer starts without warning (8.4.1 makes bit 17 optional)
+ * also ends our data with a decode failure, and must not count.  So the
+ * verdict waits for the peer's start-up (v91_live_rx_failure_verdict_locked):
+ * a peer that started first is already sending its silence and Ez when our
+ * decode fails, while a peer answering our retrain cannot start until a round
+ * trip later. */
+static void v91_live_rx_failure_retrain_locked(const char *why)
+{
+    g_v91_fail_pending_drn = 0;
+    if (g_state == ME_DATA && g_v91_local_drn > 1 && !v91_live_transparent()) {
+        g_v91_fail_pending_drn = g_v91_local_drn;
+        g_v91_fail_pending_ran = g_v91_tx_abs_pos - g_v91_data_enter_abs;
+        g_v91_fail_rx_pos = g_v91_rx_abs_pos;
+    }
+    v91_live_retrain_locked(why);
+}
+
+/* The peer's start-up (Ez, or INFO onset when we missed Ez) begins at RX
+ * position start_pos: settle a pending receive failure (see above). */
+static void v91_live_rx_failure_verdict_locked(long long start_pos)
+{
+    uint8_t drn = g_v91_fail_pending_drn;
+    /* Peer silence (8.1) + two data blocks of detection + one RTP chunk. */
+    long long peer_first = V91_PHASE1_SILENCE_SYMBOLS + 2 * V91_LIVE_DATA_CODEWORDS + 160;
+    long long lead = start_pos - g_v91_fail_rx_pos;
+
+    if (drn == 0)
+        return;
+    g_v91_fail_pending_drn = 0;
+    if (lead <= peer_first) {
+        trace_phase("V91 receive loss was the peer's retrain (its start-up %lld codewords after it)",
+                    lead);
+        return;
+    }
+    {
+        /* V.91 repeat-failure window: ms of data after which a second receive failure keeps the rate (0 = never step down) */
+        const char *env = getenv("ME_V91_STEPDOWN_WINDOW_MS");
+        long long window = (long long)(env && *env ? atoi(env) : 30000) * 8;
+        long long ran = g_v91_fail_pending_ran;
+
+        if (window > 0 && ran < window && g_v91_rx_fail_drn == drn
+            && g_v91_drn_ceiling >= drn) {
+            g_v91_drn_ceiling = (uint8_t)(drn - 1);
+            g_v91_cp_template.drn = g_v91_drn_ceiling;
+            g_v91_cp_local.drn = g_v91_drn_ceiling;
+            ME_LOG("[ME] V.91 receive failed again at drn %u after %lld ms: ceiling now drn %u\n",
+                   drn, ran / 8, g_v91_drn_ceiling);
+            trace_phase("V91 rate step-down: drn %u -> ceiling %u (%lld ms into data)",
+                        drn, g_v91_drn_ceiling, ran / 8);
+        }
+        g_v91_rx_fail_drn = drn;
+    }
 }
 
 /* Local retrain request from data mode.  With a control channel the peer is
@@ -3008,6 +3099,13 @@ static bool v91_live_generate_codewords_locked(uint8_t *out, int len)
         g_v91_test_retrain_abs = 0;
         v91_live_request_retrain_locked("test hook");
     }
+    if (g_v91_test_rx_fail_left > 0 && g_state == ME_DATA
+        && base + pos - g_v91_data_enter_abs > g_v91_test_rx_fail_abs) {
+        g_v91_test_rx_fail_left--;
+        v91_note_frame_sync_loss(&g_v91_rx);
+        v91_live_rx_failure_retrain_locked("test receive failure");
+        return true;
+    }
     while (pos < len) {
         int available;
         int copy;
@@ -3171,6 +3269,7 @@ static void v91_live_rx_training_codeword_locked(uint8_t cw, long long abs_pos)
             g_v91_ez_run = 0;
         if (g_v91_ez_run == V91_EZ_SYMBOLS) {
             trace_phase("V91 RX synchronized at Ez");
+            v91_live_rx_failure_verdict_locked(abs_pos + 1 - V91_EZ_SYMBOLS);
             v91_live_rx_enter_stage(V91_LIVE_RX_INFO);
             return;
         }
@@ -3205,6 +3304,7 @@ static void v91_live_rx_training_codeword_locked(uint8_t cw, long long abs_pos)
                     g_v91_peer_req_transparent_cd = info.cleardown_if_transparent_denied;
                     trace_phase("V91 RX found INFO onset (ack=%d)",
                                 info.acknowledge_info_frame ? 1 : 0);
+                    v91_live_rx_failure_verdict_locked(abs_pos + 1 - V91_INFO_SYMBOLS);
                     if (info.acknowledge_info_frame)
                         v91_live_rx_after_info_ack(info.request_default_dil,
                                                    g_v91_rx_win[V91_INFO_SYMBOLS - 1]);
@@ -3536,7 +3636,7 @@ static void v91_live_receive_chunk_locked(const uint8_t *in, int len, long long 
                                     i + 1 == V91_LIVE_DATA_CODEWORDS ? "\n" : " ");
                     }
                     v91_note_frame_sync_loss(&g_v91_rx);
-                    v91_live_retrain_locked("frame decode failed");
+                    v91_live_rx_failure_retrain_locked("frame decode failed");
                     return;
                 }
                 /* Until both directions are past B1 the stack is not online; the
@@ -3571,7 +3671,7 @@ static void v91_live_receive_chunk_locked(const uint8_t *in, int len, long long 
                     ME_LOG("[ME] V.91 control channel: frame sync loss (slip pattern/CRC failed)\n");
                     trace_phase("V91 control-channel frame sync loss");
                     v91_note_frame_sync_loss(&g_v91_rx);
-                    v91_live_retrain_locked("control-channel frame sync loss");
+                    v91_live_rx_failure_retrain_locked("control-channel frame sync loss");
                     return;
                 }
             }

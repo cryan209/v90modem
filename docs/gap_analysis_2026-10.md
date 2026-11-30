@@ -66,8 +66,18 @@ That is the vendors' real code, not their chips on a real line.
   after our Jd. Its VG224 port now carries the Courier.
 - **K56flex client:** the compact-CL MS and the MP stop on the final record
   (9d787c77) are offline only; no live K56flex call on them yet.
-- **V.91:** upstream mask and data-mode renegotiation still missing. Our
-  analogue role still does not answer V.92 retrains.
+- **V.91:** the old "upstream mask and data-mode renegotiation" item was
+  never a V.91 gap. V.91's CP has no rate mask (Table 4 bits 35:101 are
+  reserved, set to 0), and a new rate comes only from a retrain (8.4), which
+  we do. Every clause in [the audit](v91_conformance_audit.md) has been closed
+  since 17 October. D-Modem's V.91 is a foreign peer (23 November: 52000 /
+  62666, LAPM + V.42bis, data exact). What a retrain lacked was a lower rate:
+  it measured the same DIL and picked the same drn. A repeat receive failure
+  now steps our drn down (see the audit's 1 December section). Still untested
+  against D-Modem: retrain, escape to V.34, transparent mode. Our own V.91
+  loopback pair is unreliable here: 0.3-0.8% localhost RTP loss per leg, and
+  `--retrain` passes 2 of 8 single attempts at HEAD.
+- Our analogue role still does not answer V.92 retrains.
 
 ## Refresh, 18 November 2026
 

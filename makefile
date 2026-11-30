@@ -349,6 +349,7 @@ v91-serial-pair-test: $(TARGET)
 	python3 tools/v91_serial_pair_test.py --binary ./$(TARGET) --robbed-phase 2 --robbed-lsb 1
 	python3 tools/v91_serial_pair_test.py --binary ./$(TARGET) --robbed-phase 2 --robbed-lsb alt
 	python3 tools/v91_serial_pair_test.py --binary ./$(TARGET) --retrain
+	python3 tools/v91_serial_pair_test.py --binary ./$(TARGET) --rx-fail
 	python3 tools/v91_serial_pair_test.py --binary ./$(TARGET) --escape
 	python3 tools/v91_serial_pair_test.py --binary ./$(TARGET) --specify-dil caller
 	python3 tools/v91_serial_pair_test.py --binary ./$(TARGET) --specify-dil answerer
