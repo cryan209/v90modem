@@ -6092,6 +6092,31 @@ static void put_info_bit(v34_rx_state_t *s, int bit, int time_offset)
             /*endif*/
         }
         /*endif*/
+        /* 11.2.2.2.1, the answer modem's half: "If ... the answer modem
+           detects Tone B before correctly receiving INFO0c ... the modem shall
+           repeatedly send INFO0a."  The same blind spot as above, mirrored: a
+           call modem whose single INFO0c we missed sits in Tone B waiting for
+           our reversal while we wait for its INFO0c.  V.91's escape to V.34
+           (8.3) does exactly that against D-Modem: both modems give up on V.91
+           at about 1.5 s, and its INFO0c arrives while we are still in V.91
+           (2026-12-01, D-Modem calling, 55 s of Tone A against Tone B).  Same
+           gates: zeros outside a frame, on a real carrier.  A durable flag,
+           not the shared event slot; v34tx.c's FIRST_A acts on it. */
+        if (!s->calling_party  &&  s->duplex  &&  !s->v90_mode  &&  !s->info0_received)
+        {
+            if (bit  ||  s->bit_count > 0  ||  !s->signal_present  ||  !tone_a_carrier_present(s))
+            {
+                s->tone_b_pre_info0_run = 0;
+            }
+            else if (++s->tone_b_pre_info0_run >= 20  &&  !s->tone_b_pre_info0_seen)
+            {
+                V34_RX_LOG(s->logging, SPAN_LOG_FLOW,
+                         "Rx - Tone B before INFO0c (11.2.2.2.1)\n");
+                s->tone_b_pre_info0_seen = true;
+            }
+            /*endif*/
+        }
+        /*endif*/
         break;
     case V34_RX_STAGE_TONE_A:
         /* Calling side */
@@ -22399,6 +22424,8 @@ int v34_rx_restart(v34_state_t *s, int baud_rate, int bit_rate, int high_carrier
     s->rx.repeated_info0c_pending = false;
     s->rx.repeated_info0a_pending = false;
     s->rx.tone_a_pre_info0_run = 0;
+    s->rx.tone_b_pre_info0_run = 0;
+    s->rx.tone_b_pre_info0_seen = false;
     s->rx.info0_ack_seen = false;
     s->rx.tone_b_rev_pending_bits = 0;
     s->rx.tone_b_rev_confirm_lag = 0;

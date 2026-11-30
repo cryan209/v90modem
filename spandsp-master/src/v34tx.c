@@ -3824,6 +3824,26 @@ static complex_sig_t get_initial_fdx_a_not_a_baud(v34_state_t *s)
         if (k56_repeated_info0c_reranging(s))
             break;
         /*endif*/
+        if (s->rx.tone_b_pre_info0_seen  &&  !s->rx.info0_received
+            &&  s->tx.duplex  &&  !s->tx.calling_party  &&  !s->tx.v90_mode)
+        {
+            /* 11.2.2.2.1: Tone B before INFO0c, so the call modem has gone on
+               without our having its INFO0c.  Repeat INFO0a, bit 28 clear (we
+               have no INFO0c to acknowledge); its 11.2.2.1.1 answer is INFO0c
+               again, and INFO0_RETRY takes the 11.2.1.2.3 path once that is
+               in (bit 28 set) or Tone B is seen with it. */
+            V34_TX_LOG(&s->logging, SPAN_LOG_FLOW,
+                     "Tx - FIRST_A: Tone B before INFO0c (11.2.2.2.1): repeating INFO0a\n");
+            s->rx.tone_b_pre_info0_seen = false;
+            s->rx.tone_b_pre_info0_run = 0;
+            s->rx.received_event = V34_EVENT_NONE;
+            s->tx.info0_acknowledgement = false;
+            s->tx.plain_info0c_recovery = true;
+            s->tx.info0_retry_count = 0;
+            info0_baud_init(s);
+            break;
+        }
+        /*endif*/
         if (s->tx.k56_info0_rerange)
         {
             /* 11.2.1.2.3 after the 11.2.2.2.1 repeat: Tone B detected and

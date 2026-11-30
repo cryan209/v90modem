@@ -73,10 +73,15 @@ That is the vendors' real code, not their chips on a real line.
   since 17 October. D-Modem's V.91 is a foreign peer (23 November: 52000 /
   62666, LAPM + V.42bis, data exact). What a retrain lacked was a lower rate:
   it measured the same DIL and picked the same drn. A repeat receive failure
-  now steps our drn down (see the audit's 1 December section). Still untested
-  against D-Modem: retrain, escape to V.34, transparent mode. (The V.91
-  loopback pair's random failures were its answerer advertising the WireGuard
-  address; it binds 127.0.0.1 now.)
+  now steps our drn down (see the audit's 1 December section). Retrain both
+  ways, escape to V.34 both ways and transparent mode (refused, with and
+  without bit 41) now pass live against D-Modem
+  (`tools/soak/dmodem_v91_call.py`, 2/2 each). Four of our defects were
+  fixed to get there. (The V.91 loopback pair's random failures were its
+  answerer advertising the WireGuard address; it binds 127.0.0.1 now.)
+  **Open:** plain V.34 against D-Modem's own pump. Its receiver reads our
+  V.34 data at MSE 0.08-0.10 (0.00015 on our MP/E). It asks us for a
+  64-state trellis, which we have never transmitted to anyone else.
 - Our analogue role still does not answer V.92 retrains.
 
 ## Refresh, 18 November 2026

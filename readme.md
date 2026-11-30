@@ -79,7 +79,7 @@ is the vendors' real code, but not their chips on a real line.
 | **Fax** | Eicon pages both ways, both laws, up to 28800 bit/s | 33600 (class 2.1) on hardware |
 | **x2** | Real USR Courier hardware: 5/5 at 50666/31200; client and server live over Asterisk with 10-minute byte-exact soaks | Wider peer coverage |
 | **K56flex** | Client to the Eicon 7910 at 52000/31200 with PPP; the MT5634MU hardware client connects to our server at 44000/46000 with V.42bis | Sustained checked payload |
-| **V.91, clear channel, V.110/V.120** | V.91 against D-Modem's own V.91 over SIP (52000/62666, LAPM + V.42bis, data exact); every V.91 clause checked against our own endpoints, including retrain with rate step-down; V.120 and clear channel through the Eicon 7900 TA | V.91 retrain, escape and transparent mode against a foreign peer |
+| **V.91, clear channel, V.110/V.120** | V.91 against D-Modem's own V.91 over SIP (52000/62666, LAPM + V.42bis, data exact); retrain, escape to V.34 and transparent-mode refusal against D-Modem too; every V.91 clause checked against our own endpoints, including retrain with rate step-down; V.120 and clear channel through the Eicon 7900 TA | V.91 transparent mode granted by a foreign peer |
 
 Headline result: on 8 October, two unbroken V.90 calls to the Eicon card ran
 about 26.5 minutes each and checked **16,177,152 payload bytes** with no

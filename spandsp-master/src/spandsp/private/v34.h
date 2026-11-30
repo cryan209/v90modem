@@ -2439,6 +2439,11 @@ typedef struct
        the INFO0 search (11.2.2.1.1's "detects Tone A before receiving
        INFO0a"). */
     int tone_a_pre_info0_run;
+    /* Plain duplex V.34, answer side, before INFO0c: bauds of Tone B heard
+       in the INFO0 search, and the durable fact that 20 were (11.2.2.2.1's
+       "detects Tone B before correctly receiving INFO0c"). */
+    int tone_b_pre_info0_run;
+    bool tone_b_pre_info0_seen;
     /* Some INFO0 from the peer carried bit 28 = 1: it has ours.  Durable,
        unlike info0_acknowledgement, which each INFO0 frame rewrites. */
     bool info0_ack_seen;

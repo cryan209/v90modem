@@ -297,14 +297,37 @@ def check_startup_dil(rep, syms, i, own_def, peer_def):
     return i + len(exp)
 
 
+def find_retrain_infos(syms, start, slack=48):
+    """8.4.1: a retrain "continue[s] in accordance with 8.2.1.2", which is
+    INFO: no silence and no Ez.  The first valid INFO within one data block
+    (48 symbols) either side of where data stopped decoding (an INFO's first
+    symbols can pass for a data frame), then its run: (onset, infos, end)."""
+    lo, hi = max(0, start - slack), min(len(syms) - 62, start + slack)
+    for i in range(lo, hi + 1):
+        if not parse_info(syms[i:i + 62])[1]:
+            onset, infos = i, []
+            while i + 62 <= len(syms):
+                f, probs = parse_info(syms[i:i + 62])
+                if probs:
+                    break
+                infos.append(f)
+                i += 62
+            return onset, infos, i
+    return None, [], 0
+
+
 def check_cleardown_tail(rep, syms, start, own_def, peer_def):
-    """8.4.1 + 8.6: a retrain start-up (Ez, INFO, DIL, SCR) whose first CP has
-    drn = 0.  Returns True when the tail is exactly that."""
-    ez, ez_end, infos, i = find_infos(syms[start:])
-    if ez is None or len(infos) < 1:
+    """8.4.1 + 8.6: a retrain start-up (INFO straight after data, then DIL and
+    SCR) whose first CP has drn = 0.  Returns True when the tail is exactly
+    that."""
+    onset, infos, i = find_retrain_infos(syms, start)
+    if onset is None or len(infos) < 1:
+        rep.fail("retrain after data does not open with INFO within 48 symbols of the "
+                 "last data frame (8.4.1 -> 8.2.1.2: no silence, no Ez)")
         return False
-    base = start
-    sub = syms[base:]
+    rep.ok("retrain opens with INFO %+d symbols from the end of data (8.4.1 -> 8.2.1.2)"
+           % (onset - start))
+    sub = syms
     end = check_startup_dil(rep, sub, i, own_def, peer_def)
     if end is None:
         return False
@@ -321,7 +344,7 @@ def check_cleardown_tail(rep, syms, start, own_def, peer_def):
         # The peer clears down on the first CP it sees, so this end's own
         # retrain may stop short of its CP; what was sent must still be a
         # clean start-up (checked above).
-        rep.ok("retrain start-up after data (Ez, INFO, DIL checked), cut short by the peer's cleardown")
+        rep.ok("retrain start-up after data (INFO, DIL checked), cut short by the peer's cleardown")
         return True
     rep.check(cp["drn"] == 0 and not cp["ack"],
               "retrain start-up after data ends in CP with drn = 0 (cleardown, 8.4.1/8.6)")

@@ -2317,10 +2317,15 @@ static void v91_live_fill_info(v91_info_frame_t *info, v91_law_t law, bool ack)
 }
 
 /* Phase 1 silence, Ez, then the first INFO (8.1, 8.2.1.1, 8.2.1.2). */
+/* Start-up from V.8 is silence, Ez, then INFO (8.2.1.1-8.2.1.2).  A retrain
+ * "continue[s] in accordance with 8.2.1.2" (8.4.1, 8.4.2): INFO at once, with
+ * no silence and no Ez.  Our retrains used to open with 75 ms of silence,
+ * which D-Modem took for a dead line (its own retrain), and Ez. */
 static int v91_live_build_startup(v91_law_t law,
                                   v91_state_t *state,
                                   uint8_t *out,
-                                  int out_cap)
+                                  int out_cap,
+                                  bool retrain)
 {
     v91_info_frame_t info;
     uint8_t tmp[2048];
@@ -2335,8 +2340,10 @@ static int v91_live_build_startup(v91_law_t law,
         if (len <= 0 || (pos = v91_live_append(out, out_cap, pos, tmp, len)) < 0) \
             return 0; \
     } while (0)
-    V91_APPEND_EXPR(v91_tx_phase1_silence_codewords(state, tmp, sizeof(tmp)));
-    V91_APPEND_EXPR(v91_tx_ez_codewords(state, tmp, sizeof(tmp)));
+    if (!retrain) {
+        V91_APPEND_EXPR(v91_tx_phase1_silence_codewords(state, tmp, sizeof(tmp)));
+        V91_APPEND_EXPR(v91_tx_ez_codewords(state, tmp, sizeof(tmp)));
+    }
     V91_APPEND_EXPR(v91_tx_info_codewords(state, tmp, sizeof(tmp), &info));
 #undef V91_APPEND_EXPR
     return pos;
@@ -2609,13 +2616,15 @@ static bool v91_live_begin_startup_locked(bool keep_clock)
     g_v91_startup_tx_len = v91_live_build_startup(law,
                                                   &g_v91_tx,
                                                   g_v91_startup_tx,
-                                                  sizeof(g_v91_startup_tx));
+                                                  sizeof(g_v91_startup_tx),
+                                                  keep_clock);
     v91_init(&g_v91_rx, law, V91_MODE_TRANSPARENT);
-    if (g_v91_startup_tx_len <= V91_PHASE1_SILENCE_SYMBOLS
+    if (g_v91_startup_tx_len <= (keep_clock ? 0 : V91_PHASE1_SILENCE_SYMBOLS)
         || g_v91_cp_total_bits <= 0
         || g_v91_cp_total_bits > VPCM_CP_MAX_BITS)
         return false;
-    g_v91_startup_t0 = g_v91_tx_abs_pos + V91_PHASE1_SILENCE_SYMBOLS + V91_EZ_SYMBOLS;
+    g_v91_startup_t0 = g_v91_tx_abs_pos
+                       + (keep_clock ? 0 : V91_PHASE1_SILENCE_SYMBOLS + V91_EZ_SYMBOLS);
     return true;
 }
 
@@ -2729,13 +2738,17 @@ static void v91_live_rx_failure_retrain_locked(const char *why)
     v91_live_retrain_locked(why);
 }
 
-/* The peer's start-up (Ez, or INFO onset when we missed Ez) begins at RX
- * position start_pos: settle a pending receive failure (see above). */
+/* The peer's start-up (the onset of its INFO) begins at RX position
+ * start_pos: settle a pending receive failure (see above).  A retrain is INFO
+ * at once (8.4.1), so a peer that retrained first has its INFO in, or just
+ * after, the block that failed to decode: within two data blocks and one RTP
+ * chunk.  A peer answering our retrain (8.4.2) is a round trip, its INFO
+ * detection and a data block later: at least two 20 ms packets (320) plus
+ * INFO's 62 symbols, past that bound. */
 static void v91_live_rx_failure_verdict_locked(long long start_pos)
 {
     uint8_t drn = g_v91_fail_pending_drn;
-    /* Peer silence (8.1) + two data blocks of detection + one RTP chunk. */
-    long long peer_first = V91_PHASE1_SILENCE_SYMBOLS + 2 * V91_LIVE_DATA_CODEWORDS + 160;
+    long long peer_first = 2 * V91_LIVE_DATA_CODEWORDS + 160;
     long long lead = start_pos - g_v91_fail_rx_pos;
 
     if (drn == 0)
@@ -3034,6 +3047,19 @@ static bool v91_live_tx_refill_locked(void)
     }
 }
 
+static bool v91_live_generate_codewords_locked(uint8_t *out, int len);
+
+/* A retrain started at codeword `pos` of this packet: send its INFO from the
+ * very next codeword (8.4.1 -> 8.2.1.2).  Returning with the rest of the
+ * packet left idle put 20 ms of Ucode 0 between data and INFO. */
+static bool v91_live_tx_continue_retrain_locked(uint8_t *out, int len, int pos, long long base)
+{
+    if (g_state != ME_TRAINING || pos >= len)
+        return true;
+    g_v91_tx_abs_pos = base + pos;
+    return v91_live_generate_codewords_locked(out + pos, len - pos);
+}
+
 static bool v91_live_generate_codewords_locked(uint8_t *out, int len)
 {
     long long base;
@@ -3092,19 +3118,21 @@ static bool v91_live_generate_codewords_locked(uint8_t *out, int len)
         g_v91_cleardown_cp = true;
         trace_phase("V91 cleardown via retrain and CP drn 0 (8.6)");
         v91_live_retrain_locked("local cleardown");
-        return true;
+        return v91_live_tx_continue_retrain_locked(out, len, pos, base);
     }
     if (g_v91_test_retrain_abs > 0 && g_state == ME_DATA
         && base + pos - g_v91_data_enter_abs > g_v91_test_retrain_abs) {
         g_v91_test_retrain_abs = 0;
         v91_live_request_retrain_locked("test hook");
+        if (g_state != ME_DATA)
+            return v91_live_tx_continue_retrain_locked(out, len, pos, base);
     }
     if (g_v91_test_rx_fail_left > 0 && g_state == ME_DATA
         && base + pos - g_v91_data_enter_abs > g_v91_test_rx_fail_abs) {
         g_v91_test_rx_fail_left--;
         v91_note_frame_sync_loss(&g_v91_rx);
         v91_live_rx_failure_retrain_locked("test receive failure");
-        return true;
+        return v91_live_tx_continue_retrain_locked(out, len, pos, base);
     }
     while (pos < len) {
         int available;
@@ -3140,7 +3168,7 @@ static bool v91_live_generate_codewords_locked(uint8_t *out, int len)
             if (g_v91_retrain_warn_pending && g_v91_tx.cc_tx_retrain_done) {
                 g_v91_retrain_warn_pending = false;
                 v91_live_retrain_locked("local request");
-                return true;
+                return v91_live_tx_continue_retrain_locked(out, len, pos, base);
             }
             if (g_v91_cleardown_pending) {
                 /* Let the peer receive the whole sequence (and decode its
@@ -3165,9 +3193,19 @@ static bool v91_live_generate_codewords_locked(uint8_t *out, int len)
     return true;
 }
 
+static void v91_live_rx_enter_stage(v91_live_rx_stage_t stage);
+
 static void v91_live_rx_fail_locked(const char *what)
 {
     ME_LOG("[ME] V.91 startup receive failed at %s\n", what);
+    if (g_v91_retraining && g_v91_rx_stage <= V91_LIVE_RX_INFO_ACK) {
+        /* 8.4: only the 10 s timer ends a retrain.  An INFO that does not
+         * decode is hunted for again; the peer repeats it until it has ours. */
+        g_v91_rx_win_n = 0;
+        g_v91_ez_run = 0;
+        v91_live_rx_enter_stage(V91_LIVE_RX_HUNT_EZ);
+        return;
+    }
     if (g_v91_retraining) {
         /* 8.4: a retrain that cannot complete ends the connection. */
         v91_request_retrain(&g_v91_rx);
@@ -3267,14 +3305,15 @@ static void v91_live_rx_training_codeword_locked(uint8_t cw, long long abs_pos)
             g_v91_ez_run++;
         else
             g_v91_ez_run = 0;
-        if (g_v91_ez_run == V91_EZ_SYMBOLS) {
-            trace_phase("V91 RX synchronized at Ez");
-            v91_live_rx_failure_verdict_locked(abs_pos + 1 - V91_EZ_SYMBOLS);
-            v91_live_rx_enter_stage(V91_LIVE_RX_INFO);
-            return;
-        }
-        /* 8.4.2: a peer already past Ez (it started first, or is retraining
-         * while we were in data mode) is found by the onset of INFO. */
+        /* Ez is only a trace, not sync.  INFO's own zero bits are a constant
+         * sign: D-Modem's INFO (bits 27 and 33:41 clear) holds 32 identical
+         * negative Ucode 66 codewords, so 24 of "Ez" turn up inside every
+         * INFO, and a retrain has no Ez at all (8.4.1).  Syncing on that
+         * started INFO collection mid-frame and lost every retrain.  The
+         * onset of INFO (fill, frame sync and CRC, Table 6) is the start-up
+         * marker, after Ez or without it. */
+        if (g_v91_ez_run == V91_EZ_SYMBOLS)
+            trace_phase("V91 RX saw Ez");
         if (g_v91_rx_win_n < V91_INFO_SYMBOLS) {
             g_v91_rx_win[g_v91_rx_win_n++] = cw;
         } else {

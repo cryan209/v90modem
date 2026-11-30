@@ -577,3 +577,64 @@ before its CP goes out. It now sends that CP with drn = 0 (8.6, the existing
 CP-drn-0 path: twice, then 1 s for the peer's jitter buffer to drain). The
 check at data start stays as the backstop for a peer that refuses. The row now
 passes 3/3.
+
+## Retrain, escape and transparent mode against D-Modem, 1 December 2026
+
+`tools/soak/dmodem_v91_call.py` runs one live call with D-Modem's `dmodemd`
+(eceac3b) as the caller and us as the answerer. It runs on CT 128 over SIP/RTP
+with no registrar: dmodemd (`SIP_LOGIN=anonymous`, `ATX3`) dials our URI. Its
+rows use D-Modem's own test switches (`DSP_V91_RETRAIN`, `DSP_V91_MUTE`) and
+ours (`V91_TEST_*`, `ME_V91_TRANSPARENT`). The first run passed only the
+baseline and plain transparent mode. Four defects were ours:
+
+- **Ez inside INFO.** D-Modem's INFO leaves bits 27 and 33:41 clear, so 32 zero
+  bits in a row (12:43) hold one sign: 32 identical negative Ucode 66
+  codewords. That is a 24-symbol Ez match inside every one of its INFOs. Our
+  receiver took Ez as start-up sync and began collecting INFO mid-frame. Every
+  retrain then failed at INFO, and we hung up at once. Our own INFO sets bit
+  27, which ends the run at 16, so our pair never saw it. Ez is now only
+  traced. The start-up marker is the onset of INFO (fill, frame sync and CRC,
+  Table 6), whether or not Ez came first. During a retrain, an INFO that does
+  not decode is hunted for again until the 8.4 10 s timer runs out, instead of
+  ending the call.
+- **A retrain opened with 75 ms of silence and Ez.** 8.4.1 and 8.4.2 say a
+  retrain continues "in accordance with 8.2.1.2", which is INFO. D-Modem took
+  our silence for a dead line ("retrain: no signal") and started its own
+  retrain. A retrain now sends INFO immediately, and D-Modem answers it as
+  8.4.2 intends ("the remote retrains"). The step-down verdict (above) assumed
+  that silence: its bound is now two data blocks plus one RTP chunk (256). A
+  peer that retrained first has its INFO in or just after the block that
+  failed. Live against D-Modem it measured 44. A peer answering our retrain
+  needs a round trip (at least 320) plus INFO's 62 symbols.
+- **20 ms of idle before a cleardown retrain's INFO.** The cleardown,
+  warned-retrain and test-hook paths returned with the rest of their 20 ms
+  packet still idle (Ucode 0). They now fill it with the retrain's start-up.
+  `tools/v91_spec_decode.py` now requires a retrain to open with INFO within
+  one data block (48 symbols) of the last data frame. It no longer accepts
+  silence or Ez there.
+- **Escape to V.34 deadlocked (V.34 11.2.2.2.1).** Both modems give up on V.91
+  at about 1.5 s (8.3). D-Modem's single INFO0c arrived while we were still in
+  V.91. It then held Tone B, waiting for our reversal, while we sent Tone A
+  for 55 s waiting for INFO0c. Our answerer only acted on the second half of
+  11.2.2.2.1 (a repeated INFO0c), because its Tone B detector runs only after
+  INFO0c. The INFO0 stage now counts Tone B (20 zero bits outside a frame, on
+  a real carrier), as the call side already did for Tone A (11.2.2.1.1). It
+  then repeats INFO0a with bit 28 clear. D-Modem repeats INFO0c, and Phase 2
+  proceeds.
+
+Matrix after the fixes, two rounds, every row 2/2:
+
+| Row | Result |
+|---|---|
+| baseline | 52000 (to us) / 62666 (to D-Modem), LAPM, 20/20 lines each way |
+| D-Modem retrains 3 s into data | we answer (8.4.2), V.42 carries on, 20/20 each way |
+| we retrain 1.5 s into data | D-Modem answers, 20/20 each way |
+| D-Modem silent in V.91 | both escape (8.3), Phase 2 by 11.2.2.2.1, V.34 data mode |
+| we abandon V.91 start-up | both escape, V.34 data mode |
+| we request transparent mode | D-Modem never grants it (its 16-bit audio merges +0 and -0), so the call goes on at 52000/62666 |
+| the same with bit 41 | no data mode. D-Modem hangs up when it reads our INFO, not by CP drn = 0 (8.6); either is accepted |
+
+The escape rows are graded on reaching V.34 data mode, not on the data. Plain
+V.34 against D-Modem's pump loses data with no V.91 in the call: the `v34`
+row (D-Modem `AT+MS=V34`) gets 15/20 lines from D-Modem and 0/20 to it. That
+is a V.34 problem, outside this audit.
