@@ -2518,3 +2518,11 @@ Sd/Ja phase (`docs/dmodem_interop.md`). Built in `/root/deploy-5640b4d3` (log
 7/8, at lower rates; `docs/dmodem_interop.md`). md5 `5690794b…`. The
 `.pre-8abe0c6a` binary (3950503d) is still kept. Built and installed while
 idle, as above.
+
+## Deployed 7f093948 (2026-11-30 13:15)
+
+A renegotiation's TRN2d ends once the analogue modem's CP is accepted
+(§9.6.1.2.2-.3; `ME_V90_RENEG_TRN2D_ON_CP=0` restores the fixed 16000T). It
+also carries a5e33804 (`V42_FRAME_LOG=2` logs sent I-frames). md5 `4e47c0bd…`,
+previous binary kept as `/opt/v90ras/sip_v90_modem.pre-7f093948`. Installed
+while idle. Live check: ESS PPP 11/12 (was ~2/6); Agere, Broadcom and HSF 6/6.

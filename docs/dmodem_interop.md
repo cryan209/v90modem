@@ -699,6 +699,33 @@ Broadcom/Intel preferences are different Sd/Ja phases, so no single fixed
 phase works for every peer. The Agere only costs one retrain and ~9 s at the
 same or a higher rate. The knob stays an experiment, off.
 
+**ESS lost echoes/pings: our 2 s renegotiation TRN2d against the ESS's rate hunting (FIXED, 7f093948).**
+The ESS (es56hpi.sys) opens a §9.6 rate renegotiation every 4-8 s of data as
+it hunts its downstream rate (drn 19 -> 18 -> 19 -> 20 -> 19 live; down to 15
+offline on an ideal line). It does the same against D-Modem's own digital
+modem (`half_open8`: Ru, "renegotiated 52000/41333", then back), so the
+hunting is the ESS's. What was ours was the price. We always sent the full
+16000T renegotiation TRN2d, tuned for SmartLink's ~2.76 s study, so each
+renegotiation held the link out of data for ~3 s from S to E. D-Modem's took
+~0.6 s. Two of those back to back stalled one PPP reply past the harness's 8 s
+window: V42_FRAME_LOG=2 (which now logs sent I-frames, a5e33804) showed our
+I-frame and T401 polls sitting in the renegotiation. Live, the lost echo or
+ping fell exactly on the calls that renegotiated: 4 of 4 failures, 0 of 2
+passes. The ESS's CP arrives ~0.4 s into TRN2d. §9.6.1.1.1 and §9.6.1.2.2
+make renegotiation TRN2d optional ("no more than 2000 ms"), and §9.6.1.2.3
+answers CP with MP'. So TRN2d now ends at the next data frame boundary after
+an accepted CP, with a floor of 2040T. A peer with a long study sends no CP
+until it is done and still gets the full length.
+`ME_V90_RENEG_TRN2D_ON_CP=0` restores the fixed length.
+
+Results:
+- Offline D-Modem matrix: 27/27 exact.
+- Live (13:17-13:32, deployed 13:15): ESS PPP **11 of 12** (V.90 7/8, V.92 4/4), against about 2 of 6 before.
+- All 34 renegotiations ended TRN2d early: 33 at 3270-3912T, one at 14154T. Each took ~1 s from S to E. No retrains.
+- Agere, Broadcom and HSF V.90: 6/6.
+
+One ESS call still lost a ping across three back-to-back renegotiations.
+
 **SM56 retrain at tx_phase 22 (open, 2026-11-30).** Offline (`half_sm56`
 against `half_v90modem`, `NET_LOOP=0.45 NET=8000:8000:ulaw`) the SM56 retrains
 about 82 ms into data on about half our calls, and live on 4 of 5. Every retry
