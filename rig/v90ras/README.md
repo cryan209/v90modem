@@ -2631,3 +2631,15 @@ PPP 10/10.
 - **Intel:** 31200, unchanged.
 - **ESS:** still retrains in startup (its own behaviour, as before), with
   28800-31200.
+
+## Deployed ccd7b329 (2026-11-30 22:39)
+
+V.92 Phase 3 picks Ru2's phase by exact run, not soft run (the Intel's Ru2
+was taken 2 symbols late). V.92 Phase 4 stops repeating CPd once an SUVu'
+acknowledges it (9.6.1.1.3). A peer that acknowledges our CPd and sends no CPu
+(the Intel 537EP) gets a retrain after 1 s + 5 RTD, with the PCM upstream
+offer withdrawn, so it lands on V.90. D-Modem matrix: all rows pass;
+`intel_v92` 52000 in 36.6 s, 3/3. Built at ccd7b329, md5 `d6be9d50…`, kept as
+`/opt/v90ras/sip_v90_modem.ccd7b329` (previous as `.pre-ccd7b329`). Installed
+by rename while idle; only `v90ras` was restarted. The live V.92 round
+(Intel/ESS/Broadcom/Agere, 2 calls each) was started but not yet scored.
