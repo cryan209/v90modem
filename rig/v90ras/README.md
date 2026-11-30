@@ -2664,3 +2664,20 @@ Live V.90 round from CT 128 (`half_sip_call.py` to 2950, `AT+MS=V90`, 08:29-08:3
 - Intel 54666, 22.5 s. Run the Intel without `INTEL_RATE=9600` here: that is
   the offline netsim row's setting, and through the 8000 Hz SIP bridge the
   Intel never answers `ATD` (first try).
+
+## Deployed e1f89442 (2026-12-01 11:02)
+
+Carries a25787fb (V.91 8.7 cleardown by CP drn 0) and e1f89442 (V.91 retrain
+as INFO, INFO-onset sync, and the V.34 answerer's 11.2.2.2.1 first half: Tone B
+before INFO0c repeats INFO0a). Only the V.34 change is on v90ras's answer path,
+and it acts only when INFO0c was missed. Built in `/root/deploy-5640b4d3` at
+e1f89442 (`/root/deploy-e1f89442.build.log`), md5 `3078d2f2…`, kept as
+`/opt/v90ras/sip_v90_modem.e1f89442` (previous as `.pre-e1f89442`). Installed
+by rename with `/run/v90ras/busy` empty and no PPP interface up; only `v90ras`
+was restarted.
+
+Live from CT 128 (`half_sip_call.py` to 2950, 11:03-11:07): 5/5 PASS, LCP
+echoes and pings 10/10 each.
+- V.90 (`ATX3;AT+MS=V90`): Agere 50666 V42bis, Broadcom 46666 LAPM/V42bis,
+  Intel 54666.
+- HSF plain V.34 (`ATX3;AT+MS=V34`) 2/2, CONNECT after 17.6 s and 17.4 s.
