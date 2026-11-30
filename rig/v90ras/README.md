@@ -2702,3 +2702,17 @@ echoes and pings 10/10 each.
   first-attempt Sd/Ja phase dependence, upstream of anything this commit
   changes. The prefix path ("follow the template") did not fire on any call.
 - HSF plain V.34 (`ATX3;AT+MS=V34`) 2/2, CONNECT after 17.6 s and 18.0 s.
+
+Agere A/B after the deploy (11:55-12:08). The old (`.pre-13891113`) and new
+binaries alternated call by call on v90ras, with the order flipped in each
+pair (ABBA), 6 calls each, swapped only while idle. Every call passed PPP.
+
+| Arm | V.90 | V.34 fallback (31200, 32.7 s) |
+|---|---|---|
+| pre-13891113 (`3078d2f2`) | 1/6 (53333, after a retrain, 31.9 s) | 5/6 |
+| 13891113 (`f86c0d4f`) | 4/6 (50666, 22.9 s) | 2/6 |
+
+The deploy did not regress the Agere. Its V.34 fallbacks come from the
+first-attempt Phase 3/4 retrains in both arms. The difference between the
+arms is more likely variation in that than an effect of a change that acts
+only after Phase 4. Left on 13891113.
