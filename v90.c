@@ -4294,6 +4294,35 @@ static int v90_trn2d_symbols_for(const v90_state_t *s)
                                   : v90_trn2d_symbols();
 }
 
+/* §9.6.1.1.1/§9.6.1.2.2 make a renegotiation's TRN2d OPTIONAL and bound it
+ * only from above ("for no more than 2000 ms"), and §9.6.1.2.3 answers the
+ * analogue modem's CP with MP'.  A CP is the analogue modem's verdict on its
+ * TRN2d study, so once one has been accepted the rest of a 2000 ms TRN2d
+ * trains nothing and holds the link out of data.  The ESS (es56hpi.sys)
+ * sends its CP ~0.4 s into TRN2d and renegotiates every 4-8 s as it hunts
+ * its downstream rate (it does against D-Modem's digital modem too); at
+ * 16000T each renegotiation cost ~3 s of data, enough to lose PPP echoes.
+ * A peer whose study is long (SmartLink, ~2.76 s) does not send CP until it
+ * is done, so it still gets the full 2000 ms.  Floor: §9.4.1.2's startup
+ * minimum of 2040T.  Ends on a data frame boundary, like the full length.
+ * ME_V90_RENEG_TRN2D_ON_CP=0 restores the fixed length. */
+static bool v90_reneg_trn2d_may_end(const v90_state_t *s)
+{
+    static int enabled = -1;
+    int trn2d;
+
+    if (enabled < 0) {
+        /* ME_V90_RENEG_TRN2D_ON_CP: 0 keeps a renegotiation's TRN2d at its full length after the peer's CP. */
+        const char *v = getenv("ME_V90_RENEG_TRN2D_ON_CP");
+
+        enabled = (v == NULL || *v == '\0' || atoi(v) != 0);
+    }
+    if (!enabled || !s->reneg_active || s->v92_mode || !s->data_cp_received)
+        return false;
+    trn2d = s->sample_count - V90_RI_POST_CP_SYMBOLS;
+    return trn2d >= 2040 && trn2d % V90_FRAME_LEN == 0;
+}
+
 /* §9.6.1: the upstream E deadline survives downstream B1d completion.
  * Both the training generator and the six-symbol DATA mapper advance this
  * DS0 clock; neither wall time nor downstream completion proves receipt of E. */
@@ -4834,7 +4863,13 @@ static uint8_t v90_phase3_codeword(v90_state_t *s)
             uint8_t codeword = v90_phase4_codeword(s, V90_PHASE4_INPUT_ONES);
 
             s->sample_count++;
-            if (s->sample_count >= V90_RI_POST_CP_SYMBOLS + v90_trn2d_symbols_for(s)) {
+            if (s->sample_count >= V90_RI_POST_CP_SYMBOLS + v90_trn2d_symbols_for(s)
+                || v90_reneg_trn2d_may_end(s)) {
+                if (s->reneg_active
+                    && s->sample_count < V90_RI_POST_CP_SYMBOLS + v90_trn2d_symbols_for(s))
+                    fprintf(stderr, "[V90] Rate renegotiation %d: CP received; TRN2d "
+                            "ends after %dT (§9.6.1.2.2-.3)\n", s->reneg_count,
+                            s->sample_count - V90_RI_POST_CP_SYMBOLS);
                 if (s->v92_mode) {
                     /* §9.6.1.1.1/V.92: TRN2d done; condition for SUVu and
                      * transmit SUVd sequences over the TRN2d mapper. */
