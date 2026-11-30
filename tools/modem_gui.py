@@ -45,6 +45,46 @@ def local_sip_ports():
         a.bind(('127.0.0.1', 0)); b.bind(('127.0.0.1', 0))
         return a.getsockname()[1], b.getsockname()[1]
 
+def parse_ipv4_interfaces(text):
+    """(name, address, point_to_point) per IPv4 address in `ifconfig -a`
+    output: macOS/BSD, Linux net-tools new ("flags=...<...>") and old
+    ("Link encap", "inet addr:", "UP POINTOPOINT RUNNING") formats."""
+    import re
+    found = []
+    for block in re.split(r'\n(?=\S)', text):
+        name = re.match(r'([^\s:]+)', block)
+        if not name: continue
+        p2p = 'POINTOPOINT' in block or 'Point-to-Point' in block
+        loop = 'LOOPBACK' in block or 'Local Loopback' in block
+        for address in re.findall(r'\binet (?:addr:)?(\d+\.\d+\.\d+\.\d+)', block):
+            found.append((name.group(1), address, p2p or loop))
+    return found
+
+def lan_ipv4_address(interfaces=None, route_address=None):
+    """The address a LAN ATA should send SIP and RTP to.  The default route
+    is wrong when a VPN owns it: on a WireGuard Mac it is utun4, so the ATA
+    would be told to send media through the tunnel (85-105 ms stalls, burst
+    loss; docs/v91_conformance_audit.md).  Tunnels are point-to-point, so
+    take the default route's address only on a broadcast interface, else
+    the first private broadcast-interface address."""
+    if route_address is None:
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as route:
+                route.connect(('192.0.2.1', 9)); route_address = route.getsockname()[0]
+        except OSError: route_address = ''
+    if interfaces is None:
+        try:
+            interfaces = parse_ipv4_interfaces(subprocess.run(['ifconfig', '-a'],
+                capture_output=True, text=True, timeout=5).stdout)
+        except (OSError, subprocess.SubprocessError): interfaces = []
+    lan = [a for _, a, p2p in interfaces if not p2p
+           and not ipaddress.IPv4Address(a).is_loopback and not ipaddress.IPv4Address(a).is_link_local]
+    if route_address in lan: return route_address
+    for address in lan:
+        if ipaddress.IPv4Address(address).is_private: return address
+    if lan: return lan[0]
+    return route_address or '127.0.0.1'
+
 def main():
     args = sys.argv[1:]
     web = bool(args and args[0] == "--web")
@@ -161,11 +201,7 @@ def main():
             if flag in call_args: call_args[call_args.index(flag)+1] = str(value)
             else: call_args += [flag,str(value)]
         address = option('--bind-addr','')
-        if not address:
-            try:
-                with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as route:
-                    route.connect(('192.0.2.1',9)); address = route.getsockname()[0]
-            except OSError: address = '127.0.0.1'
+        if not address: address = lan_ipv4_address()
         ata_settings = {'address':address,'sip_port':int(option('--local-port',5060)),
             'rtp_port':int(option('--rtp-port',4000)), 'rings':int(option('--auto-answer',1)),
             'username':env.get('ATA_TEST_USER','modem'),'authenticated':bool(env.get('ATA_TEST_PASSWORD')),

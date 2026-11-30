@@ -25,8 +25,26 @@ def wait(fn):
     raise AssertionError('ATA GUI timeout')
 
 
+def check_lan_address(repo):
+    # ATA mode's default address must skip a VPN that owns the default route.
+    sys.path.insert(0,str(repo/'tools')); import modem_gui as g
+    mac=('lo0: flags=8049<UP,LOOPBACK,RUNNING,MULTICAST> mtu 16384\n\tinet 127.0.0.1 netmask 0xff000000\n'
+         'en0: flags=8863<UP,BROADCAST,SMART,RUNNING,SIMPLEX,MULTICAST> mtu 1500\n\tinet 172.16.0.146 netmask 0xffffff00 broadcast 172.16.0.255\n'
+         'utun4: flags=8051<UP,POINTOPOINT,RUNNING,MULTICAST> mtu 1420\n\tinet 10.69.220.8 --> 10.69.220.8 netmask 0xffffffff\n')
+    assert g.lan_ipv4_address(g.parse_ipv4_interfaces(mac),'10.69.220.8')=='172.16.0.146'
+    assert g.lan_ipv4_address(g.parse_ipv4_interfaces(mac),'172.16.0.146')=='172.16.0.146'
+    linux_new=('eth0: flags=4163<UP,BROADCAST,RUNNING,MULTICAST>  mtu 1500\n        inet 192.168.88.20  netmask 255.255.255.0\n'
+               'wg0: flags=209<UP,POINTOPOINT,RUNNING,NOARP>  mtu 1420\n        inet 10.69.220.9  netmask 255.255.255.255\n')
+    assert g.lan_ipv4_address(g.parse_ipv4_interfaces(linux_new),'10.69.220.9')=='192.168.88.20'
+    linux_old=('eth0      Link encap:Ethernet  HWaddr 00:11:22:33:44:55\n          inet addr:192.168.1.5  Bcast:192.168.1.255\n          UP BROADCAST RUNNING  MTU:1500\n'
+               'ppp0      Link encap:Point-to-Point Protocol\n          inet addr:10.1.1.1  P-t-P:10.1.1.2\n          UP POINTOPOINT RUNNING  MTU:1500\n')
+    assert g.lan_ipv4_address(g.parse_ipv4_interfaces(linux_old),'10.1.1.1')=='192.168.1.5'
+    assert g.lan_ipv4_address([],'')=='127.0.0.1'
+
+
 def main():
     repo=Path(__file__).resolve().parents[1]
+    check_lan_address(repo)
     with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as sip:
         sip.bind(('127.0.0.1',0)); port=sip.getsockname()[1]
     with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as udp, tempfile.TemporaryDirectory(prefix='gui-ata-') as temp:
