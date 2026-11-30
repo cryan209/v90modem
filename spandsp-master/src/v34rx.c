@@ -12970,7 +12970,7 @@ float v34_rx_condition_b1_equalizer(v34_rx_state_t *s, float gain, float phase)
            E = V34_EQUALIZER_PRE_LEN + 1 + V34_EQUALIZER_POST_LEN };
     double matrix[N*N] = {0}, rhs[N] = {0}, solution[N];
     complexf_t coeff[E];
-    int pre = T/2, length = s->v90_t3_b1_symbols;
+    int pre = T/2, length = (s->b1_fit_symbols > 0)  ?  s->b1_fit_symbols  :  s->v90_t3_b1_symbols;
     double trace = 0.0;
     double rate = s->phase4_da_derot_rate*(M_PI/2147483648.0);
     if ((s->duplex && !v34_rx_b1_batch_eq_enabled(s))
@@ -12982,7 +12982,7 @@ float v34_rx_condition_b1_equalizer(v34_rx_state_t *s, float gain, float phase)
     for (int n = pre; n < length - pre; n++)
     {
         double fr[N], fi[N];
-        double a = phase - rate*(length - 1 - n);
+        double a = phase - rate*(s->v90_t3_b1_symbols - 1 - n);
         complexf_t e = s->v90_t3_b1[n];
         double yr = gain*(e.re*cos(a) - e.im*sin(a));
         double yi = gain*(e.re*sin(a) + e.im*cos(a));
@@ -13024,7 +13024,7 @@ float v34_rx_condition_b1_equalizer(v34_rx_state_t *s, float gain, float phase)
 
         for (int n = pre; n < length - pre; n++)
         {
-            double a = phase - rate*(length - 1 - n);
+            double a = phase - rate*(s->v90_t3_b1_symbols - 1 - n);
             complexf_t e = s->v90_t3_b1[n];
             double tr = gain*(e.re*cos(a) - e.im*sin(a));
             double ti = gain*(e.re*sin(a) + e.im*cos(a));
@@ -21593,16 +21593,19 @@ static bool v34_build_expected_b1(v34_rx_state_t *rx)
     return v34_build_expected_b1_tap(rx, v34_expected_b1_default_tap(rx));
 }
 
-/* Normalized correlation of the loaded B1 template against the observed
-   symbols starting at offset k, either conjugation. */
-float v34_rx_b1_score_at(const v34_rx_state_t *s, int k)
+/* Normalized correlation of the first len symbols of the loaded B1 template
+   against the observed symbols starting at offset k, either conjugation. */
+static float b1_score_prefix(const v34_rx_state_t *s, int k, int len)
 {
     complexf_t c1 = complex_setf(0.0f, 0.0f);
     complexf_t c2 = complex_setf(0.0f, 0.0f);
     float ep = 0.0f;
     float op = 0.0f;
 
-    for (int i = 0;  i < s->v90_t3_b1_symbols;  i++)
+    if (len <= 0  ||  len > s->v90_t3_b1_symbols)
+        len = s->v90_t3_b1_symbols;
+    /*endif*/
+    for (int i = 0;  i < len;  i++)
     {
         complexf_t o = s->b1_observed[k + i];
         complexf_t e = s->v90_t3_b1[i];
@@ -21619,6 +21622,81 @@ float v34_rx_b1_score_at(const v34_rx_state_t *s, int k)
         return 0.0f;
     /*endif*/
     return sqrtf(fmaxf(c1.re*c1.re + c1.im*c1.im, c2.re*c2.re + c2.im*c2.im)/(ep*op));
+}
+/*- End of function --------------------------------------------------------*/
+
+float v34_rx_b1_score_at(const v34_rx_state_t *s, int k)
+{
+    return b1_score_prefix(s, k, s->v90_t3_b1_symbols);
+}
+/*- End of function --------------------------------------------------------*/
+
+/* The leading part of B1 worth judging a template on by itself: four mapping
+   frames, when B1 is at least twice that long. */
+static int b1_prefix_len(const v34_rx_state_t *s)
+{
+    return (s->v90_t3_b1_symbols >= 64)  ?  32  :  0;
+}
+/*- End of function --------------------------------------------------------*/
+
+/* How many whole mapping frames at the start of B1, at offset k, follow the
+   loaded template: the complex gain from the first prefix symbols, then
+   forward until two symbols in a row are further than one lattice unit (half
+   the point spacing) from where the template puts them. */
+static int b1_matched_len(const v34_rx_state_t *s, int k, int prefix)
+{
+    complexf_t c1 = complex_setf(0.0f, 0.0f);
+    complexf_t c2 = complex_setf(0.0f, 0.0f);
+    float ep = 0.0f;
+    bool conj;
+    complexf_t g;
+    int misses = 0;
+    int i;
+
+    for (i = 0;  i < prefix;  i++)
+    {
+        complexf_t o = s->b1_observed[k + i];
+        complexf_t e = s->v90_t3_b1[i];
+
+        c1.re += o.re*e.re + o.im*e.im;
+        c1.im += o.im*e.re - o.re*e.im;
+        c2.re += o.re*e.re - o.im*e.im;
+        c2.im += o.im*e.re + o.re*e.im;
+        ep += e.re*e.re + e.im*e.im;
+    }
+    /*endfor*/
+    if (ep <= 0.0f)
+        return 0;
+    /*endif*/
+    conj = (c2.re*c2.re + c2.im*c2.im) > (c1.re*c1.re + c1.im*c1.im);
+    g = conj  ?  c2  :  c1;
+    g.re /= ep;
+    g.im /= ep;
+    for (i = 0;  i < s->v90_t3_b1_symbols;  i++)
+    {
+        complexf_t o = s->b1_observed[k + i];
+        complexf_t e = s->v90_t3_b1[i];
+        float ei = conj  ?  -e.im  :  e.im;
+        float dr = o.re - (g.re*e.re - g.im*ei);
+        float di = o.im - (g.re*ei + g.im*e.re);
+
+        if (dr*dr + di*di > g.re*g.re + g.im*g.im)
+        {
+            if (++misses >= 2)
+            {
+                i--;
+                break;
+            }
+            /*endif*/
+        }
+        else
+        {
+            misses = 0;
+        }
+        /*endif*/
+    }
+    /*endfor*/
+    return (i/8)*8;
 }
 /*- End of function --------------------------------------------------------*/
 
@@ -21647,7 +21725,14 @@ int v34_rx_b1_search(v34_rx_state_t *s, int search, int *offset_out,
     int prior;
     v34_state_t *model = NULL;
     v34_tx_state_t seeded;
+    int plen = b1_prefix_len(s);
+    float pbest = -1.0f;
+    int pstate = 0;
+    int poffset = 0;
+    int pswp = 0;
+    uint32_t pseed = 0;
 
+    s->b1_fit_symbols = 0;
     if (states <= 0  ||  states > 64)
         states = 1;
     /*endif*/
@@ -21710,6 +21795,21 @@ int v34_rx_b1_search(v34_rx_state_t *s, int search, int *offset_out,
                     best_swp = swp;
                 }
                 /*endif*/
+                if (plen > 0)
+                {
+                    float pscore = b1_score_prefix(s, k, plen);
+
+                    if (pscore > pbest)
+                    {
+                        pbest = pscore;
+                        pstate = st;
+                        poffset = k;
+                        pswp = swp;
+                        pseed = s->v90_t3_b1_seed;
+                    }
+                    /*endif*/
+                }
+                /*endif*/
             }
             /*endfor*/
         }
@@ -21766,6 +21866,21 @@ int v34_rx_b1_search(v34_rx_state_t *s, int search, int *offset_out,
                         carried_swp = swp;
                     }
                     /*endif*/
+                    if (plen > 0)
+                    {
+                        float pscore = b1_score_prefix(s, k, plen);
+
+                        if (pscore > pbest)
+                        {
+                            pbest = pscore;
+                            pstate = st;
+                            poffset = k;
+                            pswp = swp;
+                            pseed = s->v90_t3_b1_seed;
+                        }
+                        /*endif*/
+                    }
+                    /*endif*/
                 }
                 /*endfor*/
             }
@@ -21793,10 +21908,56 @@ int v34_rx_b1_search(v34_rx_state_t *s, int search, int *offset_out,
         /*endif*/
     }
     /*endif*/
+    /* 10.1.3.1 makes B1 one whole data frame of scrambled ones.  D-Modem's
+       dmodemd takes B1's bits from its core and fills ones only where the core
+       has none, so once its V.42 has something to send the rest of B1 is
+       data: at 3429/33600 its first 8 of 15 mapping frames matched our
+       template (and its own encoder's B1) within a lattice unit and the other
+       56 symbols were on the grid but elsewhere.  Correlated over the whole
+       frame that read 0.52-0.62 at every symbol rate from 2800 up, the
+       calibration below then fitted half a frame of the wrong sequence and
+       every data mode was white.  A template that fits B1's first four
+       mapping frames when none fits all of it is that peer: take it, and
+       calibrate on the whole frames that still follow it.  B1 keeps its
+       nominal length for the deframer, whose superframe and 8.2
+       switching-pattern phase it sets. */
+    if (best < 0.9f  &&  pbest >= 0.95f)
+    {
+        V34_RX_LOG(s->logging, SPAN_LOG_WARNING,
+                 "Rx - B1: no template fits the whole frame (best %.3f); the first "
+                 "%d symbols correlate %.3f at +%d, state %d, %s scrambler\n",
+                 best, plen, pbest, poffset, pstate,
+                 (pseed & 0x800000)  ?  "carried"  :  "reset");
+        best = pbest;
+        best_state = pstate;
+        best_offset = poffset;
+        best_swp = pswp;
+        s->v90_t3_b1_seed = pseed;
+        s->b1_fit_symbols = plen;
+    }
+    /*endif*/
     s->b1_carried_seed = 0;
     s->b1_swp_frames = best_swp;
     b1_template_skip_cma = false;
     (void) v34_build_expected_b1_tap_trellis(s, v34_expected_b1_default_tap(s), -1, best_state);
+    if (s->b1_fit_symbols > 0)
+    {
+        int fit = b1_matched_len(s, best_offset, plen);
+
+        if (fit > plen)
+            s->b1_fit_symbols = fit;
+        /*endif*/
+        if (s->b1_fit_symbols >= s->v90_t3_b1_symbols)
+            s->b1_fit_symbols = 0;
+        /*endif*/
+        best = b1_score_prefix(s, best_offset, s->b1_fit_symbols);
+        V34_RX_LOG(s->logging, SPAN_LOG_WARNING,
+                 "Rx - B1: %d of %d symbols follow the template (correlation %.3f); "
+                 "calibrating on those\n",
+                 (s->b1_fit_symbols > 0)  ?  s->b1_fit_symbols  :  s->v90_t3_b1_symbols,
+                 s->v90_t3_b1_symbols, best);
+    }
+    /*endif*/
     /* 10.1.3.1 requires a zero-state B1 at the final data-frame epoch.
        A nonzero-state template match recovers the constellation, but does
        not establish that epoch. A captured peer needs its V0 input phase
@@ -22063,6 +22224,7 @@ static int begin_rx_data(v34_state_t *s, bool report_e)
     s->rx.mp_seen = 2;
     s->rx.b1_acquisition_active = false;
     s->rx.b1_observed_symbols = 0;
+    s->rx.b1_fit_symbols = 0;
     s->rx.b1_corr_valid = false;
     s->rx.b1_fit_snr_db = -1.0f;
     if (s->rx.v90_t3_prepared)

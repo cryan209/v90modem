@@ -14,9 +14,6 @@ Rows (--row):
                    escape to V.34 (8.3) and reach V.34 data mode
   our-escape       we abandon V.91 start-up (V91_TEST_ESCAPE_AFTER_MS);
                    both escape to V.34 (8.3) and reach V.34 data mode
-                   (the escape rows report their lines but are not graded on
-                   them: plain V.34 against D-Modem's pump loses data with no
-                   V.91 in the call at all -- see the v34 row)
   transparent      we request transparent mode (INFO bit 40); D-Modem
                    never grants it, so the call goes on at a PCM rate (8.7)
   transparent-cd   the same with bit 41: the call ends with no data mode
@@ -189,8 +186,7 @@ def main() -> int:
         log = ourtext()
         datas = re.findall(r"V91 enter DATA: rate=(\d+)", log)
         checks = {}
-        if row not in ("peer-escape", "our-escape"):
-            checks["lines"] = n1 == args.lines and n2 == args.lines
+        checks["lines"] = n1 == args.lines and n2 == args.lines
         if row == "peer-retrain":
             checks["we answered its retrain"] = len(datas) >= 2
         elif row == "our-retrain":

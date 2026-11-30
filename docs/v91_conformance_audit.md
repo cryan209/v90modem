@@ -634,7 +634,9 @@ Matrix after the fixes, two rounds, every row 2/2:
 | we request transparent mode | D-Modem never grants it (its 16-bit audio merges +0 and -0), so the call goes on at 52000/62666 |
 | the same with bit 41 | no data mode. D-Modem hangs up when it reads our INFO, not by CP drn = 0 (8.6); either is accepted |
 
-The escape rows are graded on reaching V.34 data mode, not on the data. Plain
-V.34 against D-Modem's pump loses data with no V.91 in the call: the `v34`
-row (D-Modem `AT+MS=V34`) gets 15/20 lines from D-Modem and 0/20 to it. That
-is a V.34 problem, outside this audit.
+The escape rows were first graded only on reaching V.34 data mode, because
+plain V.34 against D-Modem's pump lost data with no V.91 in the call. The
+cause was our B1 calibration: D-Modem's B1 turns to data after 8 mapping
+frames (`dmodem_interop.md`, 1 December). Since that fix, the escape rows and
+the `v34` row carry 20/20 lines each way at 33600, and every row is graded on
+its lines.

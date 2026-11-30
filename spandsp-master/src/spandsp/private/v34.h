@@ -2163,6 +2163,9 @@ typedef struct
     float b1_fit_snr_db;
     int b1_observed_symbols;
     complexf_t b1_observed[V34_V90_T3_B1_MAX_SYMBOLS];
+    /* Leading B1 symbols that carry the known sequence, whole mapping
+       frames; 0 = all of them (v34_rx_b1_search()). */
+    int b1_fit_symbols;
 
     /*! \brief Parameters for the current bit rate and baud rate */
     v34_parameters_t parms;

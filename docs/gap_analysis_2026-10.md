@@ -79,9 +79,9 @@ That is the vendors' real code, not their chips on a real line.
   (`tools/soak/dmodem_v91_call.py`, 2/2 each). Four of our defects were
   fixed to get there. (The V.91 loopback pair's random failures were its
   answerer advertising the WireGuard address; it binds 127.0.0.1 now.)
-  **Open:** plain V.34 against D-Modem's own pump. Its receiver reads our
-  V.34 data at MSE 0.08-0.10 (0.00015 on our MP/E). It asks us for a
-  64-state trellis, which we have never transmitted to anyone else.
+  Plain V.34 against D-Modem's own pump now passes too (33600 both ways,
+  LAPM, 2/2). Its B1 turns to data after 8 mapping frames, and we were
+  calibrating on the whole frame; see `dmodem_interop.md`, 1 December.
 - Our analogue role still does not answer V.92 retrains.
 
 ## Refresh, 18 November 2026

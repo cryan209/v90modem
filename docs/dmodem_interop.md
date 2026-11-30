@@ -67,6 +67,80 @@ Our side needs these settings to do V.92 PCM upstream:
 The failing rows and a SmartLink control gave the same verdicts unpaced (the
 default) and with `MODEM_REALTIME=1`; the passing rows were run paced.
 
+## D-Modem's own V.34 pump: its B1 turns to data part way (2026-12-01)
+
+This is `dmodemd`'s own V.34 (no vendor emulation) calling our answerer, using
+the `v34` row of `tools/soak/dmodem_v91_call.py` (D-Modem `AT+MS=V34`).
+Before the fix, every call went down the symbol rates by B1 retrains:
+
+- At 3429 our B1 correlated at 0.52–0.62.
+- At 3200, 3000 and 2800 it read about −11 dB.
+- At 2743 one B1 correlated 1.000.
+
+With the retrains disabled (`ME_V34_RETRAIN_ON_LOSS=0`), 3429/33600 showed the
+problem was ours alone:
+
+- D-Modem decoded our data with no errors: 20/20 lines.
+- We read D-Modem's data at 0.67 from the grid (white) after a 36.9 dB
+  Phase 4 TRN.
+
+The call is deterministic: the same seed and the same 0.622 on every run, live
+and in `v90_engine_replay --sync`. Two checks found the cause:
+
+1. **Our template is right.** We built B1 from the same carried scrambler
+   state (D-Modem doesn't reset its scrambler before B1 either; see the ESS
+   section) with D-Modem's own `V34DataTx`. All 120 symbols are identical to
+   our template.
+2. **D-Modem's transmitted B1 is not all ones.** The received B1 follows that
+   template to within 1.2 lattice units for exactly 64 symbols (8 of the 15
+   mapping frames). After that it is still on the odd grid and inside the
+   constellation, but at other points.
+
+So D-Modem's B1 is data from mapping frame 9 on. `V34DataTx` takes its bits
+from the core (`CoreBits::get`), which fills ones only where the core has
+none. Once its V.42 has an ODP queued, B1 carries it.
+
+V.34 10.1.3.1 makes B1 "one data frame of scrambled ones". Correlated over the
+whole frame, half a frame of the wrong sequence:
+
+- gave the 0.52–0.62 score;
+- made our calibration fit the gain, phase, residual carrier and the B1 taps
+  to the wrong sequence;
+- turned every data mode white.
+
+2743/24000 worked only because that one B1 went out before D-Modem's core had
+anything to send.
+
+**Fix.** `v34_rx_b1_search()` also scores every candidate on B1's first four
+mapping frames. When no template reaches 0.9 over the whole frame but one
+reaches 0.95 over that prefix, it takes that one and measures how many whole
+mapping frames still follow it. The calibration (`v34rx_data.c`) and
+`v34_rx_condition_b1_equalizer()` then fit over those frames only. Their phase
+is still referred to B1's last symbol, and B1 keeps its nominal length for the
+deframer's superframe and 8.2 switching-pattern phase.
+
+| Run | Our B1 | Data / result |
+|---|---|---|
+| Replay, before the fix | 0.622 | 0.67 from the grid |
+| Replay, after the fix | "64 of 120 symbols follow the template (correlation 1.000)" | 0.15–0.23 from the grid at 33600, B1 36.5 dB |
+| Live `v34` row, 2/2 | — | 33600 both ways, LAPM, 20/20 lines each way, no retrain |
+| Live `peer-escape` and `our-escape` (the V.91 escape rows) | — | 20/20 each way at 33600; before the fix, 0/20 one way |
+
+The same calls showed one more defect of ours. The 11.6 fall-back read the
+data-SNR table's "not calibrated" value, 99 dB, as a threshold. That table has
+no rows for 2743 and 2800 baud, so every data mode at those rates
+renegotiated down one step after 2 s: 36.1 dB at 24000, 0.08 from the grid.
+The fall-back now skips 99, as the V.90 check always did. The B1 fall-forward
+no longer opens at a symbol rate the table doesn't cover, since nothing there
+could confirm it.
+
+**Still open.** When the B1 check retrains because B1 did not correlate, V.42
+detection may already have ended in the +ES V.14 fallback over the
+undecodable data. The retrain then resumes that V.14 link without
+re-detecting. The existing re-detect path (`g_data_link_redetect`) restarts
+the data stack and would report CONNECT a second time, so it does not apply
+as it stands.
+
 ## Optional 3429-baud upstream, opt-in (2026-11-29)
 
 `ME_V90_UPSTREAM_3429=1` turns on V.90 6.2's optional 3429-symbol/s upstream.

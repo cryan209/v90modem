@@ -428,6 +428,7 @@ void v34_rx_data_symbol(v34_rx_state_t *s, const complexf_t *sym)
                 /* Residual carrier advance per symbol that DATA will be
                    de-rotated by, 0 when none was accepted. */
                 float b1_dphi = 0.0f;
+                int fit_n;
 
                 search = s->b1_search_len;
                 if (search > 0)
@@ -513,7 +514,11 @@ void v34_rx_data_symbol(v34_rx_state_t *s, const complexf_t *sym)
                              b1_offset, b1_state, best, at_zero);
                 }
                 /*endif*/
-                for (int i = 0; i < s->v90_t3_b1_symbols; i++)
+                /* The leading B1 symbols that carry the known sequence: all
+                   of them unless the search found a peer whose B1 turns to
+                   data part way (v34_rx_b1_search()). */
+                fit_n = (s->b1_fit_symbols > 0)  ?  s->b1_fit_symbols  :  s->v90_t3_b1_symbols;
+                for (int i = 0; i < fit_n; i++)
                 {
                     complexf_t o = s->b1_observed[i];
                     complexf_t e = s->v90_t3_b1[i];
@@ -563,9 +568,9 @@ void v34_rx_data_symbol(v34_rx_state_t *s, const complexf_t *sym)
                        it never averages the noise down before taking an angle. */
                     complexf_t c0 = complex_setf(0.0f, 0.0f);
                     complexf_t c1 = complex_setf(0.0f, 0.0f);
-                    int half = s->v90_t3_b1_symbols/2;
+                    int half = fit_n/2;
 
-                    for (int i = 0; i < s->v90_t3_b1_symbols; i++)
+                    for (int i = 0; i < 2*half; i++)
                     {
                         complexf_t o = s->b1_observed[i];
                         complexf_t e = s->v90_t3_b1[i];
@@ -601,7 +606,8 @@ void v34_rx_data_symbol(v34_rx_state_t *s, const complexf_t *sym)
                             || v34_rx_b1_supervised_eq_enabled())
                         {
                             phase += dphi
-                                   *(float) (s->v90_t3_b1_symbols - 1)/2.0f;
+                                   *((float) (s->v90_t3_b1_symbols - 1)
+                                     - (float) (fit_n - 1)/2.0f);
                         }
                         /*endif*/
 
@@ -769,11 +775,11 @@ void v34_rx_data_symbol(v34_rx_state_t *s, const complexf_t *sym)
                 if (!b1_fallback  &&  b1_dphi != 0.0f
                     &&  expected_power > 0.0f  &&  observed_power > 0.0f)
                 {
-                    float centre = (float) (s->v90_t3_b1_symbols - 1)/2.0f;
+                    float centre = (float) (fit_n - 1)/2.0f;
                     float dr = 0.0f;
                     float di = 0.0f;
 
-                    for (int i = 0;  i < s->v90_t3_b1_symbols;  i++)
+                    for (int i = 0;  i < fit_n;  i++)
                     {
                         complexf_t o = s->b1_observed[i];
                         complexf_t e = s->v90_t3_b1[i];

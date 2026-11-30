@@ -7981,6 +7981,10 @@ static bool v34_b1_rate_check_locked(void)
 
         if (top > 0 && up > top)
             up = top;
+        /* A symbol rate the data-mode table does not cover cannot confirm a
+           fall-forward (its threshold reads 99 dB), so do not open one. */
+        if (top <= 0)
+            up = 0;
         /* Not to 33600 (V.34 Table 2, 3429 baud only) on one B1.  Its refit
            threshold (36.3 dB) is within about a dB of this receiver's own
            saturation (about 37 dB), where one 120-symbol B1 cannot tell the
@@ -8348,7 +8352,13 @@ static bool v34_fall_forward_check_locked(void)
         const char *fbm = getenv("ME_V34_FALL_BACK_MARGIN_DB");
         float fb_margin = (fbm && *fbm) ? (float) atof(fbm) : 1.0f;
 
-        if (need > 0.0f && snr < need - fb_margin && cur > 1) {
+        /* 99 dB is "no threshold measured": v34_data_snr_need_db has no
+           row for 2743 or 2800 baud, so there the data mode has no verdict
+           on its rate.  Read as a threshold it renegotiated every 2743-baud
+           data mode down one step 2 s in, at 36.1 dB and 0.08 from the grid
+           (D-Modem, plain V.34, 2026-12-01); the V.90 check below has always
+           excluded it. */
+        if (need > 0.0f && need < 99.0f && snr < need - fb_margin && cur > 1) {
             if (g_v34_fb_low_since_ms == 0) {
                 g_v34_fb_low_since_ms = now;
             } else if (now - g_v34_fb_low_since_ms
