@@ -821,6 +821,59 @@ before f07cb576. Agere: V.90 at CONNECT 4/4 in both arms. 3429 reached 33600
 up once on the first attempt, but one call fell to V.34 in data. The code
 default stays off.
 
+## Phase 2: the V.34 answer modem's L2 ends at Tone B (2026-11-30)
+
+Live, the Broadcom sometimes came up at V.34 without error control. Two
+patterns held, live and offline:
+- Every failing call had a Phase 3 retrain.
+- Every failing call had the Broadcom's MP asking a2c=26400 or lower.
+
+On those calls the Broadcom resent its XID eight times and renegotiated
+(§11.6): it could not decode our data.
+
+The cause was in Phase 2. With flow logging, the Broadcom's INFO1c to us
+projected 9600 bit/s at 3200 baud (7200-12000 at every baud) on a clean
+digital path. It asked for 3 dB of power reduction and pre-emphasis 3, and
+retrained in our Phase 3 TRN on 32/32 offline calls. Against D-Modem's own
+answer modem (`half_open8`), on the same harness and path, it projects 28800
+(33600 at 3429) and never retrains (6/6).
+
+A line recording (`WAV=`) showed the difference. Our probe itself is clean:
+- tones flat to ±0.2 dB;
+- 56.6 dB tone to off-tone, against open8's 49.7;
+- spec phases.
+
+But we sent only 400 ms of L2 (`l2_cycles()` = 20). We then held Tone A
+until Tone B (`post_l2_wait_tone_b_init()`), and the Broadcom raised Tone B
+after about 530 ms of L2. So the tail of its L2 measurement was Tone A.
+§11.2.1.2.6 sends Tone A "when Tone B is detected and the answer modem has
+received the local echo of L2 for a period of time not to exceed 550 ms plus
+a round trip delay": until then the signal is L2. open8 sends 540 ms of it.
+
+Ruled out on the way, each by offline A/B:
+- **Phase 2 level.** The engine sets -10 dBm0 against the -14 nominal of
+  §10.1.2. At -14 the projection stays 9600 and outcomes get worse.
+- **Pre-emphasis.** Our filters match Table 3. Forcing index 0 still
+  retrains 7/8.
+- **Reversal timing.** 43 ms after the Tone B reversal, against open8's 78.
+
+Fix (`v34tx.c`, `v34_answer_l2_hold()`): for the plain V.34 answer modem, 400
+ms of L2 is now the minimum, and L2 continues until Tone B or 550 ms plus a
+round trip. The detector's flag is cleared at L1 (§11.2.1.2.5), so only a
+fresh Tone B ends it. V.90, K56flex and half-duplex are unchanged.
+`ME_V34_L2_UNTIL_TONE_B=0` restores the old behaviour.
+
+Results on CT 128:
+- **Broadcom, digital path:** projects 31200 at 3200 with pre-emphasis 7.
+  Phase 3 retrains fall from 32/32 to 1/12, and 12/12 connect at a2c=31200
+  with LAPM.
+- **Matrix rows (`NET_LOOP=0.45`), A/B ×3:** Agere V.34 a2c 33600 ×3 against
+  19200-26400. Broadcom never retrains, settling at a2c 26400. Without the
+  hold it retrains every call (about 8 s) and reaches 31200 on the second
+  training.
+- **Full matrix:** 33/33. The HSF V.92 row failed once and passed 3/3 on
+  re-run; it does not take this path.
+
 ## Full matrix run, live rows included (2026-11-27, d91b4de3)
 
 `LIVE=1 SIP_V90MODEM=<checkout>/sip_v90_modem tools/dmodem_matrix.sh` on CT

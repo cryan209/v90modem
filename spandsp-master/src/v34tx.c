@@ -5475,6 +5475,53 @@ static int l2_cycles(const v34_state_t *s)
 }
 /*- End of function --------------------------------------------------------*/
 
+/* Plain V.34 answer modem: L2 held past its minimum until Tone B (11.2.1.2.6).
+   ME_V34_L2_UNTIL_TONE_B=0 restores the fixed 400 ms of L2 and the Tone A
+   wait after it. */
+static bool v34_answer_l2_hold_enabled(void)
+{
+    static int cached = -1;
+
+    if (cached < 0)
+    {
+        const char *value = getenv("ME_V34_L2_UNTIL_TONE_B");
+
+        cached = !(value  &&  value[0] == '0'  &&  value[1] == '\0');
+    }
+    /*endif*/
+    return cached != 0;
+}
+/*- End of function --------------------------------------------------------*/
+
+/* V.34 11.2.1.2.6: the answer modem sends Tone A, and the reversal after it,
+   "when Tone B is detected and the answer modem has received the local echo
+   of L2 for a period of time not to exceed 550 ms plus a round trip delay".
+   Until then the signal on the line is L2.  The call modem measures L2 and
+   raises Tone B only after it has (11.2.1.1.5), so filling the gap with Tone
+   A puts Tone A inside its measurement.  A Broadcom soft modem measures about
+   530 ms of L2: against our 400 ms and Tone A it projected 9600 bit/s at 3200
+   baud on a clean digital path (28800 against D-Modem's own answerer), asked
+   for 3 dB of power reduction and pre-emphasis 3, and retrained in Phase 3;
+   when it did not, it could not decode our data at the rate its MP asked for.
+   True while L2 should go on: Tone B not yet seen, and under the ceiling. */
+static bool v34_answer_l2_hold(const v34_state_t *s)
+{
+    int rtd_samples;
+    int max_cycles;
+
+    if (!s->tx.duplex  ||  s->tx.calling_party  ||  s->tx.v90_mode  ||  s->rx.k56_phase2
+        ||  !v34_answer_l2_hold_enabled())
+        return false;
+    /*endif*/
+    if (s->rx.tone_b_present)
+        return false;
+    /*endif*/
+    rtd_samples = (s->rx.round_trip_delay_estimate > 0)  ?  s->rx.round_trip_delay_estimate  :  0;
+    max_cycles = (550*(SAMPLE_RATE/1000) + rtd_samples)/LINE_PROBE_SAMPLES;
+    return s->tx.line_probe_cycles - 8 < max_cycles;
+}
+/*- End of function --------------------------------------------------------*/
+
 static int tx_l1_l2(v34_state_t *s, int16_t amp[], int max_len)
 {
     int sample;
@@ -5502,9 +5549,18 @@ static int tx_l1_l2(v34_state_t *s, int16_t amp[], int max_len)
                    stage -- see the note in l1_l2_signal_init(). */
                 s->tx.line_probe_scaling *= 0.5f;
             }
-            else if (s->tx.line_probe_cycles == 8 + l2_cycles(s))
+            else if (s->tx.line_probe_cycles >= 8 + l2_cycles(s)
+                     &&  !v34_answer_l2_hold(s))
             {
                 /* End of line probe sequence */
+                if (s->tx.line_probe_cycles > 8 + l2_cycles(s))
+                {
+                    V34_TX_LOG(&s->logging, SPAN_LOG_FLOW,
+                             "Tx - L2 held %d ms until Tone B (%s; 11.2.1.2.6)\n",
+                             (s->tx.line_probe_cycles - 8)*LINE_PROBE_SAMPLES/(SAMPLE_RATE/1000),
+                             s->rx.tone_b_present  ?  "Tone B detected"  :  "550 ms + round trip ceiling");
+                }
+                /*endif*/
                 if (s->tx.duplex)
                 {
                     if (s->tx.calling_party  &&  s->tx.v90_mode)
