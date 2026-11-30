@@ -6655,9 +6655,34 @@ bool v90_set_v92_suvu(v90_state_t *s, bool acknowledge)
         return false;
     v92_check_cpd_retry(s, acknowledge);
     s->v92_suvu_received = true;
-    if (acknowledge)
+    if (acknowledge) {
         s->v92_remote_ack_received = true;
+        /* 9.6.1.1.3 repeats CPd only while no CPu/SUVu has carried the
+         * acknowledgement; once one has, 9.6.1.1.2 goes back to SUVd until a
+         * CPu arrives.  Holding the repeat until the exchange was
+         * acknowledged both ways sent the Intel 537EP, which acknowledges
+         * our CPd but sends no CPu (D-Modem rig, 2026-11-30), CPd after CPd;
+         * it retrained within ~130 ms and fell back to plain V.34.  Given
+         * SUVd it waits and retrains to V.90, as against D-Modem's own
+         * modem.  A CPu still needs our acknowledged CPd (v90_set_v92_cpu()
+         * sets the retry), and a cleardown keeps its own. */
+        if (!s->v92_cpu_received && !s->v92_cleardown && !s->v92_peer_cleardown)
+            s->v92_cpd_retry = s->v92_cpd_repeat = false;
+    }
     return true;
+}
+
+bool v90_v92_acked_without_cpu(const v90_state_t *s)
+{
+    return s
+        && s->v92_native_cpu_rx
+        && (s->tx_phase == V90_TX_SUVD || s->tx_phase == V90_TX_CP)
+        && s->v92_cpd_end != 0
+        && s->v92_remote_ack_received
+        && !s->v92_cpu_received
+        && !s->v92_rn_await_sigma
+        && !s->v92_cleardown
+        && !s->v92_peer_cleardown;
 }
 
 bool v90_set_v92_cpu(v90_state_t *s, const vpcm_cp_frame_t *cpu)

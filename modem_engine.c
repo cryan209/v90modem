@@ -8777,6 +8777,22 @@ static bool v92_b1u_deadline_expired_locked(void)
  * already proved unusable on this line.  Per call. */
 static bool g_v92_cpd_undesignable = false;
 
+/* Set when the analogue modem acknowledged our CPd but sent no CPu (see
+ * V92_CPU_AFTER_ACK_MS): the retrain withdraws the PCM upstream offer, as
+ * D-Modem's own modem does ("no PCM upstream offer from now on").  Per call. */
+static bool g_v92_cpu_refused = false;
+static uint64_t g_v92_cpu_wait_from_samples = 0;
+
+/* V.92 9.6.2.1.2: the analogue modem sends a CPu on our first SUVd, before
+ * our CPd, and repeats it (9.6.2.1.3) until we acknowledge it.  One that has
+ * acknowledged our CPd (SUVu') with no CPu in sight will not complete Phase 4:
+ * the Intel 537EP does exactly this against us and against D-Modem's modem
+ * (D-Modem rig, 2026-11-30), then retrains after ~8 s.  This long after the
+ * acknowledgement -- several 100 ms + RTD CPu repeat intervals -- we retrain
+ * ourselves (9.6.1.2 allows it at any time) without the PCM upstream offer,
+ * and it comes back as V.90. */
+#define V92_CPU_AFTER_ACK_MS 1000
+
 /* V.92 9.6.1.1.2: we answer each SUVu/CPu with one CPd, designed on the
  * analogue modem's TRN2u.  A TRN2u too noisy to carry any upstream level set
  * (HSF V.92 on the D-Modem rig at our -6 dBm0 ceiling: sigma 600-860 DS0,
@@ -8804,6 +8820,29 @@ static bool v92_cpd_deadline_expired_locked(void)
 
     if (deadline_ms < 0)
         deadline_ms = parse_env_int("ME_V92_CPD_DEADLINE_MS", 5000);
+    if (deadline_ms > 0 && g_v90 && v90_v92_acked_without_cpu(g_v90)) {
+        g_v92_cpd_wait_from_samples = 0;
+        if (g_v92_cpu_wait_from_samples == 0) {
+            g_v92_cpu_wait_from_samples = g_rx_audio_samples ? g_rx_audio_samples : 1;
+            return false;
+        }
+        rtd = g_v34 ? v34_get_round_trip_delay_samples(g_v34) : 0;
+        limit = (uint64_t)V92_CPU_AFTER_ACK_MS*8 + 5*(uint64_t)(rtd > 0 ? rtd : 0);
+        if (g_rx_audio_samples - g_v92_cpu_wait_from_samples < limit)
+            return false;
+        g_v92_cpu_wait_from_samples = 0;
+        if (g_v90_abandon_retrains >= ME_V90_MAX_ABANDON_RETRAINS)
+            return false;
+        g_v90_abandon_retrains++;
+        g_v92_cpu_refused = true;
+        ME_LOG("[ME] V.92 9.6.2.1.2: our CPd acknowledged but no CPu %d ms on "
+               "(+5 x %d ms round trip); initiating a §9.5.1.1 retrain "
+               "without the PCM upstream (%d of %d)\n", V92_CPU_AFTER_ACK_MS,
+               rtd/8, g_v90_abandon_retrains, ME_V90_MAX_ABANDON_RETRAINS);
+        trace_phase("V92 no CPu after CPd ack -> retrain");
+        return true;
+    }
+    g_v92_cpu_wait_from_samples = 0;
     if (deadline_ms <= 0 || !g_v90
         || !(v90_v92_awaiting_cpd_design(g_v90) || v90_v92_awaiting_cpd_ack(g_v90))) {
         g_v92_cpd_wait_from_samples = 0;
@@ -10815,6 +10854,8 @@ static void cleanup_v34_v90_training_locked(void)
     g_v90_abandon_retrains = 0;
     g_v92_cpd_wait_from_samples = 0;
     g_v92_cpd_undesignable = false;
+    g_v92_cpu_wait_from_samples = 0;
+    g_v92_cpu_refused = false;
     g_v34_call_baud_cap = 0;
     g_v34_rx_rate_backoff_n = 0;
     g_data_link_redetect = false;
@@ -11393,6 +11434,13 @@ static bool restart_v90_phase2_locked(const char *reason)
         ME_LOG("[ME] V.92: no CPd could be designed from TRN2u; withdrawing "
                "the PCM upstream offer (INFO1d bit 70) for this call\n");
         trace_phase("V92 PCM upstream offer withdrawn: no CPd designable");
+    }
+    if (g_v92_cpu_refused && !g_v92_pcm_upstream_withdrawn
+        && g_v92_info0_mutual && v92_pcm_upstream_advertised()) {
+        g_v92_pcm_upstream_withdrawn = true;
+        ME_LOG("[ME] V.92: the analogue modem acknowledged our CPd without a "
+               "CPu; withdrawing the PCM upstream offer (INFO1d bit 70) for this call\n");
+        trace_phase("V92 PCM upstream offer withdrawn: no CPu");
     }
     g_v92_retrain_pending_data = true;
     v34_set_v92_pcm_upstream_capability(g_v34,
@@ -23826,6 +23874,11 @@ static void v92_retrain_watch_locked(const uint8_t *codewords, int count)
                "(rx octet %llu); responding to the analogue modem's retrain\n",
                (unsigned long long)(g_g711_rx_octets + (uint64_t)off));
         trace_phase("V92 Tone A retrain detected");
+        /* The analogue modem gave up on a Phase 4 it had acknowledged our
+         * CPd in without sending a CPu (see V92_CPU_AFTER_ACK_MS): another
+         * PCM-upstream offer would fail the same way. */
+        if (v90_v92_acked_without_cpu(g_v90))
+            g_v92_cpu_refused = true;
         if (restart_v90_phase2_locked("V.92 9.7.1.2: peer retrain (Tone A)")) {
             g_v92_info0_local_advertised = local;
             g_v92_info0_peer_capable = capable;

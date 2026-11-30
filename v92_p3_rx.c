@@ -1145,18 +1145,36 @@ bool v92_p3_rx_feed(v92_p3_rx_t *rx, uint8_t codeword, int sample_index)
              * 2026-11-26).  Take Ru2 on whichever hypothesis has run longest
              * since MD ended, and the uR that follows from it. */
             int min_run = rx->p6_soft_mode ? RU2_LOCK_MIN_SOFT : P6_LOCK_MIN_SOFT;
-            int best_h = rx->ru_hyp;
+            int best_h = -1;
             int run = 0;
 
+            /* The soft run forgives up to P6_SOFT_GLITCH_MAX misses in a row
+             * and forgets them on the next hit, so a hypothesis one or two
+             * symbols off Ru's {+,+,+,-,-,-} (8.5.5) -- 4 of every 6 symbols
+             * right -- never breaks and ties with the true phase once all
+             * are clamped to the time since MD.  Picking among them by soft
+             * run took the Intel's Ru2 two symbols late (D-Modem rig,
+             * 2026-11-30): the Ru2-to-uR edge was then seen 37 samples late,
+             * after the 24T uR had ended, and Phase 3 re-hunted until the
+             * Intel retrained.  The soft run stays the lock gate; among the
+             * hypotheses that pass it, the exact run decides, since a wrong
+             * phase cannot hold one longer than 4 symbols. */
             for (int h = 0; h < 12; h++) {
-                if (rx->p6_hyp_soft_run[h] > rx->p6_hyp_soft_run[best_h])
+                int soft = rx->p6_hyp_soft_run[h];
+
+                /* Do not backdate Ru2 into MD using a run accumulated there. */
+                if (soft > elapsed - rx->md_symbols)
+                    soft = elapsed - rx->md_symbols;
+                if (soft < min_run)
+                    continue;
+                if (best_h < 0
+                    || rx->p6_hyp_run[h] > rx->p6_hyp_run[best_h]
+                    || (rx->p6_hyp_run[h] == rx->p6_hyp_run[best_h] && soft > run)) {
                     best_h = h;
+                    run = soft;
+                }
             }
-            run = rx->p6_hyp_soft_run[best_h];
-            /* Do not backdate Ru2 into MD using a run accumulated there. */
-            if (run > elapsed - rx->md_symbols)
-                run = elapsed - rx->md_symbols;
-            if (run >= min_run) {
+            if (best_h >= 0) {
                 if (best_h != rx->ru_hyp && p3rx_debug_enabled()) {
                     fprintf(stderr,
                             "[P3RX] sample=%d ru2 on hyp=%d (ru1 was hyp=%d)\n",

@@ -874,6 +874,54 @@ Results on CT 128:
 - **Full matrix:** 33/33. The HSF V.92 row failed once and passed 3/3 on
   re-run; it does not take this path.
 
+## Intel V.92: our Ru2 phase pick, and CPd repeats after its SUVu' (2026-11-30)
+
+`intel_v92_ulaw` connects V.90 at 52000/31200, 3 of 3, in 36.6 s. It used to
+reach V.90 at 26.5 s, but only because of a bug of ours that ended its first
+attempt early. With that bug fixed, the Intel fell back to plain V.34 31200
+(28.6 s) in 3 of 3, until the Phase 4 fix below.
+
+**Our Phase 3 receiver took the Intel's Ru2 two symbols late.** Ru is
+{+,+,+,−,−,−} (8.5.5). A hypothesis one or two symbols off it is right on 4 of
+every 6 symbols, so the soft run, which forgives up to 4 misses in a row, never
+breaks it. Once every soft run is clamped to the time since MD, those
+hypotheses tie with the true phase. The first winner by soft run was 2 symbols
+late. The Ru2-to-uR edge was then seen 37 samples late, after the 24T uR had
+ended, and Phase 3 re-hunted (`ur_mismatch`) until the Intel retrained. Now
+the soft run only gates Ru2. Among the hypotheses that pass it, the exact run
+decides, since a wrong phase can't hold one longer than 4 symbols.
+`v92_p3_rx_line_test` passes. Against the Intel, TRN1u aligns at score 1.000
+with 100% equalised agreement, and Ja decodes once it is complete.
+
+**The Intel acknowledges our CPd and never sends a CPu.** It sends SUVu, takes
+our CPd, then sends SUVu' (ack bit 33 set). No CP-family frame ever reaches
+our frame sync (`V92_CP_RX_DEBUG`, plus a temporary log of the early rejects).
+It does the same against D-Modem's `half_open8` (SUVu' at symbol 53533, then
+Tone A about 8.7 s later). D-Modem then says "no PCM upstream offer from now
+on", and the Intel's retrain picks V.90 (53333/31200, 44.5 s). That is the
+"no CPu" in the tables above. 9.6.2.1.2 says the analogue modem sends a CPu on
+our first SUVd, so this is the Intel's gap. Two things in our handling of it
+were ours:
+
+- **We repeated CPd after it was acknowledged.** 9.6.1.1.3 repeats CPd only
+  while no CPu/SUVu carries the acknowledgement. Our repeat flag held until
+  the exchange was acknowledged both ways, which can't happen without a CPu.
+  So we sent CPd after CPd, four of them back to back at the end. The Intel
+  retrained within about 130 ms and asked for plain V.34 (INFO1a U_INFO 13,
+  codes 4/4), even with INFO1d bit 70 withdrawn. Now an SUVu' with no CPu
+  clears the repeat and we go back to SUVd (9.6.1.1.2). The Intel then waits
+  and retrains into V.90 (52000, 44.5 s, 3 of 3).
+- **We waited for the Intel's own timeout.** A peer that has acknowledged our
+  CPd with no CPu won't finish Phase 4. One second plus 5 round trips after
+  the SUVu' (several 9.6.2.1.3 CPu repeat intervals), we retrain ourselves
+  (9.6.1.2) with the PCM upstream offer withdrawn for the call, as D-Modem
+  does. The same withdrawal applies if the peer's Tone A comes first. This
+  brought it to 36.6 s. ESS's missed-CPd retrain (no SUVu', no ack) is not
+  this case, and it keeps its PCM-upstream retry.
+
+Full matrix with both changes: every row passes, and every V.92 row reaches
+the same rates as before.
+
 ## ESS calling us at V.34: retrains around 31200 (2026-11-30, open)
 
 The ESS (`half_ess`) calls us in plain V.34 with the v90ras environment
@@ -976,7 +1024,7 @@ STREAM=10, one call per row:
 | SmartLink | V.90 | Pass. 56000 / 31200 |
 | PCTel | V.90 | Pass. 52000 / 31200 |
 | SM56 | V.90 | Pass. 46666-50666 / 31200, LAPM + V.42bis. 10 of 11 over NET_DELAY 1-11 ms, with or without the L2 hold (below); the one failing delay differs per build and retrains after B1d, so a single matrix run can show it |
-| Intel 537EP | V.92 offer | Pass. It has no CPu, so V.90 at 52000 / 31200 (as D-Modem says) |
+| Intel 537EP | V.92 offer | Pass. It acknowledges our CPd without sending a CPu, so it ends on V.90 at 52000 / 31200, as against D-Modem. Since 2026-11-30 we retrain 1 s after its SUVu' with PCM upstream withdrawn ("Intel V.92" above) |
 | Intel 537EP | V.90 | Pass. 52000 / 31200 |
 | ESS | V.92 PCM up, μ-law | Pass, 8 of 8, 37333 up, B1u locked first time since the Phase 3 retime (`docs/v92_pcm_upstream_findings.md`, "ESS μ-law's first B1u miss"). Before: 29333-30666 on the retrain's unprecoded CPd, then 37333 with the first B1u missing in 2 of 3. In about 6 of 40 calls ESS misses our first CPd and sends Tone A (0 of 48 against `half_open8`). The retrain usually recovers it; one call took two retrains and then a plain V.34 CONNECT at a negative SNR (`docs/v92_pcm_upstream_findings.md`, "The 90 s ESS μ-law call") |
 | ESS | V.92 PCM up, A-law | Pass, 8 of 8 (and 3 of 3 before the retime), B1u locked at 37333 first time, 48000-52000 down. Before: about 30000 up and 3 of 6 calls. Our Jp had always asked for no Su extension, so the network A/D sampled ESS's pulse half a symbol off its peak (`docs/v92_pcm_upstream_findings.md`, "The receiver gap was the A/D's sampling phase"). ESS renegotiates 1-3 times a call, as it does against D-Modem's own modem. In about 1 call in 8, ESS's own transmit clock slews about −180 ppm through its first TRN1u. That also happens against `half_open8` at some line delays. Our receiver tracks it, and those calls lock B1u as usual. Until our data-mode frequency correction, a renegotiation's TRN2u came out at up to 153 DS0 and could cost a call its upstream. Now it is 57-61, the same as startup (`docs/v92_pcm_upstream_findings.md`, "A renegotiation's TRN2u was our held frequency walking") |

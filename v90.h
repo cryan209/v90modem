@@ -528,6 +528,10 @@ bool v90_v92_awaiting_cpd_design(const v90_state_t *s);
 /* V.92 Phase 4: our CPd is out and the analogue modem has not acknowledged
  * it (9.6.1.1.3/9.6.1.1.4) -- the wait the CPd deadline also bounds. */
 bool v90_v92_awaiting_cpd_ack(const v90_state_t *s);
+/* V.92 Phase 4: the analogue modem has acknowledged our CPd (SUVu') but no
+ * CPu has arrived, which 9.6.2.1.2 sends on our first SUVd -- so Phase 4
+ * cannot complete. */
+bool v90_v92_acked_without_cpu(const v90_state_t *s);
 
 /* V.92 9.8 (Table 24): a CPus received during rate renegotiation (the
  * downstream modulation is unchanged). */
