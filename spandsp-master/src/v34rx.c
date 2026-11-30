@@ -19388,6 +19388,24 @@ static void v34_rx_arm_v0_acquisition(v34_rx_state_t *s)
 }
 /*- End of function --------------------------------------------------------*/
 
+/* ME_V90_V0_KEEP_BEST=0: drop the U0 constraint whenever the held epoch
+   misses more than V34_V0_EPOCH_MAX_MISSES, even while it is still the best
+   candidate (before 2026-11-30). */
+static bool v34_rx_v0_keep_best(void)
+{
+    static int enabled = -1;
+
+    if (enabled < 0)
+    {
+        const char *v = getenv("ME_V90_V0_KEEP_BEST");
+
+        enabled = (v == NULL  ||  *v == '\0'  ||  atoi(v) != 0);
+    }
+    /*endif*/
+    return enabled != 0;
+}
+/*- End of function --------------------------------------------------------*/
+
 static void v34_rx_track_v0_v90(v34_rx_state_t *s, int syndrome, int span)
 {
     int best = -1;
@@ -19448,7 +19466,8 @@ static void v34_rx_track_v0_v90(v34_rx_state_t *s, int syndrome, int span)
             return;
         }
         /*endif*/
-        if (s->viterbi.zero_precoder  &&  held_score > V34_V0_EPOCH_MAX_MISSES)
+        if (s->viterbi.zero_precoder  &&  held_score > V34_V0_EPOCH_MAX_MISSES
+            &&  (best != 0  ||  held_score > span/4  ||  !v34_rx_v0_keep_best()))
         {
             V34_RX_LOG(s->logging, SPAN_LOG_WARNING,
                        "Rx - V0 phase lost: %d of %d pairs fail the 9.6.3 parity check "

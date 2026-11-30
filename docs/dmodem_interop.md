@@ -726,6 +726,20 @@ Results:
 
 One ESS call still lost a ping across three back-to-back renegotiations.
 
+**ESS upstream: the V0 tracker dropped the trellis constraint on noise (2026-11-30).**
+ESS V.90 upstream runs 28800 at a measured 33 dB (decision error 0.21). At the
+correct V0 epoch, 7-36 of every 448 4D pairs fail the §9.6.3 parity check
+(each hard symbol error spoils three or four syndromes). The tracker's "phase
+lost" rule (more than 22 misses) is meant for a slip, which fails about half,
+so it switched the U0 constraint off. That made the Viterbi a hard slicer
+until the same epoch won again ("advance 0", 0.1-0.3 s later). Live,
+13:15-13:35, that happened 317 times. The held epoch now loses the constraint
+only when another epoch beats it, or when more than a quarter of the pairs
+fail (`ME_V90_V0_KEEP_BEST=0` restores the old rule). Replaying a live ESS
+call (line0-506419), V0 losses go 4 -> 0 and HDLC frames 156 good / 1 bad ->
+158 / 0. The Diva A-law-image control's broken arm reads 8 bad shells
+instead of 37 for the same reason.
+
 **SM56 retrain at tx_phase 22 (open, 2026-11-30).** Offline (`half_sm56`
 against `half_v90modem`, `NET_LOOP=0.45 NET=8000:8000:ulaw`) the SM56 retrains
 about 82 ms into data on about half our calls, and live on 4 of 5. Every retry
