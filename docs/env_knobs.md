@@ -70,7 +70,7 @@ or the makefile, `s` a script, `d` a current doc, `h` `docs/project_history.md`
 | `ME_G711_CAPTURE` | line_supervisor_test.c, modem_engine.c | Record the wire codewords both ways. |
 | `VPCM_ME_VERBOSE` | modem_engine.c | Engine log verbosity. |
 
-## Live-path switches (170, 18 with no test/script/doc reference)
+## Live-path switches (170, 17 with no test/script/doc reference)
 
 | name | read in | default | refs | nearest comment |
 |---|---|---|---|---|
@@ -131,7 +131,7 @@ or the makefile, `s` a script, `d` a current doc, `h` `docs/project_history.md`
 | `ME_V34_FALL_FORWARD_MARGIN_DB` | modem_engine.c |  | - | A peer that let one of our 11.6s run into the 11.6.2 timeout gets no |
 | `ME_V34_FALL_FORWARD_MAX` | modem_engine.c | 3 | - |  |
 | `ME_V34_INFO0_PREAMBLE_BAUDS` | v34tx.c |  | d |  |
-| `ME_V34_L2_UNTIL_TONE_B` | v34tx.c |  | - | Plain V.34 answer modem: L2 held past its minimum until Tone B (11.2.1.2.6). |
+| `ME_V34_L2_UNTIL_TONE_B` | v34tx.c |  | d | Plain V.34 answer modem: L2 held past its minimum until Tone B (11.2.1.2.6). |
 | `ME_V34_LOSS_HANGUP_RENEG_MS` | modem_engine.c | 30000 | - | back within ME_V34_LOSS_HANGUP_RENEG_MS, hang up. |
 | `ME_V34_MP_TX_PROJECTION` | v34tx.c |  | d |  |
 | `ME_V34_NO_INFO1C_RETRAIN` | modem_engine.c | 0 | d | round trip, and only when the peer is holding Tone A now. |
