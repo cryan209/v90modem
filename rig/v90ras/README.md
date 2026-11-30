@@ -2539,3 +2539,14 @@ one 20 ms frame of jitter-buffer fill (a packet 51.7 ms late against
 restarted. Live check: Courier V.32bis PPP 6/6. The old build had gone 20/20
 in the same session, because the failure needs a >40 ms arrival spike; the
 proof is the replay of the failing call.
+
+## Deployed c632dfa9 (2026-11-30 14:18)
+
+On top of 122f34c7: when V.32bis goes deaf after a data-mode carrier drop,
+it retrains (§7.1/7.2) once the line signal has been back for 500 ms. While
+deaf it ignores the §8 renegotiation watch, which took resumed data for a
+preamble. Pair tests with inserted gaps now pass V.32bis from 60 to 500 ms;
+V.22bis, V.34, V.90 and V.92 already passed to 300 ms. md5 `8ce7d45d…`, kept
+as `/opt/v90ras/sip_v90_modem.c632dfa9` (previous as `.pre-c632dfa9`).
+Installed by rename while idle; only `v90ras` was restarted. Live check:
+Courier V.32bis PPP 4/4.
