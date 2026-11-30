@@ -768,6 +768,17 @@ the Agere through `NET_LOOP` ("at some alignments it takes 33333 for 53333").
 Cost live: the call connects in 37 s instead of about 23 s, at the same rate.
 Not fixed.
 
+**Agere and Broadcom calling us in plain V.34 never connected: our JM (fixed, 2026-11-30).**
+The matrix had no row for a vendor modem calling us in V.34. Added six, and two
+failed every time. The Agere's CM under `AT+MS=V34` offers V.34 and no PCM
+category (`c1451390`). Our JM answered `c1451310478d`: a digital-PCM
+availability octet (`47`) and a PSTN-access octet (`8d`). The Agere's status log
+then reads "V8 finished, modulation v.90", and it waited for V.90 Phase 2 while
+we ran V.34, so we sat in INFO0 until the call dropped. V.8 7.4: "The PCM Modem
+availability category shall be present only if it is present in the received
+CM". The answerer now sends it only then (`v8_access_test` covers both cases).
+Agere and Broadcom V.34 calls connect, data-exact.
+
 **Intel: no V.42, and a one-step renegotiation, because of our ODP detector (fixed, 2026-11-30).**
 Against us the Intel 537EP renegotiated once 5-6 s into data, from drn 20 to
 drn 19 (53333 -> 52000), and took 41 s to CONNECT. Against D-Modem's

@@ -96,6 +96,9 @@ struct v8_state_s
     int cm_jm_len;
     bool got_ci;
     bool got_cm_jm;
+    /*! True when the last decoded CM/JM carried the PCM modem availability
+        category (V.8 6.3); an answerer's JM may carry it only then (7.4). */
+    bool far_pcm_category;
     bool got_cj;
     bool qc_reported;
     bool qc_pending;

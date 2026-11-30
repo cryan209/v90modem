@@ -1,6 +1,8 @@
 /* V.8 6.3/6.5, Tables 5/7: PCM role and network access are independent.
  * Exercise the production CM/JM serializer, including the zero-valued PSTN
- * category that is mandatory whenever PCM availability is present. */
+ * category that is mandatory whenever PCM availability is present.
+ * V.8 7.4: an answerer's JM carries the PCM category only when the received
+ * CM did (an Agere offering V.34 alone read our digital-PCM octet as V.90). */
 #include "spandsp-master/src/v8.c"
 #include <stdio.h>
 
@@ -10,6 +12,7 @@ int main(void)
     for (int caller = 0; caller <= 1; caller++)
     for (int pcm = 0; pcm <= 3; pcm++)
     for (int digital = 0; digital <= 1; digital++)
+    for (int far_pcm = 0; far_pcm <= 1; far_pcm++)
     {
         v8_parms_t p = {0};
         p.modem_connect_tone = MODEM_CONNECT_TONES_ANSAM_PR;
@@ -24,6 +27,8 @@ int main(void)
         if (!s) return 2;
         s->result.jm_cm = p.jm_cm;
         s->modulation_bytes = 3;
+        s->far_pcm_category = far_pcm;
+        int want_pcm = pcm && (caller || far_pcm);
         queue_flush(s->tx_queue);
         send_cm_jm(s);
         uint8_t bits[256];
@@ -45,10 +50,10 @@ int main(void)
                 ok &= value == (unsigned)((pcm << 5) | V8_PCM_MODEM_AVAILABILITY_TAG);
             }
         }
-        ok &= access_count == ((pcm || digital) ? 1 : 0);
-        ok &= pcm_count == (pcm ? 1 : 0);
-        printf("%s %s PCM=%d access=%s\n", ok ? "PASS" : "FAIL",
-               caller ? "CM" : "JM", pcm, digital ? "digital" : "analogue");
+        ok &= access_count == ((want_pcm || digital) ? 1 : 0);
+        ok &= pcm_count == (want_pcm ? 1 : 0);
+        printf("%s %s PCM=%d access=%s far CM PCM=%d\n", ok ? "PASS" : "FAIL",
+               caller ? "CM" : "JM", pcm, digital ? "digital" : "analogue", far_pcm);
         failures += !ok;
         v8_free(s);
     }

@@ -500,6 +500,7 @@ static const uint8_t *process_non_standard_facilities(v8_state_t *s, const uint8
 static const uint8_t *process_pcm_modem_availability(v8_state_t *s, const uint8_t *p)
 {
     s->result.jm_cm.pcm_modem_availability = (*p >> 5) & 0x07;
+    s->far_pcm_category = true;
     span_log(&s->logging, SPAN_LOG_FLOW, "%s\n", v8_pcm_modem_availability_to_str(s->result.jm_cm.pcm_modem_availability));
     return ++p;
 }
@@ -560,6 +561,7 @@ static void cm_jm_decode(v8_state_t *s)
 
     s->result.jm_cm.modulations = 0;
     s->result.jm_cm.peer_modulations = 0;
+    s->far_pcm_category = false;
     p = s->cm_jm_data;
 
     while (*p)
@@ -980,6 +982,7 @@ static void send_cm_jm(v8_state_t *s)
     int val;
     uint32_t offered_modulations;
     int protocols;
+    int pcm;
     int bytes;
     uint8_t buf[10];
     int ptr;
@@ -1072,15 +1075,24 @@ static void send_cm_jm(v8_state_t *s)
     /* Real-world RAS gear (and the strict 2003-era SmartLink V.8 parser)
        sends/expects the PCM-modem-availability octet before the GSTN-access
        octet; captured field JMs are "... 47 8D", not "... 8D 47". */
-    if (s->parms.jm_cm.pcm_modem_availability)
-        buf[ptr++] = (s->parms.jm_cm.pcm_modem_availability << 5) | V8_PCM_MODEM_AVAILABILITY_TAG;
+    /* V.8 7.4: "The PCM Modem availability category shall be present only
+       if it is present in the received CM".  An Agere answered this way
+       with a CM offering V.34 alone (AT+MS=V34) took our JM's digital-PCM
+       octet as V.90, waited for V.90 Phase 2 while we ran V.34, and the call
+       never connected. */
+    pcm = s->parms.jm_cm.pcm_modem_availability;
+    if (!s->calling_party  &&  !s->far_pcm_category)
+        pcm = 0;
+    /*endif*/
+    if (pcm)
+        buf[ptr++] = (pcm << 5) | V8_PCM_MODEM_AVAILABILITY_TAG;
     /*endif*/
     /* The x2 analogue client's CM carries the GSTN-access octet even with no
        category set: Courier 403 CM "e0 c1 45 10 10 0d" (x2 Draft 0.33 3.3,
        Table 3B).  Ie030002's answering classifier rejected a CM without it. */
     /* V.8 6.3: PCM availability requires a PSTN-access category even
        when its value is zero (analogue connection, Table 7). */
-    if (s->parms.jm_cm.pstn_access  ||  s->parms.jm_cm.pcm_modem_availability
+    if (s->parms.jm_cm.pstn_access  ||  pcm
         ||  (s->x2_phase_reversal  &&  s->calling_party))
         buf[ptr++] = (s->parms.jm_cm.pstn_access << 5) | V8_PSTN_ACCESS_TAG;
     /*endif*/

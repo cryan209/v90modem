@@ -43,6 +43,13 @@ rows=(
 "intel_v90_ulaw|intel|ATX3;AT+MS=V90|ATX3|INTEL_RATE=9600 $LOOP NET=9600:8000:ulaw"
 "courier_v32b_ulaw|courier|$CV32|ATX3;AT+MS=V32B|$LOOP NET=8000:8000:ulaw"
 "courier_v22b_ulaw|courier|$CV22|ATX3;AT+MS=V22B|$LOOP NET=8000:8000:ulaw"
+# The peer calls us in plain V.34 (its CM offers no PCM: V.8 7.4 JM).
+"hsf_v34_ulaw|hsf|ATX3;AT+MS=V34|ATX3|$LOOP NET=8000:8000:ulaw"
+"agere_v34_ulaw|agere|ATX3;AT+MS=V34|ATX3|$LOOP NET=8000:8000:ulaw"
+"broadcom_v34_ulaw|broadcom|ATX3;AT+MS=V34|ATX3|$LOOP NET=8000:8000:ulaw"
+"ess_v34_ulaw|ess|ATX3;AT+MS=V34|ATX3|$LOOP NET=8000:8000:ulaw"
+"intel_v34_ulaw|intel|ATX3;AT+MS=V34|ATX3|INTEL_RATE=9600 $LOOP NET=9600:8000:ulaw"
+"sl_v34_ulaw|smartlink|ATX3;AT+MS=V34|ATX3|NET=9600:8000:ulaw"
 "we_hsf_v34_ulaw|hsf|ATX3;AT+MS=V34|ATX3;AT+MS=V34|$LOOP NET=8000:8000:ulaw|we"
 "we_agere_v34_ulaw|agere|ATX3;AT+MS=V34|ATX3;AT+MS=V34|$LOOP NET=8000:8000:ulaw|we"
 "we_broadcom_v34_ulaw|broadcom|ATX3;AT+MS=V34|ATX3;AT+MS=V34|$LOOP NET=8000:8000:ulaw|we"
