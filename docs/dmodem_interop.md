@@ -768,21 +768,24 @@ the Agere through `NET_LOOP` ("at some alignments it takes 33333 for 53333").
 Cost live: the call connects in 37 s instead of about 23 s, at the same rate.
 Not fixed.
 
-**Intel steps down one rate about 5 s into data (open, 2026-11-30).** Against
-us, offline (`half_intel`, 364ddebd) and live, the Intel 537EP renegotiates
-once 5-6 s into data, from CP drn 20 to drn 19 (53333 -> 52000). Against
-D-Modem's `half_open8` it holds 53333 with no renegotiation. The PPP link
-survives, and every row passes. What we measured:
-- Line recordings (`WAV=` in `interop_call`, both directions): our data-mode
-  downstream RMS is about 5750 against open8's 4020 (+3 dB). Spectral tilt and
-  DC are the same.
-- Power is not the trigger. With `ME_V90_MAX_TX_DBM0_CODE` 11, 17 and 23 the
-  Intel still renegotiates; at code 23 it starts at 50666 and still steps down.
-- `INTEL_DEBUG=2` logs only interrupt counts, peak levels and DCD, so the
-  Intel gives no reason for the renegotiation.
-Its decision is not visible from outside. Next would be to
-compare our B1d and the first data frames against open8's. Cost: one rate
-step and about 1 s of renegotiation per call. Not fixed.
+**Intel: no V.42, and a one-step renegotiation, because of our ODP detector (fixed, 2026-11-30).**
+Against us the Intel 537EP renegotiated once 5-6 s into data, from drn 20 to
+drn 19 (53333 -> 52000), and took 41 s to CONNECT. Against D-Modem's
+`half_open8` it held 53333. Power was ruled out first (`ME_V90_MAX_TX_DBM0_CODE`
+11, 17 and 23 all renegotiated). The real difference was error control.
+Against us the Intel never got LAPM: we logged "no error-control peer" and its
+ODPs and MNP LRs reached our DTE as text. open8 found V.42 at once.
+The upstream bit dump shows why. The Intel sends DC1-even and DC1-odd back to
+back, with no idle ones between them, then 590-622 ones, every ~20 ms. Our
+SpanDSP detector demanded 8 to 16 ones after each character, which is how
+V.42 7.2.1.2 says to *send* the ODP. V.42 7.2.1.3's answerer test is only
+"correct receipt of at least four DC1s of alternating parity", and 7.2.1.2's
+originator test for ADP is likewise "the characters from at least two adjacent
+ADPs". The detector now ignores the spacing in both directions
+(`v42_link_test` has the Intel's pattern as a case).
+Result: `intel_v90` and `intel_v92` connect LAPM + V.42bis at 53333 in 22 s,
+with no renegotiation. The offline matrix is 27/27, with "no error-control
+peer" on 0 rows.
 
 **3429 re-run on f07cb576 (2026-11-29, 20:34-20:51).** `ME_V90_UPSTREAM_3429=1`
 against `=0` through a runtime drop-in, 4 rounds alternated, `AT+MS=V90`.

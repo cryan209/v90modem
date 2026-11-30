@@ -776,6 +776,56 @@ static bool run_one_sided_detection_case(int bit_rate, bool skip_caller)
     return ok;
 }
 
+/* V.42 7.2.1.3 detects the ODP from "four DC1s of alternating parity"; the
+ * 8 to 16 ones of 7.2.1.2 are how an originator sends it, not part of the
+ * answerer's test.  The Intel 537EP sends DC1-even and DC1-odd back to back
+ * and then ~600 ones (measured on its V.90 upstream, 2026-11-30).  The
+ * answerer must still find it (and send ADP), not fall back at T400.
+ * ones_between/ones_after: the idle ones beyond each stop bit. */
+static void put_async_char(v42_state_t *a, uint8_t c)
+{
+    v42_rx_bit(a, 0);
+    for (int b = 0; b < 8; b++)
+        v42_rx_bit(a, (c >> b) & 1);
+    v42_rx_bit(a, 1);
+}
+
+static bool run_odp_spacing_case(int bit_rate, int ones_between, int ones_after)
+{
+    endpoint_t ep;
+    v42_state_t *a;
+    int adp_bits = 0;
+    bool ok;
+
+    init_payload(&ep, 0, 0);
+    a = v42_init(NULL, false, true, get_payload, put_payload, &ep);
+    if (!a)
+        return false;
+    v42_set_status_callback(a, status_changed, &ep);
+    v42_set_bit_rate(a, bit_rate);
+    v42_restart(a);
+    for (int i = 0; i < 64; i++)
+        v42_rx_bit(a, 1);
+    for (int rep = 0; rep < 4; rep++) {
+        put_async_char(a, 0x11);
+        for (int i = 0; i < ones_between; i++)
+            v42_rx_bit(a, 1);
+        put_async_char(a, 0x91);
+        for (int i = 0; i < ones_after; i++)
+            v42_rx_bit(a, 1);
+    }
+    /* Detected, the answerer sends ADP ("E" and "C"): zeros in its marks. */
+    for (int i = 0; i < 2000; i++) {
+        int bit = v42_tx_bit(a);
+
+        adp_bits += bit ? 0 : 1;
+        v42_rx_bit(a, 1);
+    }
+    ok = ep.detecting && !ep.detection_unsupported && adp_bits > 0;
+    v42_free(a);
+    return ok;
+}
+
 int main(void)
 {
     static const int rates[] = { 2400, 9600, 28800, 33600 };
@@ -789,6 +839,10 @@ int main(void)
                  "V.42 T400 is clocked at the configured %d bit/s", rates[i]);
         CHECK(run_detection_timeout_case(rates[i]), label);
     }
+    CHECK(run_odp_spacing_case(31200, 8, 8),
+          "V.42 answerer detects an ODP with 8 ones after each DC1");
+    CHECK(run_odp_spacing_case(31200, 0, 600),
+          "V.42 answerer detects the Intel's back-to-back DC1s with 600 ones after (7.2.1.3)");
     CHECK(run_one_sided_detection_case(14400, true),
           "V.42 answerer detecting takes a non-detecting originator's flags as LAPM");
     CHECK(run_one_sided_detection_case(14400, false),

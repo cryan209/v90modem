@@ -1928,16 +1928,16 @@ static void negotiation_rx_bit(v42_state_t *s, int new_bit)
         s->neg.rxstream = ~0;
         break;
     case 2:
-        /* Look for 8 to 16 ones */
+        /* The ones between the characters.  7.2.1.2 sends 8 to 16, but
+           7.2.1.3 (ODP) and 7.2.1.2 (ADP) judge only the characters: "four
+           DC1s of alternating parity" / "the characters from at least two
+           adjacent ADPs".  The Intel 537EP sends its two DC1s back to back
+           and then ~600 ones, so the spacing must not be a criterion. */
         s->neg.rxbits++;
         if (new_bit)
             break;
         /*endif*/
-        if (s->neg.rxbits >= 8  &&  s->neg.rxbits <= 16)
-            s->neg.rx_negotiation_step++;
-        else
-            s->neg.rx_negotiation_step = 0;
-        /*endif*/
+        s->neg.rx_negotiation_step++;
         s->neg.rxbits = 0;
         s->neg.rxstream = ~1;
         break;
@@ -1968,43 +1968,33 @@ static void negotiation_rx_bit(v42_state_t *s, int new_bit)
         s->neg.rxstream = ~0;
         break;
     case 4:
-        /* Look for 8 to 16 ones */
+        /* The ones after the second character: any number (see case 2). */
         s->neg.rxbits++;
         if (new_bit)
             break;
         /*endif*/
-        if (s->neg.rxbits >= 8  &&  s->neg.rxbits <= 16)
+        if (++s->neg.rxoks >= 2)
         {
-            if (++s->neg.rxoks >= 2)
+            /* HIT - we have found the "V.42 supported" pattern. */
+            s->neg.rx_negotiation_step++;
+            if (s->calling_party)
             {
-                /* HIT - we have found the "V.42 supported" pattern. */
-                s->neg.rx_negotiation_step++;
-                if (s->calling_party)
-                {
-                    t400_stop(s);
-                    s->lapm.state = LAPM_IDLE;
-                    report_rx_status_change(s, V42_STATUS_DETECTION_SUCCEEDED);
-                    restart_lapm(s);
-                }
-                else
-                {
-                    s->neg.odp_seen = true;
-                }
-                /*endif*/
-                break;
+                t400_stop(s);
+                s->lapm.state = LAPM_IDLE;
+                report_rx_status_change(s, V42_STATUS_DETECTION_SUCCEEDED);
+                restart_lapm(s);
+            }
+            else
+            {
+                s->neg.odp_seen = true;
             }
             /*endif*/
-            s->neg.rx_negotiation_step = 1;
-            s->neg.rxbits = 0;
-            s->neg.rxstream = ~1;
-        }
-        else
-        {
-            s->neg.rx_negotiation_step = 0;
-            s->neg.rxbits = 0;
-            s->neg.rxstream = ~0;
+            break;
         }
         /*endif*/
+        s->neg.rx_negotiation_step = 1;
+        s->neg.rxbits = 0;
+        s->neg.rxstream = ~1;
         break;
     case 5:
         /* Parked */
