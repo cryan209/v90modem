@@ -1697,9 +1697,9 @@ the grid. It fails without the latch.
   at 21600 although slmodemd's MP allows 33600. Live A/B with
   `ME_V34_MP_C2A_NO_PROJECTION=1`, arms alternated: 33600/33600 on 3/3 calls
   with 0 lines lost, against 33600/21600 on 3/3 without it. The projection is
-  conservative for that peer. The knob is diagnostic; it is not the default,
-  because the projection is the only measurement of our transmit direction we
-  have, and asking too high a rate decodes white rather than degrading.
+  conservative for that peer. (Superseded 2026-11-30: dropping the projection
+  for our transmit direction is now the default in both roles; see "Our
+  transmit rate is the peer's MP" below.)
 - **Diva 7930/7920:** we offer 3429 (N=14) in INFO1c, and our L2 probe is flat
   to 0.1 dB from 150 to 3750 Hz. The card picks 3200 in its INFO1a anyway.
 - **USR Courier (V.Everything 4.03d, FXS 7800, rig on this Mac):** trains 3429
@@ -1861,3 +1861,28 @@ conditioning on the taps from before the first of them.
   hold; before the fix, 3 of 9 calls stalled. The "PP ended" line is
   flow-level, so the live logs do not show which calls it fired on.
 - **Tests:** fast tier 747/747; slow tier 25/26, only the known x2 row failing.
+
+
+## Our transmit rate is the peer's MP, not its Phase 2 projection (2026-11-30)
+
+Each V.34 direction runs at the lower of the two MPs' rates (10.1.3.9). For
+the direction we transmit, the far end's MP is its receiver's own reading after
+Phase 4 TRN. Its Phase 2 INFO1 projection (INFO1c to us as answerer, INFO1a to
+us as caller) is an earlier tone-probe guess at the same thing. Our MP repeated
+that guess, so the guess overrode the measurement. Offline, with six vendor
+modems in both roles (D-Modem harness, 2 calls per arm, 2026-11-30):
+
+| our transmit to | MP from projection | peer's MP decides |
+|---|---|---|
+| Agere, it calls us | 12000 | 24000-28800 |
+| Broadcom, it calls us | 16800 | 31200 |
+| ESS, HSF, Intel, they call us | 28800 | 33600 |
+| ESS, HSF, we call | 28800 | 33600 |
+| SmartLink, we call | 21600 | 33600 |
+
+Every call in both arms was data-exact. We now offer our configured ceiling
+(AT+MS still caps it) for our transmit direction and let the receiver's MP set
+the rate; `ME_V34_MP_TX_PROJECTION=1` restores the projection. Our receive
+direction is unchanged, still capped by our own Phase 4 TRN measurement. The
+V.90 fallback path keeps its own rule. The D-Modem matrix (now 33 rows, with
+the six "peer calls us in V.34" rows) is exact 33/33.

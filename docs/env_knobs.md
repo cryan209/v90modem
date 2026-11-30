@@ -132,7 +132,7 @@ or the makefile, `s` a script, `d` a current doc, `h` `docs/project_history.md`
 | `ME_V34_FALL_FORWARD_MAX` | modem_engine.c | 3 | - |  |
 | `ME_V34_INFO0_PREAMBLE_BAUDS` | v34tx.c |  | d |  |
 | `ME_V34_LOSS_HANGUP_RENEG_MS` | modem_engine.c | 30000 | - | back within ME_V34_LOSS_HANGUP_RENEG_MS, hang up. |
-| `ME_V34_MP_C2A_NO_PROJECTION` | v34tx.c |  | d | Diagnostic, default off: =1 offers our c2a ceiling, not the answerer's INFO1a projection |
+| `ME_V34_MP_TX_PROJECTION` | v34tx.c |  | d |  |
 | `ME_V34_NO_INFO1C_RETRAIN` | modem_engine.c | 0 | d | round trip, and only when the peer is holding Tone A now. |
 | `ME_V34_P4_TRN_COH` | v34rx.c |  | tdh |  |
 | `ME_V34_P4_TRN_COH_LATCH` | v34rx.c |  | d | Phase 4 TRN coherence at which DD-LMS keeps its taps to the end of TRN (default 0.5) |

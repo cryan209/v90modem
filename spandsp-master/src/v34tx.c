@@ -9765,6 +9765,34 @@ SPAN_DECLARE(int) v34_get_mp_trn_snr_db(v34_state_t *s, float *snr_db)
 }
 /*- End of function --------------------------------------------------------*/
 
+/* V.34 10.1.3.9/11.4.1.1.3: each direction runs at the lower of the two MPs'
+   rates.  For the direction WE transmit, the far end's MP is its receiver's
+   own reading after Phase 4 TRN; the INFO1 projection it sent in Phase 2
+   (INFO1c to us as answerer, INFO1a to us as caller) is an earlier tone-probe
+   guess at the same thing.  Repeating that guess in our MP let it override
+   the measurement: an Agere calling us read 16800-28800 in its MP and got
+   12000, because its INFO1c had said 12000 (Broadcom 31200 -> 16800, ESS/HSF/
+   Intel 33600 -> 28800; as caller, slmodemd 33600 -> 21600).  So we offer our
+   configured ceiling for our transmit direction and let the receiver's MP set
+   the rate.  Offline over six vendor modems in both roles, every call stayed
+   data-exact (2026-11-30).  Our receive direction is unchanged: it is still
+   capped by our own Phase 4 measurement below.  ME_V34_MP_TX_PROJECTION=1
+   restores the projection. */
+static bool v34_mp_tx_projection(void)
+{
+    static int cached = -1;
+
+    if (cached < 0)
+    {
+        const char *e = getenv("ME_V34_MP_TX_PROJECTION");
+
+        cached = (e  &&  e[0] == '1');
+    }
+    /*endif*/
+    return cached != 0;
+}
+/*- End of function --------------------------------------------------------*/
+
 static void v34_tx_get_mp_rates_measured(v34_state_t *s, int *bit_rate_a_to_c, int *bit_rate_c_to_a)
 {
     int a_to_c;
@@ -9806,24 +9834,17 @@ static void v34_tx_get_mp_rates_measured(v34_state_t *s, int *bit_rate_a_to_c, i
         if (s->tx.v90_v34_fallback  &&  !mp_rate_n_is_valid(c_to_a))
             c_to_a = (s->tx.parms.max_bit_rate_code >> 1) + 1;
         /*endif*/
-        /* Diagnostic (docs/env_knobs.md): ME_V34_MP_C2A_NO_PROJECTION=1
-           offers our configured transmit ceiling instead of the answer
-           modem's INFO1a projection, leaving its MP to cap the rate
-           (11.4.1.1.3).  For A/Bs of whether a peer's projection is
-           conservative; not a setting. */
-        {
-            /* Diagnostic, default off: =1 offers our c2a ceiling, not the answerer's INFO1a projection */
-            const char *e = getenv("ME_V34_MP_C2A_NO_PROJECTION");
-
-            if (e  &&  e[0] == '1'  &&  !s->tx.v90_v34_fallback)
-                c_to_a = (s->tx.parms.max_bit_rate_code >> 1) + 1;
-            /*endif*/
-        }
+        if (!v34_mp_tx_projection()  &&  !s->tx.v90_v34_fallback)
+            c_to_a = (s->tx.parms.max_bit_rate_code >> 1) + 1;
+        /*endif*/
     }
     else
     {
         a_to_c = s->rx.info1c.rate_data[s->tx.baud_rate].max_bit_rate;
         c_to_a = s->tx.info1a.max_data_rate;
+        if (!v34_mp_tx_projection())
+            a_to_c = (s->tx.parms.max_bit_rate_code >> 1) + 1;
+        /*endif*/
     }
     if (!mp_rate_n_is_valid(a_to_c))
         a_to_c = 1;
