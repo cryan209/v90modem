@@ -320,7 +320,7 @@ or the makefile, `s` a script, `d` a current doc, `h` `docs/project_history.md`
 | `V90_CARRIER_TRACK_P` | v34rx.c, v34tx.c |  | d | experiment (2026-11-26): proportional gain of the V.90 primary training carrier loop (default 40000; plain V.34 uses 2000000); D-Modem V.90 rows A/B 35/40 vs 34/40 at 2000000, no difference; docs/v34_carrier_loop.md |
 | `V90_T3_FSE_TAPS` | v34rx.c |  | d | pending experiment: a 41-tap T/3 upstream FSE at 3000/3200 (+4.4 dB on one D-Modem tap offline, never live); 3429 already uses 41 |
 
-## Live-path diagnostics (78, 20 with no test/script/doc reference)
+## Live-path diagnostics (78, 19 with no test/script/doc reference)
 
 | name | read in | default | refs | nearest comment |
 |---|---|---|---|---|
@@ -397,7 +397,7 @@ or the makefile, `s` a script, `d` a current doc, `h` `docs/project_history.md`
 | `V90_SHAPER_TIE_LOG` | v90.c |  | dh | other way, and the trellis memory carries the disagreement on. |
 | `V92_AUDIO_TRACE` | v92_analogue_audio.c, v92_startup_test.c |  | td |  |
 | `V92_CPU_MASK_DEBUG` | v90.c |  | - |  |
-| `V92_CP_RX_DEBUG` | v92_cp_rx.c |  | - |  |
+| `V92_CP_RX_DEBUG` | v92_cp_rx.c |  | d |  |
 | `V92_P3_RX_DEBUG` | v92_p3_rx.c, vpcm_decode.c |  | d | Focus on expected V.92 P3 window (~6 s). |
 | `V92_UP_BIT_DUMP` | v92_upstream_rx.c |  | - | can be compared with what the peer's DTE sent. |
 | `VPCM_G711_TAP_DIR` | line_supervisor_test.c, modem_engine.c, sip_modem.c, vpcm_loopback_test.c |  | ctsd |  |
