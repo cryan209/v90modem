@@ -2681,3 +2681,24 @@ echoes and pings 10/10 each.
 - V.90 (`ATX3;AT+MS=V90`): Agere 50666 V42bis, Broadcom 46666 LAPM/V42bis,
   Intel 54666.
 - HSF plain V.34 (`ATX3;AT+MS=V34`) 2/2, CONNECT after 17.6 s and 17.4 s.
+
+## Deployed 13891113 (2026-12-01 11:44)
+
+Carries 13891113. The V.34 B1 search calibrates on the matched prefix when
+none of the whole frame fits: D-Modem's own pump turns its B1 to data after 8
+mapping frames. Also, the 11.6 fall-back no longer reads the uncalibrated
+99 dB at 2743/2800 baud as a threshold. Both act only in V.34 data mode,
+after Phase 4. Built in `/root/deploy-5640b4d3` at 13891113
+(`/root/deploy-13891113.build.log`), md5 `f86c0d4f…`, kept as
+`/opt/v90ras/sip_v90_modem.13891113` (previous as `.pre-13891113`).
+Installed by rename with `/run/v90ras/busy` empty and no PPP interface up;
+only `v90ras` was restarted, and the lines re-registered.
+
+Live from CT 128 (`half_sip_call.py` to 2950, 11:45-11:52): 7/7 PASS, LCP
+echoes and pings 10/10 each.
+- V.90 (`ATX3;AT+MS=V90`): Broadcom 46666 LAPM/V42bis, Intel 54666.
+- Agere 1 of 3 at V.90 50666. The other two fell back to V.34 31200 after two
+  peer retrains in our Phase 3/4 (`tx_phase=6`). That is the known
+  first-attempt Sd/Ja phase dependence, upstream of anything this commit
+  changes. The prefix path ("follow the template") did not fire on any call.
+- HSF plain V.34 (`ATX3;AT+MS=V34`) 2/2, CONNECT after 17.6 s and 18.0 s.
