@@ -2550,3 +2550,14 @@ V.22bis, V.34, V.90 and V.92 already passed to 300 ms. md5 `8ce7d45d…`, kept
 as `/opt/v90ras/sip_v90_modem.c632dfa9` (previous as `.pre-c632dfa9`).
 Installed by rename while idle; only `v90ras` was restarted. Live check:
 Courier V.32bis PPP 4/4.
+
+## Deployed 705e04e7 (2026-11-30 14:32)
+
+The V.90 upstream V0 tracker keeps the U0 trellis constraint while the held
+epoch is still the best candidate (§9.6.3.2; `ME_V90_V0_KEEP_BEST=0` restores
+the old rule). md5 `1837f9f2…`, kept as `/opt/v90ras/sip_v90_modem.705e04e7`
+(previous as `.pre-705e04e7`). Installed by rename while idle; only `v90ras`
+was restarted. Live peer matrix, one round (14:33-14:46): 14/14 PASS with
+PPP 10/10, covering Agere, Broadcom, ESS, HSF, PCTel, Intel and SM56 on V.90
+and V.92, plus Courier V.32bis and V.22bis. "V0 phase lost" fired 0 times
+(317 in the 13:15-13:35 ESS window before).

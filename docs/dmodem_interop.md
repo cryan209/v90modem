@@ -739,6 +739,7 @@ fail (`ME_V90_V0_KEEP_BEST=0` restores the old rule). Replaying a live ESS
 call (line0-506419), V0 losses go 4 -> 0 and HDLC frames 156 good / 1 bad ->
 158 / 0. The Diva A-law-image control's broken arm reads 8 bad shells
 instead of 37 for the same reason.
+Deployed 14:32: live matrix 14/14 PASS, with "V0 phase lost" at 0 against 317 before.
 
 **SM56 retrain at tx_phase 22 (open, 2026-11-30).** Offline (`half_sm56`
 against `half_v90modem`, `NET_LOOP=0.45 NET=8000:8000:ulaw`) the SM56 retrains
