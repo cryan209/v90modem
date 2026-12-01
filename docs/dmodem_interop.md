@@ -141,6 +141,59 @@ re-detecting. The existing re-detect path (`g_data_link_redetect`) restarts
 the data stack and would report CONNECT a second time, so it does not apply
 as it stands.
 
+## The HSF's §9.6 stall on v90ras was CT 128's stale bridge (2026-12-01)
+
+One live HSF V.90 call (13891113 round, `m1389_hsf_1`) lost 3 of 10 LCP
+echoes. That was an 18 s outage. 15 s into data, our upstream fall-forward
+opened §9.6: Rd, the HSF's S, TRN2d until its CP (15114T), then MP and MP′.
+The HSF sent CP with the acknowledge bit clear for 0.9 s, never CP′, then
+Tone A. Both sides retrained from Phase 2 and came back at V.90 31200 up.
+Every step of ours matched a passing call's renegotiation (`m1389_hsf_2`,
+CP′ 0.6 s after CP).
+
+**The cause was the HSF's input, not our renegotiation.**
+`/root/half_sip_call.py` on CT 128 was the copy from before 1d6844e1, with no
+`--prefill`. At line time 24.92 s, 11 s before the renegotiation, a frame
+arrived late. The bridge played 160 samples of u-law silence and kept the
+late frame. Matching what the HSF heard (`line-rx.g711`) against our transmit
+tap (`live-tx.g711`) block by block, the offset steps from 160 to 320 samples
+there and stays. 160 samples is 26⅔ data frames: the HSF's frame phase moved
+4 symbols. The passing calls have no step, and our RTP sends had no gap over
+25 ms.
+
+Three checks pinned it:
+- **Replaying the HSF.** `tools/soak/harness_replay.py` feeds a call's
+  `line-rx.g711` into a fresh `half_hsf`. With `--shift 135` it reproduced
+  the failing call: CONNECT, then the retrain at second 39 (0.97 correlation
+  with the live output). Afterwards `AT#UD` gave tag 32=0 and 33=2 (the HSF
+  requested no retrain and granted two), where the passing calls give 33=1
+  (the renegotiation alone). So the HSF took something it heard from us as a
+  retrain request.
+- **A slip offline.** `/root/netdiag/netsim_slip` (D-Modem's netsim plus
+  `NET_SLIP=<at s>:<samples>`, which inserts that many zero samples toward the
+  caller once; built by `/root/netdiag/mkslip.sh`) ran the HSF row with
+  v90ras's environment and a renegotiation forced 8 s into data:
+  - with `NET_SLIP=25:160`, the HSF retrained in 4 of 4 runs, at our next
+    renegotiation (Ri) or by itself in data;
+  - without the slip, 4 of 4 renegotiations completed (`/root/hsfrn.sh`).
+- **The prefilled bridge.** The repo's bridge, now copied to CT 128, gave
+  10 of 10 live HSF V.90 calls passing (13:38-13:50: PPP 10/10 echoes and
+  10/10 pings each, no mid-call underruns). Three of them (`--hold 45`) ran
+  the fall-forward renegotiation 28800 -> 31200. All three completed, with no
+  retrain. The fall-forward is marginal on this line (36.3-36.5 dB against
+  35.9 plus margin), so the shorter calls didn't open one.
+
+A slip in the downstream is fatal to V.90 framing whoever the peer is (see
+the Agere note above, which found the same bridge defect first). The HSF keeps
+decoding data across one, but it cannot renegotiate afterwards. Nothing in our
+renegotiation changes.
+
+Across v90ras since 2026-11-24, 52 of 388 V.90 renegotiations ended in a peer
+retrain. Only 5 were our own upstream fall-forward: 4 completed, and the
+fifth is this call. The rest were peer-opened (35) or our fall-back (4),
+mostly in Ri or TRN2d. Those have not been split by peer or by bridge
+version.
+
 ## Optional 3429-baud upstream, opt-in (2026-11-29)
 
 `ME_V90_UPSTREAM_3429=1` turns on V.90 6.2's optional 3429-symbol/s upstream.
