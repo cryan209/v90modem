@@ -188,11 +188,26 @@ the Agere note above, which found the same bridge defect first). The HSF keeps
 decoding data across one, but it cannot renegotiate afterwards. Nothing in our
 renegotiation changes.
 
-Across v90ras since 2026-11-24, 52 of 388 V.90 renegotiations ended in a peer
-retrain. Only 5 were our own upstream fall-forward: 4 completed, and the
-fifth is this call. The rest were peer-opened (35) or our fall-back (4),
-mostly in Ri or TRN2d. Those have not been split by peer or by bridge
-version.
+**All of v90ras's renegotiations since 2026-11-24, split.** 52 of 387
+V.90 renegotiations ended in a peer retrain. To place them:
+- each call's `SIP media connected` was matched to the CT 128 bridge run
+  answered within 4 s, using bridge.log's creation time;
+- a "slip" means bridge.log has a mid-call underrun between 5 s into the
+  call and the Rd.
+
+| Peer | Ok | Failed | Where the failures were |
+|---|---|---|---|
+| Agere | 79 | 27 | 4 after a slip. The other 23 were 29-30 Nov A/B arms before the shaping clamp (33e2069e) or with it off. After the clamp and prefill (from 30 Nov 02:30): 44 of 45, and the one miss was a clamp-off arm. |
+| Broadcom | 27 | 18 | All 29-30 Nov, nearly all in "off"/"base"/"old" arms (before the 250 ms Sd wait, f07cb576, and the clamp). Peer-opened, in TRN2d. Since: 6 of 6. |
+| ESS | 21 | 0 | |
+| HSF | 7 | 1 | The slip above. |
+| Intel | 2 | 1 | `abpeers/18-intel-on`, an A/B arm. |
+| No CT 128 bridge | 199 | 5 | Two ESS calls at 12:21-12:25 on 30 Nov, rate-hunting through §9.6 (drn 15 -> 18) before 7f093948 cut the renegotiation's TRN2d. |
+
+Since the 30 Nov 14:46 deploy (705e04e7, which has the clamp, the Sd wait
+and 7f093948): 38 of 39 renegotiations completed (Agere 8, Broadcom 5, ESS 7,
+HSF 5, other peers 13). The one failure is this slip. No renegotiation
+failure of ours is open on the current build.
 
 ## Optional 3429-baud upstream, opt-in (2026-11-29)
 
