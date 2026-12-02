@@ -7,12 +7,15 @@
 #   DMODEM_TEST=<D-Modem build>/dsp/test   (default /root/D-Modem/build/dsp/test)
 #   HALF_V90MODEM=<path>                   (default: this checkout's)
 #   RT=1                                   pace the calls in real time
+#   CAPTURE=1                              save the engine's G.711 RX and TX taps for each call
+#   CHECK=1                                require exact data and check designated V.90 rows
 #   LIVE=1                                 also the live SIP rows (below), one at a time
 #   SIP_V90MODEM=<sip_v90_modem>           for the live "we call" rows (else skipped)
 # Prints one line per row: interop_call's status, the caller's CONNECT, the
 # data check, and whether our PCM-upstream receiver sent a precoded CPd and
 # locked B1u.
 OUT=${1:?usage: $0 <outdir> [row regex]}; FILT=${2:-.}
+mkdir -p -- "$OUT" && OUT=$(cd -- "$OUT" && pwd) || exit 1
 T=${DMODEM_TEST:-/root/D-Modem/build/dsp/test}
 US=${HALF_V90MODEM:-$(cd "$(dirname "$0")/.." && pwd)/half_v90modem}
 V92Q="ATX3;AT+MS=V92;AT+PIG=0;AT+PQC=0"
@@ -30,6 +33,8 @@ rows=(
 "hsf_v92_ulaw|hsf|ATX3;AT+MS=V92|$V92Q|$LOOP NET=8000:8000:ulaw"
 "hsf_v92_alaw|hsf|ATX3;AT+MS=V92|$V92Q|$LOOP NET=8000:8000:alaw"
 "hsf_v90_ulaw|hsf|ATX3;AT+MS=V90|ATX3|$LOOP NET=8000:8000:ulaw"
+# V.90 Table 7 bits 33–37. The HSF's -12 dBm0 control reaches PCM data.
+"hsf_v90_ulaw_minus12|hsf|ATX3;AT+MS=V90|ATX3|$LOOP NET=8000:8000:ulaw ME_V90_MAX_TX_DBM0_CODE=23"
 "ess_v92_ulaw|ess|ATX3;AT+PIG=0|$V92Q|$LOOP NET=8000:8000:ulaw"
 "ess_v92_alaw|ess|ATX3;AT+PIG=0|$V92Q|$LOOP NET=8000:8000:alaw"
 "ess_v90_ulaw|ess|ATX3;AT+MS=V90|ATX3|$LOOP NET=8000:8000:ulaw"
@@ -60,21 +65,50 @@ rows=(
 "we_courier_v22b_ulaw|courier|ATX3;AT+MS=V22B|$CV22|$LOOP NET=8000:8000:ulaw|we"
 )
 run() {
+  local name peer pa pb envs dir D A B rc ca data mode
+  local -a tap=()
   IFS='|' read -r name peer pa pb envs dir <<< "$1"
-  D=$OUT/$name; rm -rf $D; mkdir -p $D
+  D=$OUT/$name; rm -rf -- "$D" && mkdir -p -- "$D" || return 1
   # dir "we": we are the caller (A) and dial with DIAL=1, since we answer a
   # bare ATD with ERROR; pa is then our AT commands and pb the peer's.
   if [ "$dir" = we ]; then A=$US; B=./half_$peer; envs="$envs DIAL=1"; else A=./half_$peer; B=$US; fi
-  ( cd $T && env $envs STREAM=10 V90MODEM_VERBOSE=1 ${RT:+MODEM_REALTIME=1} PROTO_B="$pb" LOG_DIR=$D NETSIM=$T/netsim \
-      timeout 420 nice -n10 ./interop_call $A $B "$pa" > $D/driver.log 2>&1; echo $? > $D/rc )
-  rc=$(cat $D/rc)
-  ca=$(grep -a -o -E '^A: .*CONNECT[^\\]*' $D/driver.log | grep -o -E 'CONNECT[^\\]*' | head -1)
-  data=$(grep -a -E '^[AB] received' $D/driver.log | tr '\n' ' ')
-  mode=$(grep -a -o -E 'V\.92 PCM-upstream B1u receiver armed[^,]*, drn=[0-9]+ rate=[0-9]+|B1u locked by decoding|CPd precoder' $D/modemB.log | sort -u | tr '\n' ';')
+  if [ "${CAPTURE:-}" = 1 ]; then
+    tap=("VPCM_G711_TAP_DIR=$D")
+  fi
+  ( cd "$T" && env $envs "${tap[@]}" STREAM=10 V90MODEM_VERBOSE=1 ${RT:+MODEM_REALTIME=1} PROTO_B="$pb" LOG_DIR="$D" NETSIM="$T/netsim" \
+      timeout 420 nice -n10 ./interop_call "$A" "$B" "$pa" ) > "$D/driver.log" 2>&1
+  rc=$?
+  echo "$rc" > "$D/rc"
+  ca=$(grep -a -o -E '^A: .*CONNECT[^\\]*' "$D/driver.log" | grep -o -E 'CONNECT[^\\]*' | head -1)
+  data=$(grep -a -E '^[AB] received' "$D/driver.log" | tr '\n' ' ')
+  mode=$(grep -a -o -E 'V\.92 PCM-upstream B1u receiver armed[^,]*, drn=[0-9]+ rate=[0-9]+|B1u locked by decoding|CPd precoder' "$D/modemB.log" 2>/dev/null | sort -u | tr '\n' ';')
   echo "$name rc=$rc A:[$ca] $data | $mode"
+  if [ "${CHECK:-}" = 1 ]; then
+    if [ "$rc" != 0 ] ||
+       ! grep -aqE '^A received [1-9][0-9]*/[1-9][0-9]* ok=True$' "$D/driver.log" ||
+       ! grep -aqE '^B received [1-9][0-9]*/[1-9][0-9]* ok=True$' "$D/driver.log"; then
+      echo "$name failed bidirectional data check. See $D/driver.log" >&2
+      return 1
+    fi
+    case "$name" in
+      agere_v90_ulaw|broadcom_v90_ulaw|hsf_v90_ulaw_minus12)
+        if ! grep -aE '\] V(90|34) enter DATA( after B1)?:' "$D/modemB.log" |
+             tail -n 1 | grep -qF '] V90 enter DATA'; then
+          echo "$name did not reach V.90 data mode. See $D/modemB.log" >&2
+          return 1
+        fi ;;
+    esac
+  fi
 }
 export -f run; export OUT T US
-printf '%s\n' "${rows[@]}" | grep -E "$FILT" | xargs -P3 -I{} bash -c 'run "$@"' _ {}
+selected=$(printf '%s\n' "${rows[@]}" | grep -E "$FILT")
+offline_status=0
+if [ -n "$selected" ]; then
+  printf '%s\n' "$selected" | xargs -P3 -I{} bash -c 'run "$@"' _ {} || offline_status=$?
+elif [ "${CHECK:-}" = 1 ]; then
+  echo "No offline rows matched $FILT" >&2
+  offline_status=1
+fi
 # Live rows: the peer on a real SIP call through asterisk.net.cryan.nz
 # (tools/soak/half_sip_call.py), on a wired rig host.  "live": the peer calls
 # v90ras's pilot 2950 and checks PPP through it (LCP, IPCP, echoes, pings).
@@ -111,3 +145,4 @@ if [ -n "${LIVE:-}" ]; then
   done
 fi
 echo MATRIX-DONE
+exit "$offline_status"

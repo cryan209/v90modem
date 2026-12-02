@@ -67,6 +67,66 @@ Our side needs these settings to do V.92 PCM upstream:
 The failing rows and a SmartLink control gave the same verdicts unpaced (the
 default) and with `MODEM_REALTIME=1`; the passing rows were run paced.
 
+## V.90 NO CARRIER regression check (2026-12-03)
+
+Rebuilt the original report's `284fec4a` and current `17a0aa5b` on CT 128
+against D-Modem `eceac3b`, with each row's standard line settings and
+`STREAM=10`. The original three failures reproduced, with different
+stopping points. The current build transferred exact data in both
+directions in all three rows and in the SmartLink control.
+
+| Row | Original build | Current line mode, down/up (bit/s) | Current exact bytes received by caller/answerer |
+|---|---|---|---|
+| HSF | NO CARRIER. Valid PCM INFO1a on a retry, but the TX tap never reached Sd in this call. | V.34 26400/24000 after two V.90 attempts | 5872/6224 |
+| Agere | No CONNECT by the harness's 91.0 s deadline. Two attempts reached Jd. | V.90 53333/28800 on the first attempt | 5872/6224 |
+| Broadcom | NO CARRIER. The decoded INFO1a selected 3000-baud V.34 on the retries, and the TX tap never reached Sd. | V.90 49333/28800 on the first attempt | 6973/7391 |
+| SmartLink control | V.90 56000/31200, exact both ways | V.90 56000/31200 | 6973/7391 |
+| HSF, −12 dBm0 offer | — | V.90 52000/28800 on the first attempt | 6606/7002 |
+
+The original Phase 3 label hid a Phase 2 fault. Our transmitter repeated
+INFO1d before a CRC-valid INFO1a on the failing calls. The HSF and Agere
+transmit taps show only 1507 and 1508 silent samples (188 ms) between the
+first INFO1d burst and its repeat. V.90 §9.2.1.2.6 allows 700 ms plus a
+round trip for INFO1a and calls for detecting INFOMARKSa or Tone A. The
+deadline fix is `6b368e4e`. The current calls each accepted a PCM INFO1a
+after one INFO1d on the initial attempt. `cb6b73e6` also corrected our
+fixed 300 ms L2 probe under §9.2.1.1.7.
+[L2 transmit measurements](#phase-2-l2-ends-at-tone-a-not-at-300-ms-2026-11-25)
+
+Our TX tap for Agere matched the passing call byte for byte for the first
+37212 samples aligned at Sd, including 384T of Sd, 48T of S̄d, all 20004T
+of TRN1d, and 16776T of Jd (§9.3.1.3–.5). With Phase 2 fixed, the later
+Agere and Broadcom failures were in Phase 4. Our CP framer had mistaken
+the end of SCR for a sync and swallowed the real CP/CP′. With the framer
+fix (`5589721f`), the current captures show CRC-valid CP and CP′ for both
+peers (V.90 Table 14, §9.4.2.2–.4).
+
+The current HSF trace accepts the HSF's own Ja descriptor (`N=147`,
+`LSP=126`, `LTP=126`, V.90 Table 12 and §9.3.2.9, fixed by `221960e2`),
+completes DIL and accepts CPt on both attempts at the default −6 dBm0
+offer. The HSF asks for Ucodes 97, 88, 77, 52, then retrains before CP.
+At −12 dBm0 (INFO0d Table 7, bits 33–37) it asks for 88, 81, 68, 45 and
+sends CRC-valid CP and CP′. The engine TX taps for these offers agree for
+54258 samples from their first Sd into DIL. The default HSF row exercises
+the V.34 fallback (`be7665c2`, V.90 §9.2.1.1.8 and V.34 §11.4.1.2.2),
+and the separate `hsf_v90_ulaw_minus12` row exercises V.90 data.
+[Phase 4 comparison with half_open8](#phase-4-the-hsf-fails-on-the-training-constellation-our-info0d-lets-it-ask-for-2026-11-25)
+
+Run the offline regression with the built vendor harness on CT 128:
+
+```bash
+CHECK=1 CAPTURE=1 tools/dmodem_matrix.sh /tmp/v90-interop-check \
+  '^(hsf|agere|broadcom|sl)_v90_ulaw(_minus12)?\|'
+```
+
+`CHECK=1` exits nonzero on a failed call or missing or inexact traffic in
+either direction. It also requires V.90 data mode in the Agere, Broadcom,
+and −12 dBm0 HSF rows. `CAPTURE=1` writes the engine's `live-tx.g711` and
+`live-rx.g711` into each row's output directory. The five rows passed all
+25 offline calls on the current build across the default line and
+`NET_DELAY=1,2,3,4` ms. The original build failed the check on the default
+line, with only the SmartLink control passing.
+
 ## D-Modem's own V.34 pump: its B1 turns to data part way (2026-12-01)
 
 This is `dmodemd`'s own V.34 (no vendor emulation) calling our answerer, using
