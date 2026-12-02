@@ -1297,6 +1297,37 @@ netsim intact. The ESS capture boundary is the input to its codec
 model, before the internal decoder. The captures and control logs are
 under `/tmp/ess-v34-xid.TbJ1t9` on CT 128.
 
+### V.34 answerer tries another symbol rate on a startup retrain (2026-12-03)
+
+`ME_V34_PREFERRED_BAUD=3200` starts the answerer at a 3200-baud ceiling
+for its first INFO1a. If the primary channel retrains before CONNECT,
+the answerer tries the highest untried profile allowed by the peer's
+INFO0 and the local ceiling. With both modems permitting 3429, the order
+starts 3200, 3429, 3000. INFO1a selects the actual rate in each direction
+from the new probe and INFO1c (V.34 §§5.2, 11.2.1.2.9 and 11.5). With a
+hard `ME_V34_BAUD=3200` ceiling, the retry goes to 3000 or below. The
+per-call B1 ceiling and the DTE's minimum rates constrain retries.
+
+On CT 128 we alternated the old pinned build and the adaptive build
+across `NET_DELAY=0–11` ms, with the same 8000:8000 μ-law line and
+v90ras V.34 settings:
+
+| Peer | Pinned to 3200 | Started at 3200 and adapted |
+|---|---|---|
+| ESS | 12/12 exact. Six calls took two retrains, and CONNECT took 14.7–34.9 s. | 12/12 exact. Three stayed at 3200 and reached 31200 both ways. Eight finished at 3429 and 33600 both ways after one retrain. One tried 3429 and then 3000, finishing at 28800 down and 26400 up. CONNECT took 14.8–34.0 s. |
+| Broadcom, delays 0–5 | 6/6 at 3200 and 31200 both ways, all first attempt. | 6/6 at the same baud and rates, all first attempt. |
+
+With the new build and the hard 3200 ceiling, two of three ESS calls
+needed a retrain. Both chose 3000 and all three transferred exact data.
+The TX taps confirm the S spectra at 1920, 1959 and 2000 Hz in the ESS
+call that used all three symbol rates. The hard-ceiling call showed S at
+1920 and 2000 Hz on its two attempts.
+The engine-pair regressions trigger a §11.5 retrain before CONNECT and
+check the upward and hard-ceiling cases through payload transfer. The
+checked-in v90ras service now starts at 3200 with the preference setting.
+The measurements above are offline. The adaptive service has yet to run
+on the live rig.
+
 ## Full matrix run, live rows included (2026-11-27, d91b4de3)
 
 `LIVE=1 SIP_V90MODEM=<checkout>/sip_v90_modem tools/dmodem_matrix.sh` on CT

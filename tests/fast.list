@@ -1219,6 +1219,9 @@ V34_TEST_RENEG_NO_TRN=answer V34_DUPLEX_DELAY=5 V34_DUPLEX_RENEG=4000 ./v34_dupl
 # V.34 11.5 retrain with LAPM payload, each role initiating (2026-11-09): the answerer's Tone B gate waits for the caller's 11.5.1.2 silence
 ./engine_pair_test --seconds 90 --hold-seconds 30 --expect V34 --both-env ME_MODE=v34 --both-env ME_V34_BAUD=3000 --answer-env ME_V34_RETRAIN_AFTER_MS=2000 --payload-printable RR --payload-reps 300 --both-log 'resuming the existing data link'
 ./engine_pair_test --seconds 90 --hold-seconds 30 --expect V34 --both-env ME_MODE=v34 --both-env ME_V34_BAUD=3200 --call-env ME_V34_RETRAIN_AFTER_MS=2000 --payload-printable RR --payload-reps 300 --both-log 'resuming the existing data link'
+# V.34 11.5 before CONNECT. Retry above the first-attempt ceiling or below a hard ceiling.
+./engine_pair_test --seconds 60 --hold-seconds 10 --expect V34 --both-env ME_MODE=v34 --answer-env ME_V34_PREFERRED_BAUD=3200 --answer-env ME_V34_RETRAIN_AFTER_MS=1 --payload-printable RR --payload-reps 300 --answer-log 'startup retrain: trying 3429 baud after 3200/3200 baud' --answer-log 'V.34 negotiated echo policy: TX=3429' --call-expect 33600 --answer-expect 33600
+./engine_pair_test --seconds 60 --hold-seconds 10 --expect V34 --both-env ME_MODE=v34 --answer-env ME_V34_BAUD=3200 --answer-env ME_V34_RETRAIN_AFTER_MS=1 --payload-printable RR --payload-reps 300 --answer-log 'startup retrain: trying 3000 baud after 3200/3200 baud' --answer-log 'V.34 negotiated echo policy: TX=3000' --answer-nolog 'V.34 negotiated echo policy: TX=3429'
 # V.34 11.4 receive-rate choice from the Phase-4 TRN SNR at 2400-3000 baud,
 # calibrated 2026-11-09 against one million PRBS bits per forced rate.  At
 # 35 dB injected noise 2400 baud asks 19200 (the old (SNR+13)/6 formula asked

@@ -439,6 +439,9 @@ SPAN_DECLARE(bool) v34_get_far_cme(v34_state_t *s);
 
 SPAN_DECLARE(int) v34_get_rx_baud_rate(v34_state_t *s);
 
+/*! Whether the peer's INFO0 permits this symbol rate (in baud). */
+SPAN_DECLARE(bool) v34_peer_supports_baud(const v34_state_t *s, int baud);
+
 /*! Get the current RX carrier selection.
     \param s The modem context.
     \return Non-zero for the high carrier, zero for low, or -1 on error. */

@@ -28,9 +28,10 @@ Environment=ME_V34_LOSS_HANGUP_AFTER_MS=10000
 Environment=ME_LINE_BUSY_DIR=/run/v90ras/busy
 # Our V.34 receiver at 3429 baud drifts to white against these modems
 # (2026-11-07 19:15, 7802: 21600 at 3429, B1 27.6 dB, data 0.43 -> white in
-# 2 s, reproduced offline); every clean decode was at 3200. Our own probe
-# rated 3429 worst (ripple 0.90 vs 0.29). Offer at most 3200.
-Environment=ME_V34_BAUD=3200
+# 2 s, reproduced offline); every clean decode was at 3200. Start there
+# and let plain V.34 try another profile if the primary channel retrains
+# before CONNECT (V.34 11.5).
+Environment=ME_V34_PREFERRED_BAUD=3200
 # V.90 is offered again: only lines 8 and 9 (2959, 2960) have profile files,
 # and those select x2 (rig/v90ras/v90ras-profile-x2); rig/v90ras/v90ras-profile is the
 # plain-V.34 cap used 19:20-23:45 on 2026-11-07, no longer installed.  The Win95 modems' Ja never

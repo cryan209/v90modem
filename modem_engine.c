@@ -4829,6 +4829,9 @@ static bool me_v90a_load_dil(v90_dil_desc_t *desc)
    3429 needs INFO0d bit 40 and a 3429 upstream receiver). */
 static int        g_v34_start_baud = 3429;
 static int        g_v34_start_bps  = 0;     /* 0 = auto (max for baud rate) */
+static int        g_v34_preferred_baud;     /* answer modem's first-attempt ceiling */
+static int        g_v34_attempt_baud;
+static unsigned   g_v34_tried_bauds;
 static int        g_training_tx_samples = 0; /* Sample counter for TX silencing echo test */
 
 /* Handshake timeouts (in milliseconds) */
@@ -11039,6 +11042,8 @@ static void cleanup_v34_v90_training_locked(void)
     g_v92_cpu_wait_from_samples = 0;
     g_v92_cpu_refused = false;
     g_v34_call_baud_cap = 0;
+    g_v34_attempt_baud = 0;
+    g_v34_tried_bauds = 0;
     g_v34_rx_rate_backoff_n = 0;
     g_data_link_redetect = false;
     g_v42_detecting = false;
@@ -11161,6 +11166,55 @@ static bool respond_v34_retrain_locked(const char *reason)
     return restart_v34_phase2_ex_locked(reason, true);
 }
 
+static int v34_baud_profile_bps(int baud)
+{
+    int max_bps = max_v34_bps_for_baud(baud);
+
+    return g_v34_start_bps > 0 && g_v34_start_bps < max_bps
+         ? g_v34_start_bps : max_bps;
+}
+
+static int v34_restart_baud_locked(void)
+{
+    static const int baud_by_code[] = {2400, 2743, 2800, 3000, 3200, 3429};
+    int cap = g_v34_start_baud;
+    int baud = g_v34_attempt_baud ? g_v34_attempt_baud : cap;
+    int tx_code = v34_get_tx_baud_rate(g_v34);
+    int rx_code = v34_get_rx_baud_rate(g_v34);
+
+    if (g_v34_call_baud_cap > 0 && g_v34_call_baud_cap < cap)
+        cap = g_v34_call_baud_cap;
+    if (baud > cap)
+        baud = cap;
+    /* V.34 §§5.2, 11.2.1 and 11.5. An unsuccessful primary-channel
+       attempt can try another profile when INFO1c/INFO1a are exchanged
+       again. The original INFO0 still bounds the optional symbol rates
+       during a tone-initiated retrain. */
+    if (!g_v34_attempt_baud || !v34_is_duplex(g_v34) || g_data_connect_reported
+        || v34_get_tx_stage(g_v34) < V34_TX_STAGE_FIRST_S
+        || tx_code < 0 || tx_code >= 6 || rx_code < 0 || rx_code >= 6)
+        return baud;
+
+    g_v34_tried_bauds |= 1U << (tx_code > rx_code ? tx_code : rx_code);
+    for (int i = 5; i >= 0; i--) {
+        if (baud_by_code[i] == g_v34_attempt_baud)
+            g_v34_tried_bauds |= 1U << i;
+    }
+    for (int i = 5; i >= 0; i--) {
+        int candidate = baud_by_code[i];
+        int bps = v34_baud_profile_bps(candidate);
+
+        if (candidate <= cap && !(g_v34_tried_bauds & (1U << i))
+            && bps >= g_lim[LIM_MIN_TX] && bps >= g_lim[LIM_MIN_RX]
+            && v34_peer_supports_baud(g_v34, candidate)) {
+            ME_LOG("[ME] V.34 startup retrain: trying %d baud after %d/%d baud\n",
+                   candidate, baud_by_code[tx_code], baud_by_code[rx_code]);
+            return candidate;
+        }
+    }
+    return baud;
+}
+
 static bool restart_v34_phase2_ex_locked(const char *reason, bool responding)
 {
     int baud;
@@ -11170,10 +11224,8 @@ static bool restart_v34_phase2_ex_locked(const char *reason, bool responding)
         return false;
     v34_ff_abandon_locked("retrain before it was confirmed");
 
-    baud = g_v34_start_baud ? g_v34_start_baud : 3200;
-    if (g_v34_call_baud_cap > 0 && baud > g_v34_call_baud_cap)
-        baud = g_v34_call_baud_cap;
-    bps = g_v34_start_bps ? g_v34_start_bps : max_v34_bps_for_baud(baud);
+    baud = v34_restart_baud_locked();
+    bps = v34_baud_profile_bps(baud);
     /* Keep the half-duplex role across a retrain.  The `true` here was
        unconditional, so a clause 12 call that took a retrain for any reason
        came back as a full-duplex V.34 data modem: measured against a Canon
@@ -11188,6 +11240,8 @@ static bool restart_v34_phase2_ex_locked(const char *reason, bool responding)
         trace_phase("V34 Phase2 restart failed");
         return false;
     }
+    if (g_v34_attempt_baud)
+        g_v34_attempt_baud = baud;
     if (g_state == ME_DATA) {
         g_retrain_from_data = true;
         g_state = ME_TRAINING;
@@ -14470,8 +14524,20 @@ static void start_v34_training(void)
      * below. */
     bool v90_upstream = (g_mod == ME_MOD_V90);
     bool phase2_calling_party;
+    int baud = g_v34_start_baud;
 
     g_mod   = ME_MOD_V34;
+    g_v34_attempt_baud = 0;
+    g_v34_tried_bauds = 0;
+    /* The answerer selects both directions in INFO1a (V.34 §11.2.1.2.9
+       and Table 16). A caller's INFO1c only offers its receive profiles. */
+    if (!v90_upstream && !g_calling_party && !g_v90a_answering) {
+        if (g_v34_preferred_baud > 0 && g_v34_preferred_baud < baud
+            && v34_baud_profile_bps(g_v34_preferred_baud) >= g_lim[LIM_MIN_TX]
+            && v34_baud_profile_bps(g_v34_preferred_baud) >= g_lim[LIM_MIN_RX])
+            baud = g_v34_preferred_baud;
+        g_v34_attempt_baud = baud;
+    }
     g_state = ME_TRAINING;
     v34_line_ec_reset(&g_lec);
     /* V.90 8.3.4/9.3.1: the window ends at DIL start. Keep the bulk-delay
@@ -14522,7 +14588,7 @@ static void start_v34_training(void)
 
     /* Start with a conservative profile that is typically more robust over
      * gateway+RTP paths, then iterate upward once baseline connectivity is proven. */
-    int bps = g_v34_start_bps ? g_v34_start_bps : max_v34_bps_for_baud(g_v34_start_baud);
+    int bps = v34_baud_profile_bps(baud);
 
     /* The +MS local receive ceiling and ME_V90_UPSTREAM_MAX_BPS have to
      * bind HERE, not at MP.
@@ -14554,7 +14620,7 @@ static void start_v34_training(void)
     /*endif*/
     data_stack_prepare(bps);
     g_v34 = v34_init(NULL,
-                     g_v34_start_baud,
+                     baud,
                      bps,
                      phase2_calling_party,
                      true,          /* full duplex */
@@ -14663,7 +14729,7 @@ static void start_v34_training(void)
            exact_baud = 2400 * a/c (from baud_rate_parameters) */
         float exact_baud;
         float our_tx_carrier;
-        switch (g_v34_start_baud) {
+        switch (baud) {
         case 2400: exact_baud = 2400.0f; break;
         case 2743: exact_baud = 2400.0f * 8.0f / 7.0f; break;
         case 2800: exact_baud = 2400.0f * 7.0f / 6.0f; break;
@@ -14674,7 +14740,7 @@ static void start_v34_training(void)
         }
         if (g_calling_party || g_v90a_answering) {
             /* Caller TX = high carrier */
-            switch (g_v34_start_baud) {
+            switch (baud) {
             case 2400: our_tx_carrier = exact_baud * 3.0f / 4.0f; break;
             case 2743: case 2800: case 3000:
                        our_tx_carrier = exact_baud * 2.0f / 3.0f; break;
@@ -14684,7 +14750,7 @@ static void start_v34_training(void)
             }
         } else {
             /* Answerer TX = low carrier */
-            switch (g_v34_start_baud) {
+            switch (baud) {
             case 2400: our_tx_carrier = exact_baud * 2.0f / 3.0f; break;
             case 2743: case 3000:
                        our_tx_carrier = exact_baud * 3.0f / 5.0f; break;
@@ -14698,7 +14764,7 @@ static void start_v34_training(void)
         float rx_carrier;
         if (g_calling_party || g_v90a_answering) {
             /* Caller RX = low carrier */
-            switch (g_v34_start_baud) {
+            switch (baud) {
             case 2400: rx_carrier = exact_baud * 2.0f / 3.0f; break;
             case 2743: case 3000:
                        rx_carrier = exact_baud * 3.0f / 5.0f; break;
@@ -14709,7 +14775,7 @@ static void start_v34_training(void)
             }
         } else {
             /* Answerer RX = high carrier */
-            switch (g_v34_start_baud) {
+            switch (baud) {
             case 2400: rx_carrier = exact_baud * 3.0f / 4.0f; break;
             case 2743: case 2800: case 3000:
                        rx_carrier = exact_baud * 2.0f / 3.0f; break;
@@ -14725,19 +14791,19 @@ static void start_v34_training(void)
             g_notch.active = false;
             ME_LOG("[ME] Notch filter DISABLED: TX=%.1f Hz, RX=%.1f Hz, "
                     "separation=%.1f Hz too narrow for %d baud\n",
-                    our_tx_carrier, rx_carrier, separation, g_v34_start_baud);
+                    our_tx_carrier, rx_carrier, separation, baud);
         } else {
             notch_filter_init(&g_notch, our_tx_carrier, 30.0f, 8000.0f);
             ME_LOG("[ME] Notch filter at %.1f Hz (Q=30) for %d baud, "
                     "RX carrier=%.1f Hz (sep=%.1f Hz)\n",
-                    our_tx_carrier, g_v34_start_baud, rx_carrier, separation);
+                    our_tx_carrier, baud, rx_carrier, separation);
         }
     }
 
     ME_LOG("[ME] V.34 training started (%s%s, %d baud, up to %d bps)\n",
             phase2_calling_party ? "caller" : "answerer",
             (v90_upstream && g_calling_party) ? "/V.90 digital role" : "",
-            g_v34_start_baud, bps);
+            baud, bps);
 }
 
 /* x2 Draft 0.33 clauses 3..6: engine owns control/PCM transmission;
@@ -16635,8 +16701,10 @@ void me_init(void)
     {
         int env_baud = parse_env_int("ME_V34_BAUD", g_v34_start_baud);
         int env_bps  = parse_env_int("ME_V34_BPS", 0);
+        int preferred = parse_env_int("ME_V34_PREFERRED_BAUD", 0);
         if (valid_v34_baud(env_baud))
             g_v34_start_baud = env_baud;
+        g_v34_preferred_baud = valid_v34_baud(preferred) ? preferred : 0;
         if (env_bps > 0 && valid_v34_bps(env_bps))
             g_v34_start_bps = env_bps;
         int effective_bps = g_v34_start_bps ? g_v34_start_bps : max_v34_bps_for_baud(g_v34_start_baud);

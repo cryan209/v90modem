@@ -1776,7 +1776,7 @@ static void prepare_info1a(v34_state_t *s)
     best_score = -1;
     if (s->rx.info1c_received)
     {
-        for (a = V34_BAUD_RATE_2400; a <= V34_BAUD_RATE_3429; a++)
+        for (a = V34_BAUD_RATE_2400; a <= s->tx.baud_rate; a++)
         {
             int answer_rate;
             int answer_carrier;
@@ -13678,6 +13678,24 @@ static int baud_rate_to_code(int baud_rate)
 SPAN_DECLARE(bool) v34_is_duplex(v34_state_t *s)
 {
     return (s)  ?  s->duplex  :  true;
+}
+/*- End of function --------------------------------------------------------*/
+
+SPAN_DECLARE(bool) v34_peer_supports_baud(const v34_state_t *s, int baud)
+{
+    int code = baud_rate_to_code(baud);
+
+    if (!s || code < 0)
+        return false;
+    /* V.34 §5.2 and Table 12. Without INFO0 only mandatory rates are
+       known. A §11.5 tone retrain retains the previous capabilities. */
+    if (!s->rx.far_capabilities.support_baud_rate_low_carrier[V34_BAUD_RATE_2400])
+        return code == V34_BAUD_RATE_2400 || code == V34_BAUD_RATE_3000
+            || code == V34_BAUD_RATE_3200;
+    if (code == V34_BAUD_RATE_3429 && !s->rx.far_capabilities.rate_3429_allowed)
+        return false;
+    return s->rx.far_capabilities.support_baud_rate_low_carrier[code]
+        || s->rx.far_capabilities.support_baud_rate_high_carrier[code];
 }
 /*- End of function --------------------------------------------------------*/
 
