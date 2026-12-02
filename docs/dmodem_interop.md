@@ -1210,9 +1210,9 @@ reaches LAPM, but about half need one or two retrains first.
   XID three times, then sends the 11.5 retrain tone. It often settles with
   a2c stepped down to 28800.
 - **Against open8, same harness:** 4/4 at 33600 in 13.9 s with no retrain.
-  But the ESS picks **3429** against open8 (its codec moves to 10285.7 Hz),
-  even when capped to 31200 with `AT+MS=V34,1,300,31200`. So there is no
-  3200 reference.
+  The ESS picks **3429** against open8 (its codec moves to 10285.7 Hz),
+  even when capped to 31200 with `AT+MS=V34,1,300,31200`. The follow-up
+  below gets a 3200-baud reference by withholding 3429 in INFO0a.
 
 Measured and ruled out:
 - **Non-linear encoder (§9.7).** The ESS (and the Broadcom) set MP bit 21.
@@ -1238,6 +1238,64 @@ tone. The Broadcom at 3429 lands at c2a 26400, against 31200 at 3200. So
 lifting the v90ras 3200 pin is not a clean win yet.
 
 `ESS_DEBUG=2` prints no receiver status from the driver.
+
+### ESS at 3200 baud: the XID response reaches the line (2026-12-03)
+
+On CT 128, `half_ess` called the answerer built from `131f6ec8` over
+`NET=8000:8000:ulaw` with the v90ras 3200-baud pin, `STREAM=10`, and
+`NET_DELAY=0` through `11` ms. In each of two 12-call sweeps, 10 calls
+retried training and all 12 eventually transferred exact data in both
+directions. In the first sweep the ESS sent two to four XID commands on
+the failed first attempts before its V.34 §11.5 retrain. On clean calls it
+sent SABME within 105 ms of the first XID.
+
+- **XID framing (V.42 §8.10.2).** In three retraining captures, the primary
+  bit tap contains 12 copies of one 43-octet response, each with a valid
+  16-bit FCS. It uses the same address, control, length, three option
+  octets, and V.42bis parameters as the first response in the clean calls.
+  Forcing four XID option octets still needed retrains in 3 of 6 calls.
+  Disabling compression still needed them in 9 of 12. Negotiating V.44
+  still needed retrains in 9 of 12, and all 12 failed the payload check
+  after CONNECT. The V.44 payload failure is separate and uninvestigated.
+- **Our transmit waveform (V.34 §§9.3–9.7, 10.1.3.1).** The independent
+  `tools/v34_encoder_oracle.py` matched all 2080 raw symbols through the
+  first XID in each of the three retraining captures. A waveform fit on the
+  G.711 TX tap, trained on preceding idle symbols and scored around the
+  first XID, read 36.1–37.2 dB across passing and retraining calls. In four
+  further failing first attempts, 4698–4778 samples from B1 through XID
+  matched the netsim downstream exactly after μ-law expansion and time
+  alignment. This reaches the input to the ESS harness's codec model.
+- **Same symbol rate against open8.** With `DSP_V34_INFO0=fb,a` on the
+  `half_open8` answerer, the ESS connected in 14.1–14.4 s on four matched
+  delays (0, 1, 3, 8). All four were 31200 both ways and exact. Against us
+  on those same captured calls it took 23.9–24.5 s after one retrain each.
+  open8 used the 1829 Hz upstream and requested a 64-state upstream
+  trellis. Forcing our receiver to use the same carrier did not clear
+  the retrains (4/6). Starting Phase 4 S at 0, 100 or 450 ms after J
+  (V.34 §11.3.1.2.6) still retrained in 4/6, 3/6 and 4/6 calls,
+  respectively. A scratch build that carried the TX scrambler from E
+  through B1 retrained on 8/12 vs 10/12 with the §10.1.3.1 reset in its
+  control arm.
+
+**Caller-side workaround.** Setting the ESS to
+`AT+MS=V34,1,300,28800` gave 11/12 first-attempt connections and 12/12
+exact transfers in the paired sweep. The line used V.34 at 3200 baud,
+28800 answer-to-call and 31200 call-to-answer. A caller cap of 31200
+still retrained in 11/12 trials. Setting the 28800 cap on the answerer
+produced NO CARRIER in all six trials.
+
+```bash
+CHECK=1 CAPTURE=1 tools/dmodem_matrix.sh /tmp/ess-v34-check \
+  '^ess_v34_3200_28800_ulaw\|'
+```
+
+The regression checks the asymmetric rates and exact data. A second
+sweep through that row gave 11/12 first-attempt connections and 12/12
+exact transfers. The 31200 downstream retrain remains open. The captures
+establish that we transmitted the XID response and that it crossed
+netsim intact. The ESS capture boundary is the input to its codec
+model, before the internal decoder. The captures and control logs are
+under `/tmp/ess-v34-xid.TbJ1t9` on CT 128.
 
 ## Full matrix run, live rows included (2026-11-27, d91b4de3)
 

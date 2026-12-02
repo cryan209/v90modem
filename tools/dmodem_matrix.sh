@@ -8,7 +8,7 @@
 #   HALF_V90MODEM=<path>                   (default: this checkout's)
 #   RT=1                                   pace the calls in real time
 #   CAPTURE=1                              save the engine's G.711 RX and TX taps for each call
-#   CHECK=1                                require exact data and check designated V.90 rows
+#   CHECK=1                                require exact data and the designated data modes
 #   LIVE=1                                 also the live SIP rows (below), one at a time
 #   SIP_V90MODEM=<sip_v90_modem>           for the live "we call" rows (else skipped)
 # Prints one line per row: interop_call's status, the caller's CONNECT, the
@@ -53,6 +53,8 @@ rows=(
 "agere_v34_ulaw|agere|ATX3;AT+MS=V34|ATX3|$LOOP NET=8000:8000:ulaw"
 "broadcom_v34_ulaw|broadcom|ATX3;AT+MS=V34|ATX3|$LOOP NET=8000:8000:ulaw"
 "ess_v34_ulaw|ess|ATX3;AT+MS=V34|ATX3|$LOOP NET=8000:8000:ulaw"
+# V.34 §11.4.1.2.3. The ESS's receive cap exercises asymmetric MP rates.
+"ess_v34_3200_28800_ulaw|ess|ATX3;AT+MS=V34,1,300,28800|ATX3|NET=8000:8000:ulaw ME_V34_BAUD=3200"
 "intel_v34_ulaw|intel|ATX3;AT+MS=V34|ATX3|INTEL_RATE=9600 $LOOP NET=9600:8000:ulaw"
 "sl_v34_ulaw|smartlink|ATX3;AT+MS=V34|ATX3|NET=9600:8000:ulaw"
 "we_hsf_v34_ulaw|hsf|ATX3;AT+MS=V34|ATX3;AT+MS=V34|$LOOP NET=8000:8000:ulaw|we"
@@ -95,6 +97,11 @@ run() {
         if ! grep -aE '\] V(90|34) enter DATA( after B1)?:' "$D/modemB.log" |
              tail -n 1 | grep -qF '] V90 enter DATA'; then
           echo "$name did not reach V.90 data mode. See $D/modemB.log" >&2
+          return 1
+        fi ;;
+      ess_v34_3200_28800_ulaw)
+        if ! grep -aqF 'V34 enter DATA: rate=31200 (MP a2c=28800 c2a=31200;' "$D/modemB.log"; then
+          echo "$name did not enter V.34 at 28800 down and 31200 up. See $D/modemB.log" >&2
           return 1
         fi ;;
     esac
