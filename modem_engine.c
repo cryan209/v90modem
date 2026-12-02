@@ -8874,11 +8874,23 @@ static bool v90_b1_deadline_expired_locked(void)
         || me_v90_analogue_role() || me_v90_b1_deadline_ms() <= 0)
         return false;
     if (v34_v90_upstream_rx_acquired(g_v34)) {
-        g_v90_b1_wait_from_samples = 0;
-        return false;
+        /* A B1 counts once circuit 109 could follow it (9.4.1.6): the CONNECT.
+         * Before that, an acquisition whose upstream is then declared lost was
+         * not B1 -- the 4-point placement after an E can land on a carried-
+         * scrambler peer's signal and commit at 0% fit (CX93001
+         * connect-without-b1: white from the first window, "carrier lost: 0.661"
+         * a second later, CONNECT deferred and no retrain for the rest of the
+         * call).  Keep the deadline running through that; a healthy upstream
+         * that is still waiting for its CONNECT is never retrained by it. */
+        if (g_data_connect_reported) {
+            g_v90_b1_wait_from_samples = 0;
+            return false;
+        }
+        if (!v34_v90_upstream_carrier_lost(g_v34))
+            return false;
     }
     rtd = v34_get_round_trip_delay_samples(g_v34);
-    if (rtd <= 0)
+    if (rtd <= 0)  /* no Phase 2 estimate: a margin per round trip, ms */
         rtd = parse_env_int("ME_V90_B1_DEADLINE_RTD_MS", 1000)*8;
     limit = (uint64_t)me_v90_b1_deadline_ms()*8
           + 5*(uint64_t)(rtd > 0 ? rtd : 0);

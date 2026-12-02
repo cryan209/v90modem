@@ -875,6 +875,48 @@ during our Phase 4 (tx_phase 15). Its retry then retrained in Jd, and the call
 ended in V.34 31200 at 44.7 s. That is not the Sd/Ja window. It looks like the
 Intel's tx_phase 15 retrain on the steer arm, seen once here.
 
+**The tx_phase 15 retrain: we swapped the CP-stage equalizer under CP' (FIXED, 2026-12-02).**
+In Phase 4 the analogue modem sends CP, then CP' and E, then B1
+(§9.4.2.3-.5). We answer CP' with Ed and B1d (§9.4.1.4). The Agere's
+`40009424` exception is its timeout 4.9 s after our MP', with no Ed or B1d
+received: we had caught neither its CP' nor its E. The cause was
+`v34_v90_prepare_upstream_data()`. It runs when the data-mode CP is accepted
+and restored the saved Phase-3 equalizer then (96901b68, written for the T/2
+E-to-B1 handoff). That cut the CP-stage demodulator at the CP's last bit,
+while CP' and E were still to come on the same taps. The restore now waits
+for `begin_rx_data()`, the E-to-B1 boundary (`v90_eq_restore_pending`).
+
+- **Live v90ras journal, before the fix.** Of the first Phase 4s after an
+  accepted data-mode CP, 371 caught CP' on the streaming decoder, 95 caught
+  only E, 56 were rescued by the batch CP worker, and 4 retrained at our
+  tx_phase 15.
+- **Knob A/B, Agere, 48 calls per arm.** Today's code: CP' 26, E-only 16,
+  tx_phase 15 retrain 2. Keeping the equalizer: CP' 42, nothing else.
+  Keeping carrier/shaper/timing state but not the equalizer: CP' 32, E 5,
+  retrain 3. So the equalizer swap is the defect.
+- **Final A/B, Agere, 96 calls per arm, round trips 0-46 samples (`/root/agfx3.sh`).**
+
+| arm | CP' (streaming) | E only | batch | tx_phase 15 retrain | V.90 | data both ways |
+|---|---|---|---|---|---|---|
+| baseline (`v91live`) | 61 | 21 | 1 | 1 | 82 | 94 |
+| deferred restore (`agfix3`) | 84 | 0 | 0 | 0 | 84 | 96 |
+
+The 12 calls in each arm without CP' are the Sd/Ja window's V.34 fallbacks
+(above). The baseline's two failures are one Sd/Ja run (47.6 s to CONNECT)
+and one harness start. The upstream rate is unchanged (28800).
+
+More CP' and E decodes exposed one more case. On
+`cx93001-connect-without-b1-20261023` we now decode CP' and E, and the E
+route places a 4-point B1 at 0% fit. That B1 is white: "carrier lost: 0.661"
+3200 symbols later, then CONNECT deferred and no retrain for the rest of the
+call. Validating the E route's placement out of sample does not separate it.
+The CX93001 reads 0.597, but the MT9234 gradient and B1-offset replays read
+0.702 and decode cleanly once committed (a carried-scrambler B1 gives no
+carrier rate to remove). So the fix is in the engine instead. §9.4.1's B1
+deadline now stays armed until CONNECT, and an acquisition whose upstream is
+declared lost before then is not B1 (§9.4.1.6). That capture retrains at
+20000 ms again.
+
 **ESS lost echoes/pings: our 2 s renegotiation TRN2d against the ESS's rate hunting (FIXED, 7f093948).**
 The ESS (es56hpi.sys) opens a §9.6 rate renegotiation every 4-8 s of data as
 it hunts its downstream rate (drn 19 -> 18 -> 19 -> 20 -> 19 live; down to 15

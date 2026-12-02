@@ -149,7 +149,7 @@ or the makefile, `s` a script, `d` a current doc, `h` `docs/project_history.md`
 | `ME_V90A_TRACK_MU` | modem_engine.c |  | d | MP.  ME_V90A_TRACK_MU=<step> tracks instead, for experiments. |
 | `ME_V90_4POINT_FIXED_FIT` | v34rx.c |  | d | ME_V90_4POINT_FIXED_FIT=1 keeps the pre-MP measurement on the single fixed |
 | `ME_V90_B1_DEADLINE_MS` | modem_engine.c | 15000 | d | ME_V90_B1_DEADLINE_MS replaces the 15 s (0 disables the deadline). |
-| `ME_V90_B1_DEADLINE_RTD_MS` | modem_engine.c | 1000 | - |  |
+| `ME_V90_B1_DEADLINE_RTD_MS` | modem_engine.c | 1000 | - | no Phase 2 estimate: a margin per round trip, ms |
 | `ME_V90_B1_MISMATCH_OFF` | v34rx.c |  | d | A template right everywhere but at a symbol or two -- a Diva card's B1 |
 | `ME_V90_B1_VALIDATE_FIXED` | v34rx.c |  | - |  |
 | `ME_V90_DIL_AUTOTERMINATE_CYCLES` | v90.c |  | tsdh | is separate (v90_handle_rx_event). |

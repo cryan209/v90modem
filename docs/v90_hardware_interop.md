@@ -1582,7 +1582,11 @@ changes in `v34rx.c`'s B1 search:
   On `cx93001-connect-without-b1-20261023` it reads 0.597, where the old
   code handed DATA a white B1 (that route decodes zero valid frames).
   It now retrains at 9.4.1's B1 deadline; the `fast.list` row asserts
-  that.
+  that.  Since 2 December this capture decodes CP' and E and takes the E route,
+  which stays unvalidated (the MT9234 replays need it). The B1 deadline
+  now keeps running through an upstream lost before CONNECT, so it still
+  retrains ([dmodem_interop.md](dmodem_interop.md), "The tx_phase 15
+  retrain").
 - **A grid-distance limit on "good".** An acquisition also needs to be
   at most 0.30 from the grid (`V34_V90_T3_ACQ_GOOD_DIST`). The power ratio
   passes white at 31200. On the Diva re-acquisitions that went on to lose

@@ -1146,19 +1146,25 @@ sh -c 'F=reference-data/artifacts/cx93001-ja-crc-fails-20261023/live-rx.g711; ME
 # payload must cross the retrain intact with no second XID.
 ./engine_pair_test --seconds 90 --hold-seconds 30 --expect V90 --both-env ME_MODE=v90 --call-env ME_V90_ROLE=analogue --answer-env ME_V90_RETRAIN_AFTER_MS=2000 --payload-printable "RR" --payload-reps 400 --call-log "retrain complete; resuming the existing data link" --answer-log "resuming the existing data link"
 
-# V.90 9.4.1.4/.6: a batch CP must not qualify E on an unvalidated live tap.
+# V.90 9.4.1.4/.6: no E qualified and no data mode on an unvalidated live tap.
 # The call was recorded when DIL stopped after one cycle, and everything this
-# checks comes after that: replay it on the same DIL timing.
-sh -c 'ME_V90_DIL_AUTOTERMINATE_CYCLES=1 ME_MODE=v90 ME_V90_TRN2D_SYMBOLS=8000 ./v90_engine_replay reference-data/artifacts/cx93001-unqualified-e-20261023/live-rx.g711 ulaw --fast --sync --echo-ref --sip-answer > "$TMPDIR/cxe.log" 2>&1 && grep -q "CP_VALID source=batch kind=CP bits=428.*accepted=1" "$TMPDIR/cxe.log" && grep -q "CP_VALID source=spandsp kind=CP bits=428.*accepted=1" "$TMPDIR/cxe.log" && ! grep -q "upstream E detected\|V90 enter DATA" "$TMPDIR/cxe.log"'
+# checks comes after that: replay it on the same DIL timing.  This capture
+# used to reach E through the batch CP worker; since the data-mode CP no
+# longer swaps the equalizer under CP' (2026-12-02) the streaming decoder
+# accepts that CP itself, so only the streaming precondition is required.
+sh -c 'ME_V90_DIL_AUTOTERMINATE_CYCLES=1 ME_MODE=v90 ME_V90_TRN2D_SYMBOLS=8000 ./v90_engine_replay reference-data/artifacts/cx93001-unqualified-e-20261023/live-rx.g711 ulaw --fast --sync --echo-ref --sip-answer > "$TMPDIR/cxe.log" 2>&1 && grep -q "CP_VALID source=spandsp kind=CP bits=428.*accepted=1" "$TMPDIR/cxe.log" && ! grep -q "upstream E detected\|V90 enter DATA" "$TMPDIR/cxe.log"'
 
 # Byte-exact relay and RTCP diagnostic negative controls.
 python3 tools/test_rtp_path_check.py
 ./v90_ja_match_test
 
 # V.90 9.4.1.6: optional error-control fallback cannot replace upstream B1.
-# The 4-point placement on this capture decodes no valid frame; it is refused
-# out of sample (0.597 from the grid) and the 9.4.1 B1 deadline retrains.
-ME_MODE=v90 ME_V90_TRN2D_SYMBOLS=8000 python3 tools/replay_dte_check.py --expect unconnected --require-log "B1 placed from the 4-point signal, out of sample" --require-log "no B1 20000 ms after INFO1a" -- ./v90_engine_replay reference-data/artifacts/cx93001-connect-without-b1-20261023/live-rx.g711 ulaw --fast --sync --echo-ref --sip-answer
+# The 4-point placement on this capture decodes no valid frame.  Since the
+# data-mode CP no longer swaps the equalizer under CP' (2026-12-02) this call
+# decodes CP' and E, and the E route places that B1 unvalidated (the MT9234
+# rows need that route); the upstream is then lost (0.661 from the grid)
+# before any CONNECT, so the 9.4.1 B1 deadline still runs and retrains.
+ME_MODE=v90 ME_V90_TRN2D_SYMBOLS=8000 python3 tools/replay_dte_check.py --expect unconnected --require-log "upstream carrier lost" --require-log "no B1 20000 ms after INFO1a" -- ./v90_engine_replay reference-data/artifacts/cx93001-connect-without-b1-20261023/live-rx.g711 ulaw --fast --sync --echo-ref --sip-answer
 ./v90_b1_state_test
 # Sustained upstream loss is actionable before baseline learning completes.
 python3 tools/test_v90_early_loss.py

@@ -2211,6 +2211,10 @@ typedef struct
         channel solution to the wrong one. */
     int eq_coeff_save_baud_rate;
     int eq_coeff_save_high_carrier;
+    /*! \brief V.90 upstream: the saved Phase-3 coefficients go back in at the
+        E-to-B1 boundary (begin_rx_data()), not when the data-mode CP is
+        accepted -- CP' and E still arrive on the CP-stage taps (9.4.2.3-.4). */
+    bool v90_eq_restore_pending;
     complexf_t eq_buf[V34_EQUALIZER_MASK + 1];
     float eq_delta;
     /*! \brief Exponential moving average of equalizer output magnitude for fixed-radius QPSK target. */

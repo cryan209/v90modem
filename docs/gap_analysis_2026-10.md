@@ -52,8 +52,9 @@ That is the vendors' real code, not their chips on a real line.
   avoids the window, and that is peer-specific (the steer breaks Broadcom and
   Intel live). Our retry already recovers it
   ([dmodem_interop.md](dmodem_interop.md), "The Agere's Sd/Ja window is the
-  peer's"). Left open: one Agere Phase 4 (tx_phase 15) retrain after a good
-  TRN1d, seen once offline.
+  peer's"). The Phase 4 (tx_phase 15) retrain after a good TRN1d was ours
+  and is fixed: the Phase-3 equalizer went back in under CP'/E (Agere CP'
+  61 -> 84 of 96, E-only 21 -> 0, retrains 1 -> 0; same doc, 2 December).
 - **Live V.92 PCM upstream is untested.** Every live vendor-peer V.92 offer
   settled on V.90 with a V.34 upstream. Only the offline matrix and slmodemd
   exercise PCM upstream. No hardware V.92 peer yet (CX93001 is the candidate).

@@ -20185,6 +20185,7 @@ SPAN_DECLARE(void) v34_force_v90_phase4_cp_rx(v34_state_t *s)
        renegotiation path does, was measured worse (see the step-size note
        after v90_startup_cp_adapt()). */
     equalizer_save(&s->rx);
+    s->rx.v90_eq_restore_pending = false;
     s->rx.phase4_da_active = 0;
     s->rx.phase4_da_seeded = 0;
     s->rx.phase4_da_derot = 0;
@@ -20253,6 +20254,7 @@ SPAN_DECLARE(void) v34_v90_force_reneg_cp_rx(v34_state_t *s)
     /* Save the FRESH taps: the periodic equalizer restore would otherwise put
        the stale ones back a few hundred milliseconds later. */
     equalizer_save(&s->rx);
+    s->rx.v90_eq_restore_pending = false;
     V34_RX_LOG(&s->logging, SPAN_LOG_FLOW,
              "Rx - V.90 9.6: CP conditioning with a fresh equalizer; SCR trains it\n");
 }
@@ -20734,21 +20736,24 @@ SPAN_DECLARE(int) v34_v90_prepare_upstream_data(v34_state_t *s,
        after B1 while a replay of its own recording -- same samples, same
        parameters, ring length ruled out by a 14 s / 0.4 s control -- holds it
        for the whole call, and the equalizer live inherits here and the replay
-       does not is the state that differs. */
-    {
-        V34_RX_LOG(&s->logging, SPAN_LOG_FLOW,
-                 "Rx - V.90 upstream data prepare: equalizer saved at baud %d "
-                 "carrier %s, preparing baud %d carrier %s\n",
-                 s->rx.eq_coeff_save_baud_rate,
-                 s->rx.eq_coeff_save_high_carrier ? "high" : "low",
-                 baud_rate,
-                 high_carrier ? "high" : "low");
-        {
-            cvec_copyf(s->rx.eq_coeff, s->rx.eq_coeff_save,
-                       V34_EQUALIZER_PRE_LEN + 1 + V34_EQUALIZER_POST_LEN);
-        }
-        /*endif*/
-    }
+       does not is the state that differs.
+
+       The restore itself waits for begin_rx_data().  This runs when the
+       data-mode CP is accepted, and the analogue modem is still sending
+       CP' and then E on the CP-stage taps (9.4.2.3-9.4.2.4).  Swapping the
+       taps here cut that stream at the CP's last bit: against D-Modem's
+       Agere, 18 of 44 first Phase 4s lost CP' (16 still caught E, 2 caught
+       neither and the Agere retrained after 4.9 s at our tx_phase 15).
+       With the restore deferred it was 42 of 42 CP' (docs/dmodem_interop.md,
+       2 December 2026). */
+    V34_RX_LOG(&s->logging, SPAN_LOG_FLOW,
+             "Rx - V.90 upstream data prepare: equalizer saved at baud %d "
+             "carrier %s, preparing baud %d carrier %s\n",
+             s->rx.eq_coeff_save_baud_rate,
+             s->rx.eq_coeff_save_high_carrier ? "high" : "low",
+             baud_rate,
+             high_carrier ? "high" : "low");
+    s->rx.v90_eq_restore_pending = true;
     s->rx.v90_t3_prepared = true;
     s->rx.v90_t3_trellis_size = trellis_size;
     /* This context's externally visible current rate is the selected V.90
@@ -22179,6 +22184,15 @@ static int begin_rx_data(v34_state_t *s, bool report_e)
     memset(s->rx.xt, 0, sizeof(s->rx.xt));
     memset(s->rx.x, 0, sizeof(s->rx.x));
     memset(s->rx.ww, 0, sizeof(s->rx.ww));
+    /* The Phase-3 equalizer v34_v90_prepare_upstream_data() kept for the
+       E-to-B1 boundary: coefficients only, the history stays (see there). */
+    if (s->rx.v90_eq_restore_pending)
+    {
+        cvec_copyf(s->rx.eq_coeff, s->rx.eq_coeff_save,
+                   V34_EQUALIZER_PRE_LEN + 1 + V34_EQUALIZER_POST_LEN);
+        s->rx.v90_eq_restore_pending = false;
+    }
+    /*endif*/
     /* V.34 10.1.3.1 initializes the B1 data scrambler independently of
        the preceding MP/E descrambler stream. */
     s->rx.scramble_reg = 0;
