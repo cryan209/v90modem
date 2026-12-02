@@ -45,10 +45,15 @@ That is the vendors' real code, not their chips on a real line.
   so the Intel lands on V.90 at 52000 offline, 3/3.
 
 **Still open (P1/P2):**
-- **Agere first-attempt retrain.** Its TRN1d verdict follows Sd's phase
-  against its Ja. The exact steer (`ME_V90_SD_JA_PHASE=36`) gives 7/8 vs 3/8
-  but breaks Broadcom and Intel live, so it is off. No peer-safe fix yet
-  ([agere notes in dmodem_interop.md](dmodem_interop.md)).
+- ~~**Agere first-attempt retrain.**~~ Closed 2 December as the peer's own
+  behaviour. D-Modem's `half_open8` sends a byte-identical Sd/TRN1d. Over the
+  same 24 round trips the Agere gets first-attempt V.90 15/24 against it,
+  against 18/24 for us, and final V.90 15/24 against our 21/24. Only Sd timing
+  avoids the window, and that is peer-specific (the steer breaks Broadcom and
+  Intel live). Our retry already recovers it
+  ([dmodem_interop.md](dmodem_interop.md), "The Agere's Sd/Ja window is the
+  peer's"). Left open: one Agere Phase 4 (tx_phase 15) retrain after a good
+  TRN1d, seen once offline.
 - **Live V.92 PCM upstream is untested.** Every live vendor-peer V.92 offer
   settled on V.90 with a V.34 upstream. Only the offline matrix and slmodemd
   exercise PCM upstream. No hardware V.92 peer yet (CX93001 is the candidate).

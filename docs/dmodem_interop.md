@@ -841,6 +841,40 @@ Broadcom/Intel preferences are different Sd/Ja phases, so no single fixed
 phase works for every peer. The Agere only costs one retrain and ~9 s at the
 same or a higher rate. The knob stays an experiment, off.
 
+**The Agere's Sd/Ja window is the peer's, not ours (control run, 2026-12-02).**
+D-Modem's own digital modem (`half_open8`) sends Sd, S̄d and TRN1d
+byte-identical to ours (above). Against it, the Agere shows the same window.
+- **Setup.** On CT 128 (`/root/ago8d.sh`), `half_agdbg` called `half_open8` with
+  `NET=8000:8000:ulaw`, no loop, and `NET_DELAY` = n/8 ms for n = 0..23.
+  That is one sample per step each way, so the round trip ran 0-46 samples in
+  steps of 2.
+- **No delay.** 16 runs at zero delay are identical: first TRN1d SNR 29 dB,
+  V.90 46666 on the first attempt. Against open8 the Agere's Ja start does not
+  wander. Against us it does, which is why our offline runs scatter.
+- **The sweep.** The first SNR rises by about 1 dB per sample of round trip,
+  29 dB at 0 to 43 dB at 16. It falls to 1 dB at 18-20 and 26-38 (15-20 dB at
+  36-38). It sits at 24-27 dB from 40 to 46, and 48 dB at 22-24. This is the
+  sawtooth measured against our steer, period 48.
+
+| digital modem, same 24 round trips | first-attempt V.90 | final V.90 | final V.34 |
+|---|---|---|---|
+| `half_open8` (D-Modem) | 15 | 15 (41333-53333) | 9 (33600) |
+| `half_v90modem` (0107f41a, defaults) | 18 | 21 (46666-54666) | 3 (31200) |
+
+So any digital modem whose Sd reaches the Agere at an arbitrary phase of its
+Ja loses about 40% of first attempts. That includes D-Modem's reference
+implementation. The grid is the Agere library's own: `half_agere.cpp` only
+walks the AC'97 buffer descriptors that the library programs. Only Sd's timing
+can avoid the window, and the live A/B above shows that timing is
+peer-specific. There is no peer-safe fix in our signal to find. The natural
+retry (the 0 ms slot, f07cb576) already recovers it better than open8 does.
+This is closed as a property of the peer.
+
+One run of ours (round trip 0) passed TRN1d at 35 dB, but the Agere retrained
+during our Phase 4 (tx_phase 15). Its retry then retrained in Jd, and the call
+ended in V.34 31200 at 44.7 s. That is not the Sd/Ja window. It looks like the
+Intel's tx_phase 15 retrain on the steer arm, seen once here.
+
 **ESS lost echoes/pings: our 2 s renegotiation TRN2d against the ESS's rate hunting (FIXED, 7f093948).**
 The ESS (es56hpi.sys) opens a §9.6 rate renegotiation every 4-8 s of data as
 it hunts its downstream rate (drn 19 -> 18 -> 19 -> 20 -> 19 live; down to 15
