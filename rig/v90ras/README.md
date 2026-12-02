@@ -2716,3 +2716,24 @@ The deploy did not regress the Agere. Its V.34 fallbacks come from the
 first-attempt Phase 3/4 retrains in both arms. The difference between the
 arms is more likely variation in that than an effect of a change that acts
 only after Phase 4. Left on 13891113.
+
+## Deployed eebdc452 (2026-12-02 14:44)
+
+Carries eebdc452. In V.90 Phase 4 the Phase-3 equalizer now goes back in at
+the E-to-B1 boundary, not when the data-mode CP is accepted, so CP' and E are
+no longer cut off (§9.4.2.3-.5). The §9.4.1 B1 deadline also stays armed
+until CONNECT when the upstream is lost first (§9.4.1.6). Offline, against the
+Agere, 96 calls per arm: CP' 61 -> 84, E-only 21 -> 0, tx_phase 15 retrains
+1 -> 0 ([docs/dmodem_interop.md](../../docs/dmodem_interop.md)). Built in
+`/root/deploy-5640b4d3` at eebdc452 (`/root/deploy-eebdc452.build.log`), md5
+`ced05420…`, kept as `/opt/v90ras/sip_v90_modem.eebdc452` (previous as
+`.pre-eebdc452`). Installed by rename with `/run/v90ras/busy` empty and no
+PPP interface up; only `v90ras` was restarted.
+
+Live from CT 128 (`half_sip_call.py` to 2950, `ATX3;AT+MS=V90`,
+14:45-14:52; bridge copy current, mid-call underruns 0 on every call): 8/8
+PASS, LCP echoes and pings 10/10 each.
+- Agere 4/4 at V.90: 50666 twice and 53333 twice, CONNECT after 23.2-31.9 s.
+- Broadcom 46666, Intel 54666, ESS 50666, HSF 115200 (DTE rate).
+- Journal: 25 CP' received by the streaming decoder, 12 E events, and no
+  Phase 4 retrain.
