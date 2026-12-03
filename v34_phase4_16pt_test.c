@@ -521,6 +521,34 @@ static void check_k56_cc_tail_sample_boundary(void)
     puts("PASS: K56 CC-to-L1 boundary fills every requested line sample");
 }
 
+static void check_l2_grade_uses_all_occupied_tones(void)
+{
+    const int weakened_hz[] = {750, 1050, 1650, 2250};
+    v34_state_t *s = v34_init(NULL, 2400, 21600, true, true, NULL, NULL, NULL, NULL);
+    int carrier;
+    int pre_emphasis;
+
+    assert(s);
+    s->rx.l1_l2_gain_count = 1;
+    /* V.34 §10.1.2.4/Table 17: the receive analyser reports gain
+       only for transmitted probe tones. */
+    for (int hz = 150; hz <= 3750; hz += 150)
+    {
+        if (hz != 900 && hz != 1200 && hz != 1800 && hz != 2400)
+            s->rx.l1_l2_gain_sum[hz/150 - 1] = 1000.0f;
+    }
+    assert(v34_l2_probe_result(s, V34_BAUD_RATE_2400, &carrier, &pre_emphasis, 9) == 9);
+    for (unsigned k = 0; k < sizeof(weakened_hz)/sizeof(weakened_hz[0]); k++)
+    {
+        int bin = weakened_hz[k]/150 - 1;
+
+        s->rx.l1_l2_gain_sum[bin] = 10.0f;
+        assert(v34_l2_probe_result(s, V34_BAUD_RATE_2400, &carrier, &pre_emphasis, 9) == 8);
+        s->rx.l1_l2_gain_sum[bin] = 1000.0f;
+    }
+    v34_free(s);
+}
+
 static void check_k56_info1a_mode_flags(void)
 {
     /* V.34 Table 16 framing/CRC remains common; K56flex Draft 0.23 4.1
@@ -579,6 +607,7 @@ int main(void)
     int symbols;
 
     assert(s);
+    check_l2_grade_uses_all_occupied_tones();
     check_k56_info1a_mode_flags();
     check_k56_cc_tail_sample_boundary();
     check_k56_probe_window();

@@ -814,3 +814,35 @@ available to select in that direction.
 The runs are `baud-sweep-{2400,2743,2800,3000}` and
 `baud-only-{2743,3000}` under `/tmp/eicon-393c9d10.EE9IXb` on CT 117.
 The test span had zero channels in use after the sweep.
+
+### Caller transmit audit and L2 grading correction (2026-12-04)
+
+The local RTP transmit taps from the working 3200 call and the two
+single-rate trials contain an identical A-law probe sequence across
+160 ms of L1 and approximately 540 ms of L2. L2 is 6.02 dB below L1.
+The 21 occupied tone levels span 0.20 dB, and the largest of the four
+omitted bins is 40.3 dB below the median probe tone. These measurements
+are at the softmodem transmit tap. The probe at the Diva receiver
+was outside this capture.
+
+The audit found a local L2 grading defect. A second tone mask in
+`v34_l2_probe_result()` treated 750, 1050, 1650 and 2250 Hz as
+omitted even though V.34 §10.1.2.4, Table 17 transmits them. The
+scorer now uses all measured bins inside the candidate's band.
+The receive analyser already leaves the four omitted
+bins (900, 1200, 1800 and 2400 Hz) at zero. The focused regression
+puts a notch at each previously skipped tone in turn and checks
+that the projected rate drops from 21600 to 19200 bit/s. The old
+scorer failed that test. With the fix, 133 selected V.34 cases and
+13 shared-path K56/V.90/V.92/V.56 cases passed.
+
+On the wired retest, the corrected 2743-only and 3000-only INFO1c
+still asked for the low carrier, pre-emphasis 0, and projected
+26400 and 28800 bit/s respectively. The captures contain seven
+CRC-valid Diva replies across those two trials, all selecting
+2400 in both directions. Both trials reached the 28 s deadline
+without entering Phase 3. The 3200-ceiling control selected 3200,
+connected at 31200 bit/s both ways in 19.47 s, and returned 10/10
+exact LCP echoes with zero PPP FCS errors. All three calls reported
+zero RTP loss. The retest is under `l2-audit-{3200,2743,3000}`
+in `/tmp/eicon-393c9d10.EE9IXb` on CT 117.

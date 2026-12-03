@@ -1327,11 +1327,6 @@ static int v34_l2_probe_result(v34_state_t *s,
                                int *pre_emphasis,
                                int configured_max_n)
 {
-    static const int tone_present[25] =
-    {
-        1, 1, 1, 1, 0, 1, 0, 1, 1, 1, 0, 1, 1,
-        1, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1
-    };
     float baud;
     float noise;
     float best_score;
@@ -1410,11 +1405,12 @@ static int v34_l2_probe_result(v34_state_t *s,
                 float filter_gain;
                 float response_db;
 
-                if (!tone_present[i])
-                    continue;
                 f = 150.0f*(i + 1);
                 if (f < centre - 0.48f*baud  ||  f > centre + 0.48f*baud)
                     continue;
+                /* V.34 §10.1.2.4/Table 17: the receive analyser leaves
+                   the four untransmitted tone bins at zero. Use every
+                   measured probe tone inside this candidate's band. */
                 channel_gain = s->rx.l1_l2_gain_sum[i]/s->rx.l1_l2_gain_count;
                 if (channel_gain <= 0.0f)
                     continue;
