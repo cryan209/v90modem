@@ -48,6 +48,32 @@ encoding and precoder coefficients are session state.
 | 11.6 | Rate renegotiation | V.90-specific external-symbol seam exists | Implement plain-V.34 S/S-bar/TRN/MP/E renegotiation while preserving carrier/timing state. |
 | 11.7 | Cleardown | No qualified duplex procedure | Implement zero-rate MP exchange and deterministic DTE carrier loss. |
 
+## Reproduced Phase 2 gaps (2026-12-04)
+
+- **Lost INFO1c.** In a waveform-only duplex V.34 control, INFO1a was
+  received at 2.02 s. With the first INFO1c muted for its transmit
+  interval, the answerer sent INFOMARKSa for 16.58 s and the caller was
+  still waiting at 20 s after sending one INFO1c. The plain caller needs
+  the INFOMARKSa retrain or resend path required by §11.2.2.1.6.
+- **INFO1a consistency.** The plain caller accepted 3200 toward the
+  caller and 2400 toward the answerer with both INFO0 asymmetry maxima
+  set to zero. It also accepted an upstream 3429 selection with the
+  answerer's 3429 permission clear. Table 16 requires consistency with
+  both INFO0s before retuning or starting Phase 3.
+- **Invalid INFO1c rows.** With only a 3200 row available, the answerer
+  selected it with pre-emphasis 15 in one check and projected-rate
+  code 15 in another. Table 15 defines maxima of 10 and 14 respectively.
+  The selector should consider only valid rows.
+- **Probe frequency offset.** A synthetic 1052 Hz pilot in the 1050 Hz
+  probe bin measured −2.003 Hz across three accepted blocks. Rejecting
+  the middle block changed the reported offset to −4.006 Hz. The
+  phase difference has the wrong sign for received minus transmitted
+  frequency (§10.1.2.3.4–5), and it uses a 20 ms divisor even across a
+  skipped 20 ms block.
+
+These reproductions isolate local behavior. They leave the cause of the
+Diva's 2400 selection on the wired 2743-only and 3000-only calls open.
+
 ## Ordered implementation and qualification
 
 1. Make INFO1c and INFO1a measurement-driven and preserve the selected
