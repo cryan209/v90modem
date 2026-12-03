@@ -11218,10 +11218,12 @@ static int v34_restart_baud_locked(void)
         baud = cap;
     /* V.34 §§5.2, 11.2.1 and 11.5. An unsuccessful primary-channel
        attempt can try another profile when INFO1c/INFO1a are exchanged
-       again. The original INFO0 still bounds the optional symbol rates
+       again, including when Phase 2 could not find a pair at all.
+       The original INFO0 still bounds the optional symbol rates
        during a tone-initiated retrain. */
     if (!g_v34_attempt_baud || !v34_is_duplex(g_v34) || g_data_connect_reported
-        || v34_get_tx_stage(g_v34) < V34_TX_STAGE_FIRST_S
+        || (v34_get_tx_stage(g_v34) < V34_TX_STAGE_FIRST_S
+            && !v34_phase2_no_rate_pair(g_v34))
         || tx_code < 0 || tx_code >= 6 || rx_code < 0 || rx_code >= 6)
         return baud;
 
@@ -19677,6 +19679,12 @@ skip_8k_codewords:
                 /* Clause 12 fax recovery uses 12.7/12.8 in the modem;
                  * the full-duplex loss watchdog must not launch 11.6 over it. */
                 if (g_mod == ME_MOD_V34 && g_v34 && v34_is_duplex(g_v34)) {
+                    if (v34_phase2_no_rate_pair(g_v34)
+                        && restart_v34_phase2_locked(
+                            "no compatible INFO1c/L2 symbol-rate pair; retrain per 11.5.2.1")) {
+                        pthread_mutex_unlock(&g_state_mtx);
+                        return;
+                    }
                     /* Plain V.34 can sit in PHASE3_WAIT_S for the whole call
                      * when the far end's symbol clock is not phase-locked to
                      * our sample grid -- measured over a Conexant HSF DAA

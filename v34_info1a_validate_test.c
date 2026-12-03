@@ -29,6 +29,38 @@ static int try_frame(v34_rx_state_t *s, int pe, int rate, int a2c, int c2a)
     return process_rx_info1a(s, &s->info1a, buf);
 }
 
+static void check_answer_without_rate_pair(void)
+{
+    v34_state_t *call = v34_init(NULL, 3200, 31200, true, true, NULL, NULL, NULL, NULL);
+    v34_state_t *answer = v34_init(NULL, 3200, 31200, false, true, NULL, NULL, NULL, NULL);
+    int16_t from_call[80];
+    int16_t from_answer[80];
+
+    assert(call && answer);
+    for (int block = 0; block < 600 && !answer->rx.info1c_received; block++)
+    {
+        int call_len = v34_tx(call, from_call, 80);
+        int answer_len = v34_tx(answer, from_answer, 80);
+        v34_rx(answer, from_call, call_len);
+        v34_rx(call, from_answer, answer_len);
+    }
+    assert(answer->rx.info1c_received);
+    assert(answer->rx.received_event == V34_EVENT_INFO1_OK);
+
+    /* Model a caller offering only 3429 in INFO1c (Table 15)
+       against an answerer capped at 3200. */
+    memset(answer->rx.info1c.rate_data, 0, sizeof(answer->rx.info1c.rate_data));
+    answer->rx.info1c.rate_data[V34_BAUD_RATE_3429].max_bit_rate = 14;
+    v34_tx(answer, from_answer, 80);
+    assert(v34_phase2_no_rate_pair(answer));
+    assert(v34_get_tx_stage(answer) < V34_TX_STAGE_INFO1);
+
+    assert(v34_restart(answer, 3200, 31200, true) == 0);
+    assert(!v34_phase2_no_rate_pair(answer));
+    v34_free(answer);
+    v34_free(call);
+}
+
 int main(void)
 {
     v34_state_t *v = v34_init(NULL, 2400, 9600, true, true, NULL, NULL, NULL, NULL);
@@ -53,6 +85,7 @@ int main(void)
     assert(try_frame(rx, 3, 9, 4, 4) == 0);             /* a valid one still goes through */
     assert(rx->info1a_received && rx->info1a.baud_rate_a_to_c == 4);
     v34_free(v);
-    puts("PASS: V.34 INFO1a undefined selections rejected without side effects");
+    check_answer_without_rate_pair();
+    puts("PASS: V.34 INFO1a validates received and transmitted selections");
     return 0;
 }

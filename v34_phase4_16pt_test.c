@@ -544,7 +544,18 @@ static void check_k56_info1a_mode_flags(void)
         for (int k56 = 1; k56 >= 0; k56--)
         {
             v34_set_k56_phase2(s, k56);
+            if (!k56)
+            {
+                /* Plain V.34 needs a viable INFO1c row and a measured L2
+                   profile before it can encode the frequency offset. */
+                s->rx.info1c_received = true;
+                s->rx.info1c.rate_data[V34_BAUD_RATE_2400].max_bit_rate = 4;
+                s->rx.l1_l2_gain_count = 1;
+                for (int tone = 0; tone < 25; tone++)
+                    s->rx.l1_l2_gain_sum[tone] = 100.0f;
+            }
             info1_baud_init(s);
+            assert(s->tx.stage == V34_TX_STAGE_INFO1);
             int bits[70];
             for (int bit = 0; bit < 70; bit++)
                 bits[bit] = (s->tx.txbuf[bit/8] >> (bit%8)) & 1;

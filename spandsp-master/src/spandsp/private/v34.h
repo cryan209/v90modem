@@ -1183,6 +1183,7 @@ typedef struct
         several seconds later and waits there only about 2 s, so the probe has
         to be offered more than once to land inside that window. */
     int phase2_resume_count;
+    bool phase2_no_rate_pair;
 
     /*! \brief V.90 mode: when true, INFO0 uses V.90 INFO0d format (62 bits)
         instead of standard V.34 INFO0 (49 bits).  Set by external v90 module. */

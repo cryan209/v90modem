@@ -486,6 +486,9 @@ SPAN_DECLARE(bool) v34_v92_pcm_upstream_selected(v34_state_t *s);
     \return The current TX stage (v34_tx_stages_e value). */
 SPAN_DECLARE(int) v34_get_tx_stage(v34_state_t *s);
 
+/*! True when the duplex answerer has no compatible INFO1a selection. */
+SPAN_DECLARE(bool) v34_phase2_no_rate_pair(v34_state_t *s);
+
 /*! \brief The half-duplex primary channel data signalling rate settled by the
            V.34 12.4 MPh exchange, in bit/s, or 0 if no MPh has been received.
            12.4.1.3 and 12.4.2.4 are the same rule read from the two ends, so

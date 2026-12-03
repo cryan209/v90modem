@@ -652,3 +652,20 @@ both directions. The Diva accepted the requested limits and reported
 them back in `AT+MS?`. The three summaries are under
 `/tmp/eicon3429-{client.3O3cNY,strict.qHiAIX,both.nvV1sS}/run/` on
 eicon420.
+
+### Recovering before Phase 3 when there is no compatible pair
+
+The plain V.34 answerer now retrains according to §11.5.2.1 if the
+caller's INFO1c and its own L2 probe leave no compatible symbol-rate
+pair. It skips the invalid INFO1a so neither side starts equalizer
+training on an excluded Table 15 row. The existing startup retry can
+try another profile within the configured limits, using the original
+INFO0 capabilities.
+
+An A-law engine-pair test sent a 3429-only INFO1c on its first attempt
+to an answerer preferring 3200. The control sent a 3200-baud INFO1a with
+zero projected rate and connected at 19.14 s after recovery. The revised
+answerer retrained immediately, retried with 3429, and connected at
+16.96 s. Both builds carried exact payload at 33600 bit/s each way
+after recovery. This is a software A/B. The change still needs a live
+call with the Diva as caller.

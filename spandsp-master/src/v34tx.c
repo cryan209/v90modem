@@ -1729,7 +1729,7 @@ static void prepare_info1c(v34_state_t *s)
 }
 /*- End of function --------------------------------------------------------*/
 
-static void prepare_info1a(v34_state_t *s)
+static bool prepare_info1a(v34_state_t *s)
 {
     int rx_carrier[6];
     int rx_pre_emphasis[6];
@@ -1814,9 +1814,14 @@ static void prepare_info1a(v34_state_t *s)
 
     if (best_score < 0)
     {
-        /* §11.2.1.2.9 reaches INFO1a only after a valid INFO1c and probe.
-           Do not manufacture a usable static profile if those prerequisites
-           are absent; the Phase-2 recovery/retrain path must handle it. */
+        /* Table 16 requires an answer-to-call rate usable in Table 15.
+           Let the host restart ranging via §11.5.2.1. K56flex still needs
+           its separate mode/law signalling in the shared INFO1a layout. */
+        if (!s->rx.k56_phase2)
+        {
+            s->tx.phase2_no_rate_pair = true;
+            return false;
+        }
         answer_to_call = s->tx.baud_rate;
         call_to_answer = s->rx.baud_rate;
         s->tx.info1a.use_high_carrier = false;
@@ -1856,6 +1861,7 @@ static void prepare_info1a(v34_state_t *s)
              baud_rate_parameters[call_to_answer].baud_rate,
              s->tx.info1a.use_high_carrier ? "high" : "low",
              s->tx.info1a.max_data_rate*2400);
+    return true;
 }
 /*- End of function --------------------------------------------------------*/
 
@@ -7799,7 +7805,8 @@ static void info1_baud_init(v34_state_t *s)
     }
     else
     {
-        prepare_info1a(s);
+        if (s->tx.phase2_no_rate_pair || !prepare_info1a(s))
+            return;
         /* K56flex Draft 0.23 4.1 common Phase 2 uses the V.34 Table 16
            INFO1a layout, but legacy HSF 1201efa0 interprets bits 40:49 as
            mode/power/law flags (received INFO1a+0x30), not frequency offset.
@@ -12676,6 +12683,12 @@ SPAN_DECLARE(int) v34_get_tx_stage(v34_state_t *s)
 }
 /*- End of function --------------------------------------------------------*/
 
+SPAN_DECLARE(bool) v34_phase2_no_rate_pair(v34_state_t *s)
+{
+    return s->tx.phase2_no_rate_pair;
+}
+/*- End of function --------------------------------------------------------*/
+
 SPAN_DECLARE(int) v34_get_phase3_j_bits(v34_state_t *s)
 {
     return s->rx.phase3_j_bits;
@@ -13630,6 +13643,7 @@ static int v34_tx_restart(v34_state_t *s, int baud_rate, int bit_rate, int high_
     s->tx.k56_rtd = -1;
     s->tx.v90_info1a_total_retries = 0;
     s->tx.v90_phase2_info0_recovery_loops = 0;
+    s->tx.phase2_no_rate_pair = false;
     s->tx.phase3_call_wait_j = false;
     /* -1, not 0, so stage-change logging can tell "not started yet" from
        "started at sample 0" and does not report a Phase 2 elapsed time before
