@@ -169,6 +169,29 @@ static int mp_bits_per_symbol(v34_state_t *s, int j, bool reneg)
     return s->tx.txptr - before;
 }
 
+/* V.34 §§9.7 and 10.1.3: the ESS's expanded 3200/31200 profile needs
+   the constellation's mean power through the native B1 entry. The
+   half_open8 transmit projection gives the reference energy and gain
+   at the same nominal training RMS (docs/dmodem_interop.md). */
+static void check_native_nonlinear_power(void)
+{
+    v34_state_t *s = v34_init(NULL, 3200, 31200, false, true,
+                             fake_get_bit, NULL, NULL, NULL);
+
+    assert(s);
+    assert(!v34_seed_tx_data(s, 13, V34_TRELLIS_16, 1, 1, NULL));
+    s->tx.negotiated_rates_valid = true;
+    s->tx.negotiated_rate_c_to_a = 13;
+    s->tx.negotiated_rate_a_to_c = 13;
+    s->rx.last_rx_mp_valid = true;
+    s->rx.last_rx_mp.expanded_shaping = 1;
+    s->rx.last_rx_mp.use_non_linear_encoder = true;
+    data_baud_init(s);
+    assert(fabs(s->tx.nl_avg_energy - 673.08) < 0.5);
+    assert(fabs(s->tx.data_symbol_scale - 0.15945) < 0.0001);
+    v34_free(s);
+}
+
 /* Exercise the native data_baud_init(), not V.90's separate handover.
  * Clause 9.6.2's feedback uses raw x(n), 9.7 projects the output, and
  * 10.1.3.1 resets all precoding memory before every B1, including 11.6.
@@ -204,7 +227,7 @@ static void check_native_data_entry(int calling, int rate_n, int nonlinear, int 
     /* V.90 uses GPA in either role. Native V.34 uses GPC for the caller,
        GPA for the answerer (7-1/7-2); retain that directional distinction. */
     control->tx.scrambler_tap = native->tx.scrambler_tap;
-    v34_normalise_data_symbol_scale(control);
+    v34_normalise_data_symbol_scale(control, false);
     assert(!v34_seed_tx_data(raw, rate_n, 0, 0, 1, h));
     raw->tx.scrambler_tap = native->tx.scrambler_tap;
     for (int frame = 0; frame < raw->tx.parms.p; frame++)
@@ -625,6 +648,7 @@ int main(void)
     check_hdx_pph_power();
     check_hdx_primary_s_sequence();
     check_low_rate_mapping_bit_count();
+    check_native_nonlinear_power();
     puts("PASS: 8.2/9.3.2 low-rate mapping consumes the normative bit count");
     puts("PASS: 10.2.4.5 PPh preserves nominal control-channel power");
     puts("PASS: Table 23 note 2 source MPh bits 29:32 are zero in both call roles");

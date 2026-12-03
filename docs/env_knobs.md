@@ -121,7 +121,7 @@ or the makefile, `s` a script, `d` a current doc, `h` `docs/project_history.md`
 | `ME_TX_NOISE_RMS` | modem_engine.c | 0 | t | transmitted in ME_DATA |
 | `ME_V34_B1_FALL_FORWARD` | modem_engine.c | 1 | t | And the other way: B1 says the line carries MORE than the first MP |
 | `ME_V34_B1_FIT_SNR` | v34rx.c |  | d | Where B1 conditioning made its fit, B1's SNR is read through the fitted |
-| `ME_V34_B1_RATE_MARGIN_DB` | modem_engine.c |  | d | TRN picked the rate we asked for; B1 re-reads the same SNR a moment |
+| `ME_V34_B1_RATE_MARGIN_DB` | modem_engine.c |  | sd | TRN picked the rate we asked for; B1 re-reads the same SNR a moment |
 | `ME_V34_B1_RENEG` | modem_engine.c | 1 | dh | ME_V34_B1_RENEG=1 tries 11.6 first: S, S-bar, TRN, MP, E and B1 at |
 | `ME_V34_B1_V42_DEFER_MS` | modem_engine.c | 4000 | - | Let V.42 detection (8.10) finish first.  The calling modem sends its |
 | `ME_V34_DATA_CARRIER_TRACK` | v34rx_data.c |  | sd |  |

@@ -11087,14 +11087,80 @@ static complex_sig_t get_data_baud(v34_state_t *s)
 }
 /*- End of function --------------------------------------------------------*/
 
-/* V.34 10.1.3: the modulation factors must be compensated so that PP/TRN power is
-   maintained in B1 and DATA.  Measure a reset-state superframe through the
-   negotiated mapper and set data_symbol_scale to bring it to the nominal symbol
-   RMS.  Both the native V.34 entry (data_baud_init) and the V.90 analogue handover
-   (v34_v90_begin_tx_data) need this: the latter used to skip it, leaving the scale
-   at 1.0, so the upstream B1 went out 8 to 16 dB hot depending on the rate and
-   clipped at N=13. */
-static void v34_normalise_data_symbol_scale(v34_state_t *s)
+enum { V34_RING_TABLE_SIZE = sizeof(g2s)/sizeof(g2s[0]) };
+
+/* V.34 §§8.2, 9.4 and 9.7. For an unprecoded signal the rotations
+   preserve energy. Sample the shell ranks across their entire range,
+   then average over all Q points in each ring. One B1/mark superframe
+   overrepresents some rings (695.7 vs 673.1 mean energy at 3200/31200
+   expanded) and leaves data too quiet relative to training (§10.1.3). */
+static void v34_add_ring_weights(v34_tx_state_t *tx, int k, double weight,
+                                 double *ring_weights)
+{
+    const uint32_t ranks = UINT32_C(1) << k;
+    const uint32_t samples = ranks < 8192 ? ranks : 8192;
+    const uint32_t stride = ranks/samples;
+    const double per_symbol = weight/(8*samples);
+    uint32_t random = 1;
+    uint32_t counts[V34_RING_TABLE_SIZE] = {0};
+
+    for (uint32_t i = 0; i < samples; i++)
+    {
+        /* Spread the samples within the equal-size rank intervals as well
+           as across them: a fixed stride aliases the shell rank divisions. */
+        random = random*UINT32_C(1664525) + UINT32_C(1013904223);
+        tx->r0 = i*stride + (uint32_t) (((uint64_t) stride*random) >> 32);
+        shell_map(tx);
+        for (int j = 0; j < 8; j++)
+            counts[tx->mjk[j]]++;
+    }
+    for (int m = 0; m < V34_RING_TABLE_SIZE; m++)
+        ring_weights[m] += per_symbol*counts[m];
+}
+
+static void v34_normalise_unprecoded_nonlinear(v34_tx_state_t *tx,
+                                             v34_tx_state_t *probe)
+{
+    double mean_energy = 0.0;
+    double warped_energy = 0.0;
+    double ring_weights[V34_RING_TABLE_SIZE] = {0};
+    const int q_points = 1 << tx->parms.q;
+    const int rings = tx->parms.m > 0 ? tx->parms.m : 1;
+    const double high = (double) tx->parms.r/tx->parms.p;
+
+    if (high > 0.0)
+        v34_add_ring_weights(probe, tx->parms.k, high, ring_weights);
+    if (high < 1.0)
+        v34_add_ring_weights(probe, tx->parms.k > 0 ? tx->parms.k - 1 : 0,
+                             1.0 - high, ring_weights);
+
+    for (int i = 0; i < rings*q_points; i++)
+    {
+        const int re = v34_superconstellation[i][0];
+        const int im = v34_superconstellation[i][1];
+        mean_energy += (re*re + im*im)*ring_weights[i/q_points]/q_points;
+    }
+    for (int i = 0; i < rings*q_points; i++)
+    {
+        const int re = v34_superconstellation[i][0];
+        const int im = v34_superconstellation[i][1];
+        const double energy = re*re + im*im;
+        const double zeta = 0.3125*energy/mean_energy;
+        const double phi = 1.0 + zeta/6.0 + zeta*zeta/120.0;
+        warped_energy += energy*phi*phi*ring_weights[i/q_points]/q_points;
+    }
+    tx->nl_avg_energy = (float) mean_energy;
+    tx->data_symbol_scale = V34_NOMINAL_SYMBOL_RMS/(float) sqrt(warped_energy);
+    V34_TX_LOG(tx_log_state(tx), SPAN_LOG_FLOW,
+               "Tx - nonlinear data normalization: mean energy=%.2f scale=%.6f (V.34 9.7, 10.1.3)\n",
+               mean_energy, tx->data_symbol_scale);
+}
+
+/* V.34 §10.1.3. Set data_symbol_scale to bring the negotiated mapper to the
+   nominal symbol RMS in both native V.34 and the V.90 analogue upstream
+   handover. Without it the analogue's B1 went out 8 to 16 dB hot and clipped
+   at N=13. */
+static void v34_normalise_data_symbol_scale(v34_state_t *s, bool native_duplex)
 {
     s->tx.data_symbol_scale = 1.0f;
     {
@@ -11103,12 +11169,14 @@ static void v34_normalise_data_symbol_scale(v34_state_t *s)
                     : ((s->tx.conv_encode_table == v34_conv32_encode_table)
                        ? V34_TRELLIS_32 : V34_TRELLIS_16);
         int16_t precoder[6];
+        bool unprecoded = true;
         v34_state_t *probe;
 
         for (int i = 0; i < 3; i++)
         {
             precoder[2*i] = s->tx.precoder_coeffs[i].re;
             precoder[2*i + 1] = s->tx.precoder_coeffs[i].im;
+            unprecoded &= precoder[2*i] == 0 && precoder[2*i + 1] == 0;
         }
         probe = v34_init(NULL,
                          baud_rate_parameters[s->tx.baud_rate].baud_rate,
@@ -11120,6 +11188,13 @@ static void v34_normalise_data_symbol_scale(v34_state_t *s)
                                 s->tx.use_non_linear_encoder,
                                 s->tx.parms.expanded_shaping, precoder) == 0)
         {
+            if (native_duplex && s->tx.nl_x_warp && unprecoded
+                && s->tx.parms.bit_rate == probe->tx.parms.bit_rate)
+            {
+                v34_normalise_unprecoded_nonlinear(&s->tx, &probe->tx);
+                v34_free(probe);
+                return;
+            }
             double energy = 0.0;
             int symbols = 0;
             int16_t frame[16];
@@ -11271,7 +11346,8 @@ static void data_baud_init(v34_state_t *s)
     s->tx.y0 = 0;
     s->tx.state = 0;
     s->tx.nl_x_warp = s->tx.use_non_linear_encoder;
-    v34_normalise_data_symbol_scale(s);
+    v34_normalise_data_symbol_scale(s, s->tx.duplex && !s->tx.v90_v34_fallback
+                                      && !s->tx.v90_mode);
     s->tx.current_modulator = V34_MODULATION_V34;
     s->tx.tx_data_mode = true;
     if (!s->tx.duplex)
@@ -12451,7 +12527,7 @@ SPAN_DECLARE(int) v34_v90_begin_tx_data(v34_state_t *s,
     /* The digital modem's MP selects the non-linear encoder for this transmitter, and
        V.34 9.7 applies it to the whole transmitted signal x(n). */
     s->tx.nl_x_warp = (use_non_linear_encoder != 0);
-    v34_normalise_data_symbol_scale(s);
+    v34_normalise_data_symbol_scale(s, false);
     /* V.90 §8.5.1/§9.4.2.5 uses V.34's B1: the first data frame is scrambled
        ones with every data-mode state reset.  get_data_baud() already does
        exactly that before returning to the normal get-bit callback.  Preserve

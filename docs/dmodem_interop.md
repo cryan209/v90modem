@@ -1294,11 +1294,104 @@ CHECK=1 CAPTURE=1 tools/dmodem_matrix.sh /tmp/ess-v34-check \
 
 The regression checks the asymmetric rates and exact data. A second
 sweep through that row gave 11/12 first-attempt connections and 12/12
-exact transfers. The 31200 downstream retrain remains open. The captures
-establish that we transmitted the XID response and that it crossed
-netsim intact. The ESS capture boundary is the input to its codec
-model, before the internal decoder. The captures and control logs are
-under `/tmp/ess-v34-xid.TbJ1t9` on CT 128.
+exact transfers. The follow-up below fixes the 31200 downstream retrain.
+These captures establish that we transmitted the XID response and that it
+crossed netsim intact at the input to the ESS codec model. The captures
+and control logs are under `/tmp/ess-v34-xid.TbJ1t9` on CT 128.
+
+### ESS at 3200 baud: reference B1 and codec input (2026-12-03)
+
+We compared the uncapped ESS at 31200 bit/s with a 3200-baud
+`half_open8` answerer on the same 8000:8000 μ-law link. Four original
+reference captures showed 5120T of TRN in each phase, a 64-state request
+for the upstream, and type 1 MP with all six precoder coefficients zero.
+Our answerer sent type 0 MP. In a 12-delay paired sweep, the ESS
+retrained on 12/12 with type 0 and 10/12 with type 1. Only one call in
+the type 1 arm connected at 31200 both ways on the first attempt. In a
+separate six-delay sweep, extending Phase 3 TRN to 5120T retrained on
+5/6, requesting 64-state upstream on 4/6, and holding Phase 4 TRN to at
+least 5120T on 4/6. The control retrained on 3/6. The MP and training
+controls were scratch builds (V.34 §§10.1.3.8–10.1.3.9 and 11.4).
+
+`half_open8` carried its TX scrambler from E into B1. With the V.34
+§10.1.3.1 reset added on an isolated build, it connected on the same
+10/12 delays, all at 31200 in both directions with exact data. The two
+failures in each arm timed out at MP. With the reset, its first 128 B1
+symbols matched the phase of ours at all four measured delays.
+
+An input tap immediately before the ESS harness's `es_sample()` recorded
+the 9600 Hz codec input after the resampler. A waveform fit trained on idle
+symbols and scored on the first XID measured 36.0–37.3 dB for our four
+calls (three retrained), and 35.3–36.4 dB for the four reference calls
+(all connected on the first attempt). The first responses had valid FCS
+in both builds (V.42 §8.10.2). Ours was 43 octets offering V.42bis, sent
+537–547 ms after the start of B1. The reference sent 59 octets offering
+V.44, 270–320 ms after B1. Reducing our V.42 transmit hold from 500 ms to
+250 or 0 ms yielded 8/12 and 10/12 retrains respectively, versus 7/12
+with 500 ms in the same sweep.
+
+With `AT+DS44=3,0,0,2048,2048,255,255,6144,6144` the answerer sent
+the reference's 59-octet XID byte for byte, including its FCS. Each arm
+still retrained on 9/12 delays. Both arms eventually delivered exact
+payload in all 12 calls. In another control, with buffered V.14 at both
+ends and payload delayed 2.5 s after CONNECT, the ESS received bad
+downstream data on 4/4 of our calls at 31200. It received exact data on
+all four calls from `half_open8` at 31200 and on all four from us with the
+28800 downstream cap. This reproduces the downstream problem outside LAPM.
+Changing just the 3200-baud transmit pulse shaper from 12% to 10% roll-off
+or removing its Kaiser window each yielded 4/6 retrains, against 4/6 with
+the standard shaper.
+
+**Fix.** The data transmitter used one superframe of scrambled marks to
+estimate the constellation power. At 3200 baud and 31200 bit/s with
+expanded shaping, that measured a mean squared radius of 695.71. The
+reference's nonlinear projection yielded 673.08 in the same units.
+The data gain was 0.15689, versus 0.15945 for the reference when expressed
+at our nominal training RMS. Setting just that gain in a six-delay pilot
+gave 6/6 first-attempt connections at 31200 both ways, versus 1/6.
+Setting both values also gave 6/6 first-attempt connections and 6/6 exact
+buffered V.14 transfers. The independent symbol oracle matched 8000 raw
+symbols per reference capture after removing the radial projection
+in all four captures (V.34 §§9.3–9.7 and 10.1.3.1).
+
+Native V.34 duplex with unprecoded nonlinear encoding now estimates mean
+power across the negotiated shell-rank distribution and all Q points,
+weighted by the high/low mapping-frame ratio (V.34 §§8.2, 9.4, 9.7 and 10.1.3).
+It calculates 673.08 and a gain of 0.159443 at 3200/31200. In a
+paired `NET_DELAY=0–11` ms sweep, it connected at 31200 both ways in
+14.6–14.9 s on 12/12 first attempts and transferred exact data.
+The control needed a retrain on 8/12 and reached 31200 both ways on 3/12
+first attempts. The raw V.14 follow-up transferred exact data at 31200
+both ways on 4/4 fixed calls and 1/4 controls.
+
+The final build transferred exact data without a full retrain on 12/12
+in a second sweep. Ten had both CONNECT rates at 31200. At delay 7 ms
+the B1 check requested 28800 by §11.6 before CONNECT. At delay 9 ms our
+Phase 4 receiver requested 28800 upstream in its first MP. The standard
+28800-down control and the four HSF, Agere and Broadcom V.90 rows also
+passed the matrix data checks on the final build.
+
+The D-Modem regression checks 31200 downstream, exact payload in both
+directions, and the absence of a Phase 2 restart. It gives the upstream
+B1 measurement a 3 dB margin and defaults to a 3 ms line delay. All five
+repeats at that delay passed. In a separate default-command A/B, the
+fixed build passed and the original fell to 28800. Sweeping the strict
+check across 0–11 ms gave 10/12 passes with the fix and 3/12 with the
+control. The native B1 unit test also checks the calculated energy and
+scale independently of the harness:
+
+```bash
+CHECK=1 CAPTURE=1 tools/dmodem_matrix.sh /tmp/ess-v34-check \
+  '^ess_v34_3200_31200_ulaw\|'
+```
+
+The captures are in `/tmp/ess-3200-phases.DsJYei`,
+`/tmp/ess-3200-mptype.AnrenF`, `/tmp/ess-open8-b1.fuSrj0` and
+`/tmp/ess-3200-hold.tb9VGf` on CT 128. The waveform and payload controls
+are in `/tmp/ess-3200-v14-control.rU2eNj`, `/tmp/ess-3200-pulse.pXw6Rt`,
+`/tmp/ess-3200-xid-content.hWw4JQ`, `/tmp/ess-3200-nonlinear.0QpEY6`,
+`/tmp/ess-3200-normalise.OBkdPl`, `/tmp/ess-3200-native-check.OrUoqt`
+and `/tmp/ess-3200-regression-final.M2hyQk`.
 
 ### V.34 answerer tries another symbol rate on a startup retrain (2026-12-03)
 
