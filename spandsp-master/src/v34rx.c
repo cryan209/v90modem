@@ -5307,22 +5307,28 @@ static int process_rx_info1a(v34_rx_state_t *s, info1a_t *info1a, uint8_t buf[])
             return -1;
         }
         /*endif*/
-        /* V.34 10.1.2.3.5/Table 16 bits 34:36 select answer->call,
-           which is this call modem receiver's direction.  Carrier and
-           pre-emphasis came from the INFO1c row we transmitted earlier.
-           Bits 37:39 select our transmitter and are applied by v34tx.c. */
-        if (info1a->baud_rate_a_to_c >= V34_BAUD_RATE_2400
-            && info1a->baud_rate_a_to_c <= V34_BAUD_RATE_3429)
+        /* V.34 §10.1.2.3.5/Table 16 bits 34:36 must select an
+           answer-to-call symbol rate usable in our INFO1c. Under
+           §10.1.2.3.4/Table 15, a zero projected rate excludes the row.
+           Bits 37:39 describe the opposite direction and use the
+           answerer's probe results. */
+        if (!s->local_info1c_usable[info1a->baud_rate_a_to_c])
         {
-            s->baud_rate = info1a->baud_rate_a_to_c;
-            s->high_carrier = s->local_info1c_high_carrier[s->baud_rate];
-            s->v34_carrier_phase_rate =
-                dds_phase_ratef(carrier_frequency(s->baud_rate, s->high_carrier));
-            create_godard_coeffs(&s->pri_ted,
-                                 carrier_frequency(s->baud_rate, s->high_carrier),
-                                 baud_rate_parameters[s->baud_rate].baud_rate,
-                                 0.99f);
+            V34_RX_LOG(s->logging, SPAN_LOG_FLOW,
+                       "Rx INFO1a rejected: answer-to-call baud code %d excluded by INFO1c\n",
+                       info1a->baud_rate_a_to_c);
+            *info1a = saved_info1a;
+            return -1;
         }
+
+        s->baud_rate = info1a->baud_rate_a_to_c;
+        s->high_carrier = s->local_info1c_high_carrier[s->baud_rate];
+        s->v34_carrier_phase_rate =
+            dds_phase_ratef(carrier_frequency(s->baud_rate, s->high_carrier));
+        create_godard_coeffs(&s->pri_ted,
+                             carrier_frequency(s->baud_rate, s->high_carrier),
+                             baud_rate_parameters[s->baud_rate].baud_rate,
+                             0.99f);
 
         log_info1a(s->logging, false, info1a);
     }
@@ -6838,7 +6844,7 @@ static void put_info_bit(v34_rx_state_t *s, int bit, int time_offset)
                 case V34_RX_STAGE_INFO1A:
                     if (process_rx_info1a(s, &s->info1a, s->info_buf) < 0)
                     {
-                        /* Undefined selections: no INFO1_OK, no state change. */
+                        /* Rejected selection: keep waiting for a usable INFO1a. */
                         s->received_event = V34_EVENT_NONE;
                         break;
                     }
@@ -22596,6 +22602,7 @@ int v34_rx_restart(v34_state_t *s, int baud_rate, int bit_rate, int high_carrier
     s->rx.info0_received = false;
     s->rx.info1a_received = false;
     s->rx.info1c_received = false;
+    memset(s->rx.local_info1c_usable, 0, sizeof(s->rx.local_info1c_usable));
     s->rx.k56_phase2 = false;
     s->rx.repeated_info0c_pending = false;
     s->rx.repeated_info0a_pending = false;

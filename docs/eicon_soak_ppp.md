@@ -669,3 +669,40 @@ answerer retrained immediately, retried with 3429, and connected at
 16.96 s. Both builds carried exact payload at 33600 bit/s each way
 after recovery. This is a software A/B. The change still needs a live
 call with the Diva as caller.
+
+### Checking the selected INFO1c row on receipt of INFO1a
+
+Re-demodulating the forced caller tap found two CRC-valid INFO1c frames
+at 3.13 s and 7.01 s. Both offered 33600 bit/s at 3429 baud and zero
+at all other symbol rates. The Diva's CRC-valid INFO1a at 7.32 s selected
+2400 baud in both directions, with a 24000 bit/s projection for the
+caller-to-answer direction. The trace establishes that the Diva sent the
+selection. Its firmware's reason for selecting 2400 remains unknown.
+
+V.34 §10.1.2.3.4, Table 15 defines a zero projection as an unusable
+symbol rate for answer-to-caller transmission. The answerer decodes the
+caller's per-rate rows, combines the usable rows with its own L2 results
+for the opposite direction, and encodes the pair in INFO1a
+(§11.2.1.2.9 and §10.1.2.3.5, Table 16). In the reverse capture, our
+older answerer received the Diva's INFO1c at 2.05 s with 2400 and 3200
+available and 3429 excluded. When its pair search failed, it reused its
+startup symbol rates and transmitted 3429 in both directions at 2.23 s.
+The answerer retrain described above replaces that fallback.
+
+Our caller used to accept the Diva's 2400 selection because its INFO1a
+parser checked the CRC and field ranges but did not check the outgoing
+offer. It now retains the usable rows it sends in INFO1c and rejects
+an excluded answer-to-caller selection (Table 16 bits 34–36) before
+retuning or advancing to Phase 3. The caller-to-answer selection is
+based on the answerer's receive probe.
+
+The focused regression reproduced acceptance of the 2400/2400, 24000
+bit/s reply with the old parser. With the check, the same selection
+leaves the receiver waiting for INFO1a and a valid 3429/3429 reply
+is accepted. On the answerer side, a 3200-baud ceiling plus a 3429-only
+offer requests retrain before INFO1a, while a 3200-only offer yields
+3200/3200. The 3200-baud A-law loopback negotiated 31200 bit/s both
+ways and received 1,000,584 and 1,001,676 bits with zero errors.
+The filtered V.34 fast tier passed all 133 cases, including the duplex
+matrix and engine-pair calls. The revised build has yet to be tested
+in a live Diva call.

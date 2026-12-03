@@ -1,4 +1,4 @@
-/* V.34 Table 16: undefined INFO1a selections are not a negotiation.
+/* V.34 Tables 15 and 16: validate INFO1a fields and symbol-rate selections.
  * Includes the production v34rx.c so the static parser can be called after
  * the framing/CRC stage.  A rejected frame must change nothing and must not
  * set info1a_received; a defined one must still be accepted afterwards. */
@@ -29,7 +29,7 @@ static int try_frame(v34_rx_state_t *s, int pe, int rate, int a2c, int c2a)
     return process_rx_info1a(s, &s->info1a, buf);
 }
 
-static void check_answer_without_rate_pair(void)
+static void check_answer_rate_pair(int offered_baud)
 {
     v34_state_t *call = v34_init(NULL, 3200, 31200, true, true, NULL, NULL, NULL, NULL);
     v34_state_t *answer = v34_init(NULL, 3200, 31200, false, true, NULL, NULL, NULL, NULL);
@@ -46,18 +46,57 @@ static void check_answer_without_rate_pair(void)
     }
     assert(answer->rx.info1c_received);
     assert(answer->rx.received_event == V34_EVENT_INFO1_OK);
+    for (int baud = V34_BAUD_RATE_2400; baud <= V34_BAUD_RATE_3429; baud++)
+        assert(call->rx.local_info1c_usable[baud] ==
+               (answer->rx.info1c.rate_data[baud].max_bit_rate > 0));
 
-    /* Model a caller offering only 3429 in INFO1c (Table 15)
-       against an answerer capped at 3200. */
+    /* A caller offering one INFO1c row against an answerer capped at 3200. */
     memset(answer->rx.info1c.rate_data, 0, sizeof(answer->rx.info1c.rate_data));
-    answer->rx.info1c.rate_data[V34_BAUD_RATE_3429].max_bit_rate = 14;
+    answer->rx.info1c.rate_data[offered_baud].max_bit_rate =
+        offered_baud == V34_BAUD_RATE_3429 ? 14 : 13;
     v34_tx(answer, from_answer, 80);
-    assert(v34_phase2_no_rate_pair(answer));
-    assert(v34_get_tx_stage(answer) < V34_TX_STAGE_INFO1);
+    if (offered_baud == V34_BAUD_RATE_3429)
+    {
+        assert(v34_phase2_no_rate_pair(answer));
+        assert(v34_get_tx_stage(answer) < V34_TX_STAGE_INFO1);
+    }
+    else
+    {
+        assert(!v34_phase2_no_rate_pair(answer));
+        assert(v34_get_tx_stage(answer) == V34_TX_STAGE_INFO1);
+        assert(answer->tx.info1a.baud_rate_a_to_c == V34_BAUD_RATE_3200);
+        assert(answer->tx.info1a.baud_rate_c_to_a == V34_BAUD_RATE_3200);
+    }
 
     assert(v34_restart(answer, 3200, 31200, true) == 0);
     assert(!v34_phase2_no_rate_pair(answer));
     v34_free(answer);
+    v34_free(call);
+}
+
+static void check_diva_rate_selection(void)
+{
+    v34_state_t *call = v34_init(NULL, 3429, 33600, true, true, NULL, NULL, NULL, NULL);
+    v34_rx_state_t *rx;
+    info1a_t before;
+    int baud_before;
+
+    assert(call);
+    rx = &call->rx;
+    /* Reproduce the saved table rows: INFO1c offers only 3429;
+       Diva INFO1a selects 2400 in both directions with N=10. */
+    rx->local_info1c_usable[V34_BAUD_RATE_3429] = true;
+    before = rx->info1a;
+    baud_before = rx->baud_rate;
+    assert(try_frame(rx, 0, 10, V34_BAUD_RATE_2400, V34_BAUD_RATE_2400) < 0);
+    assert(!rx->info1a_received && rx->baud_rate == baud_before);
+    assert(memcmp(&before, &rx->info1a, sizeof(before)) == 0);
+
+    assert(try_frame(rx, 0, 14, V34_BAUD_RATE_3429, V34_BAUD_RATE_3429) == 0);
+    assert(rx->info1a_received && rx->baud_rate == V34_BAUD_RATE_3429);
+
+    assert(v34_restart(call, 3429, 33600, true) == 0);
+    assert(!rx->local_info1c_usable[V34_BAUD_RATE_3429]);
     v34_free(call);
 }
 
@@ -71,8 +110,7 @@ int main(void)
     rx = &v->rx;
     rx->v90_mode = false;
     rx->info1a_received = false;
-    for (int i = 0; i <= 5; i++)
-        rx->local_info1c_high_carrier[i] = false;
+    rx->local_info1c_usable[V34_BAUD_RATE_3200] = true;
 
     before = rx->info1a;
     assert(try_frame(rx, 15, 15, 7, 7) < 0);            /* the all-ones frame */
@@ -85,7 +123,9 @@ int main(void)
     assert(try_frame(rx, 3, 9, 4, 4) == 0);             /* a valid one still goes through */
     assert(rx->info1a_received && rx->info1a.baud_rate_a_to_c == 4);
     v34_free(v);
-    check_answer_without_rate_pair();
+    check_diva_rate_selection();
+    check_answer_rate_pair(V34_BAUD_RATE_3429);
+    check_answer_rate_pair(V34_BAUD_RATE_3200);
     puts("PASS: V.34 INFO1a validates received and transmitted selections");
     return 0;
 }

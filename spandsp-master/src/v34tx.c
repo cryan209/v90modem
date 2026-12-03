@@ -1703,6 +1703,8 @@ static void prepare_info1c(v34_state_t *s)
            modem is about to transmit so its upstream RX can apply it. */
         s->rx.local_info1c_high_carrier[i] =
             s->tx.info1c.rate_data[i].use_high_carrier;
+        if (!s->tx.v90_mode)
+            s->rx.local_info1c_usable[i] = s->tx.info1c.rate_data[i].max_bit_rate > 0;
     }
     s->tx.info1c.freq_offset = v34_info1c_frequency_offset(s);
     if (s->tx.info1c_fo_set)
@@ -1783,6 +1785,8 @@ static bool prepare_info1a(v34_state_t *s)
 
             answer_rate = s->rx.info1c.rate_data[a].max_bit_rate;
             answer_carrier = s->rx.info1c.rate_data[a].use_high_carrier;
+            /* Table 15 bits 30:33 and the equivalent bits in each row:
+               zero excludes this answer-to-call symbol rate. */
             if (answer_rate <= 0
                 || !v34_local_tx_carrier_supported(a, answer_carrier))
                 continue;
