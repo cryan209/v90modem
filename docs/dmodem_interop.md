@@ -194,12 +194,15 @@ The fall-back now skips 99, as the V.90 check always did. The B1 fall-forward
 no longer opens at a symbol rate the table doesn't cover, since nothing there
 could confirm it.
 
-**Still open.** When the B1 check retrains because B1 did not correlate, V.42
-detection may already have ended in the +ES V.14 fallback over the
-undecodable data. The retrain then resumes that V.14 link without
-re-detecting. The existing re-detect path (`g_data_link_redetect`) restarts
-the data stack and would report CONNECT a second time, so it does not apply
-as it stands.
+When B1 fails to correlate, V.42 detection may already have timed out on
+the undecodable bits. A full V.34 §11.5 retrain now reruns V.42 §7.2.1
+detection if it was still probing or had fallen back to buffered V.14.
+It retains any CONNECT already sent to the DTE.
+In the engine-pair regression, the answerer reported CONNECT 31200
+in buffered V.14 and retrained from 3200 to 3000 baud. On the retry,
+B1 measured 35.5 dB at the answerer and 35.7 dB at the caller. Both sides
+established LAPM at 26400 bit/s and exchanged their exact payloads.
+The answerer reported one CONNECT, before the retrain.
 
 ## The HSF's §9.6 stall on v90ras was CT 128's stale bridge (2026-12-01)
 

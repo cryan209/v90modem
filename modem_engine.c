@@ -372,6 +372,7 @@ static volatile bool g_data_link_failed = false;
    not decoding, so the next data-mode entry must run detection again rather
    than resume a link that was never established.  See DS_LINK_UNSUPPORTED. */
 static volatile bool g_data_link_redetect = false;
+static bool g_data_ec_fallback = false;
 /* V.42 8.10 detection is running: DS_LINK_DETECTING until an event resolves
    it.  Cleared per call and at every data_stack_start_online(). */
 static bool g_v42_detecting = false;
@@ -1007,6 +1008,7 @@ static void data_stack_link_event(void *user_data, ds_link_event_t event)
         break;
     case DS_LINK_FALLBACK:
         g_v42_detecting = false;
+        g_data_ec_fallback = true;
         /* +ES says error control is optional: carry on without it. */
         ME_LOG("[ME] no error-control peer (V.42 detection%s); continuing in "
                "buffered V.14 mode (+ES fallback)\n",
@@ -1135,7 +1137,9 @@ static bool me_v92_odp_bypass(void)
     return cfg.pqc != 3;
 }
 
-static int data_stack_start_online(int bit_rate, bool calling_party)
+static bool v34_test_bad_first_b1(void);
+
+static int data_stack_start_online_ex(int bit_rate, bool calling_party, bool redetect)
 {
     int result = 0;
     bool detect = g_data_lapm_detect;
@@ -1164,8 +1168,10 @@ static int data_stack_start_online(int bit_rate, bool calling_party)
        drain keeps it, it has to be discarded here, where data starts. */
     dring_clear(&upstream_ring);
     g_data_connect_rate = bit_rate;
-    g_data_connect_reported = false;
+    if (!redetect)
+        g_data_connect_reported = false;
     g_data_link_failed = false;
+    g_data_ec_fallback = false;
     g_v42_detecting = false;
     g_report_tx_rate = g_report_rx_rate = 0;
     if (g_data_framing == DS_FRAMING_V42 && detect && me_v92_odp_bypass()) {
@@ -1289,7 +1295,14 @@ static int data_stack_start_online(int bit_rate, bool calling_party)
         ds_v42_restart_t400(&g_data_stack, ME_V42_T400_DEFER_MS);
         g_data_t400_deferred = true;
     }
+    if (result == 0 && g_data_stack.v42 && v34_test_bad_first_b1())
+        ds_v42_restart_t400(&g_data_stack, 350);
     return result;
+}
+
+static int data_stack_start_online(int bit_rate, bool calling_party)
+{
+    return data_stack_start_online_ex(bit_rate, calling_party, false);
 }
 
 static int v22bis_get_bit_cb(void *user_data)
@@ -7745,6 +7758,18 @@ static bool b1_retrain_allowed(void)
     return cap > 0 && (int) g_loss_retrains < cap;
 }
 
+/* Exercise V.42 §7.2.1 and V.34 §11.5 recovery on a clean loopback. Shorten
+   the answerer's first T400, substitute marks, and force a poor B1 verdict. */
+static bool v34_test_bad_first_b1(void)
+{
+    static int enabled = -1;
+
+    if (enabled < 0)
+        enabled = parse_env_int("ME_V34_TEST_BAD_FIRST_B1", 0);
+    return enabled && !g_calling_party && g_mod == ME_MOD_V34
+        && g_loss_retrains == 0;
+}
+
 /* ME_V34_LOSS_HANGUP_AFTER_MS=<n>: once this call has been in data mode for
  * n ms, a receiver that stops decoding, or a peer retrain, ends the call
  * instead of retraining.  For a multilink PPP server (rig/v90ras): a member
@@ -7896,6 +7921,8 @@ static bool v34_b1_rate_check_locked(void)
 
     if (g_v34_b1_rate_checked || !g_v34 || v34_get_b1_snr_db(g_v34, &snr) != 0)
         return false;
+    if (v34_test_bad_first_b1())
+        snr = -12.0f;
     if (v34_own_reneg_held_locked())
         return false;
     /* Let V.42 detection (8.10) finish first.  The calling modem sends its
@@ -7962,7 +7989,9 @@ static bool v34_b1_rate_check_locked(void)
         ME_LOG("[ME] V.34 B1: did not correlate at %d baud (%.1f dB); retraining "
                "per 11.5 with %d baud as this call's symbol-rate ceiling\n",
                baud_by_code[rx_code], snr, g_v34_call_baud_cap);
-        (void) restart_v34_phase2_locked("B1 did not correlate at this symbol rate");
+        if (restart_v34_phase2_locked("B1 did not correlate at this symbol rate")
+            && (g_data_ec_fallback || g_v42_detecting))
+            g_data_link_redetect = true;
         return true;
     }
     if (snr < 6.0f)
@@ -11046,6 +11075,7 @@ static void cleanup_v34_v90_training_locked(void)
     g_v34_tried_bauds = 0;
     g_v34_rx_rate_backoff_n = 0;
     g_data_link_redetect = false;
+    g_data_ec_fallback = false;
     g_v42_detecting = false;
     g_data_loss_recovering = false;
     g_last_loss_retrain_ms = 0;
@@ -11243,6 +11273,12 @@ static bool restart_v34_phase2_ex_locked(const char *reason, bool responding)
     if (g_v34_attempt_baud)
         g_v34_attempt_baud = baud;
     if (g_state == ME_DATA) {
+        /* V.42 §7.2.1 detection belongs to the physical connection. Restart
+           an unfinished probe after a peer's §11.5 retrain, keeping LAPM or
+           MNP when detection has already succeeded. */
+        if (responding && v34_is_duplex(g_v34) && g_v42_detecting
+            && !g_v90_fallback_v34_logged)
+            g_data_link_redetect = true;
         g_retrain_from_data = true;
         g_state = ME_TRAINING;
         g_phase_start_ms = trace_now_ms();
@@ -13233,21 +13269,24 @@ static void v34_put_bit_cb(void *user_data, int bit)
                        layer survives it, so a re-entry after a retrain keeps
                        the data stack rather than restarting LAPM against a
                        peer still in the middle of its own connection. */
-                    if (g_retrain_from_data && !g_data_link_redetect) {
+                    if (g_data_link_redetect) {
+                        g_data_link_redetect = false;
+                        g_data_loss_recovering = false;
+                        g_retrain_from_data = false;
+                        g_data_framing = DS_FRAMING_V42;
+                        /* V.34 §11.5 preserves the DTE connection. A failed
+                           V.42 §7.2.1 probe may already have reported CONNECT
+                           in buffered V.14. Keep that result when probing again. */
+                        ME_LOG("[ME] V.42: re-running detection on the recovered link (%d bps)\n",
+                               rate);
+                        data_stack_start_online_ex(rate, g_calling_party, true);
+                    } else if (g_retrain_from_data) {
                         g_retrain_from_data = false;
                         g_data_connect_rate = rate;
                         ds_line_restored(&g_data_stack, rate);
                         ME_LOG("[ME] V.34 retrain complete; resuming the "
                                "existing data link (%d bps)\n", rate);
                     } else {
-                        if (g_data_link_redetect) {
-                            g_data_link_redetect = false;
-                            g_data_loss_recovering = false;
-                            g_retrain_from_data = false;
-                            ME_LOG("[ME] V.42 detection ran over a receiver "
-                                   "that was not decoding; re-running it on "
-                                   "the recovered link (%d bps)\n", rate);
-                        }
                         data_stack_start_online(rate, g_calling_party);
                     }
                     g_state = ME_DATA;
@@ -13312,7 +13351,7 @@ static void v34_put_bit_cb(void *user_data, int bit)
         return;
     }
     me_data_rx_first_bit();
-    ds_rx_put_bit(&g_data_stack, bit);
+    ds_rx_put_bit(&g_data_stack, v34_test_bad_first_b1() ? 1 : bit);
 }
 
 /* ------------------------------------------------------------------ */
