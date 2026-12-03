@@ -645,5 +645,10 @@ and the spectrum at its receiver remain unmeasured. The qualified
 configuration is still the normal negotiation at 3200 on this path.
 
 The forced taps were analysed from local scratch copies under
-`/tmp/eicon-force3429-taps.4bQx2o`. No modem settings were changed during
-the analysis.
+`/tmp/eicon-force3429-taps.4bQx2o`. The original caller logs on eicon420
+recorded `NO CARRIER` on all three reverse tests: uncapped V.34, a
+33600 receive minimum and maximum, and 33600 minimum and maximum in
+both directions. The Diva accepted the requested limits and reported
+them back in `AT+MS?`. The three summaries are under
+`/tmp/eicon3429-{client.3O3cNY,strict.qHiAIX,both.nvV1sS}/run/` on
+eicon420.
