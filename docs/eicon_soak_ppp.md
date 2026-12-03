@@ -667,8 +667,8 @@ to an answerer preferring 3200. The control sent a 3200-baud INFO1a with
 zero projected rate and connected at 19.14 s after recovery. The revised
 answerer retrained immediately, retried with 3429, and connected at
 16.96 s. Both builds carried exact payload at 33600 bit/s each way
-after recovery. This is a software A/B. The change still needs a live
-call with the Diva as caller.
+after recovery. This is a software A/B. The wired confirmation below
+covers a normal Diva caller with a compatible pair.
 
 ### Checking the selected INFO1c row on receipt of INFO1a
 
@@ -704,5 +704,36 @@ offer requests retrain before INFO1a, while a 3200-only offer yields
 3200/3200. The 3200-baud A-law loopback negotiated 31200 bit/s both
 ways and received 1,000,584 and 1,001,676 bits with zero errors.
 The filtered V.34 fast tier passed all 133 cases, including the duplex
-matrix and engine-pair calls. The revised build has yet to be tested
-in a live Diva call.
+matrix and engine-pair calls.
+
+### Wired confirmation on the 7930 span (2026-12-04)
+
+An isolated CT 117 build of `393c9d10` used PCMA with 40 ms local
+prefill. The spare Diva caller on ttyds6 dialled test endpoint 2906.
+The received, CRC-valid INFO1c offered 24000 bit/s at 2400 baud and
+31200 bit/s at 3200, with 3429 excluded. Our answerer sent a CRC-valid
+INFO1a selecting 3200 in both directions and projecting 31200 bit/s
+upstream. Both sides connected at 31200 bit/s. The engine entered V.34
+data 14.284 s after its trace origin, established LAPM, and both sides
+received all 10 test lines exactly.
+
+In the outgoing control, the same build dialled 7930 with its normal
+3429-baud ceiling. The Diva selected 3200 both ways in its CRC-valid
+INFO1a. The call reported one CONNECT at 31200 bit/s after 19.61 s,
+established LAPM, and returned 10/10 exact 200-byte LCP echoes with zero
+PPP FCS errors. Both calls reported zero RTP packet loss in either
+direction.
+
+A separate caller fixture zeroed every INFO1c row below 3429 while
+leaving the production negotiation code in use. Independent tap
+demodulation found four CRC-valid 3429-only INFO1c offers. The Diva
+answered all four with CRC-valid INFO1a selecting 2400 in both
+directions and projecting 24000 bit/s upstream. The revised caller
+stayed out of Phase 3 on all four attempts and restarted Phase 2
+each time the Diva returned to Tone A (§§11.2.2.1.6 and 11.5.1.2).
+The bounded call ended at the 30 s probe deadline without CONNECT.
+The Diva still selects an excluded rate on this forced offer.
+
+The test artifacts are under `/tmp/eicon-393c9d10.EE9IXb` on CT 117
+and `/tmp/eicon393c9d10-caller.rA34Vx` on eicon420. The temporary
+modems exited and the Diva caller port was idle after the checks.
