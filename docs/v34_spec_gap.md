@@ -48,31 +48,40 @@ encoding and precoder coefficients are session state.
 | 11.6 | Rate renegotiation | V.90-specific external-symbol seam exists | Implement plain-V.34 S/S-bar/TRN/MP/E renegotiation while preserving carrier/timing state. |
 | 11.7 | Cleardown | No qualified duplex procedure | Implement zero-rate MP exchange and deterministic DTE carrier loss. |
 
-## Reproduced Phase 2 gaps (2026-12-04)
+## Phase 2 recovery and validation fixes (2026-12-04)
 
 - **Lost INFO1c.** In a waveform-only duplex V.34 control, INFO1a was
   received at 2.02 s. With the first INFO1c muted for its transmit
   interval, the answerer sent INFOMARKSa for 16.58 s and the caller was
-  still waiting at 20 s after sending one INFO1c. The plain caller needs
-  the INFOMARKSa retrain or resend path required by §11.2.2.1.6.
+  still waiting at 20 s after sending one INFO1c. The plain caller now
+  detects INFOMARKSa while framing INFO1a and resends after the
+  §11.2.2.1.6 deadline. The same muted-frame test now receives INFO1a
+  after one resend.
 - **INFO1a consistency.** The plain caller accepted 3200 toward the
   caller and 2400 toward the answerer with both INFO0 asymmetry maxima
   set to zero. It also accepted an upstream 3429 selection with the
-  answerer's 3429 permission clear. Table 16 requires consistency with
-  both INFO0s before retuning or starting Phase 3.
+  answerer's 3429 permission clear. The parser now enforces Table 16
+  against both INFO0s before retuning. Tone-initiated retrains retain
+  the advertised limit when they omit INFO0.
 - **Invalid INFO1c rows.** With only a 3200 row available, the answerer
   selected it with pre-emphasis 15 in one check and projected-rate
-  code 15 in another. Table 15 defines maxima of 10 and 14 respectively.
-  The selector should consider only valid rows.
+  code 15 in another. The selector now skips rows outside the Table 15
+  ranges and selects the same row once both fields are valid.
 - **Probe frequency offset.** A synthetic 1052 Hz pilot in the 1050 Hz
   probe bin measured −2.003 Hz across three accepted blocks. Rejecting
   the middle block changed the reported offset to −4.006 Hz. The
-  phase difference has the wrong sign for received minus transmitted
-  frequency (§10.1.2.3.4–5), and it uses a 20 ms divisor even across a
-  skipped 20 ms block.
+  estimator now uses the received-minus-transmitted sign
+  (§10.1.2.3.4–5) and forms phase differences only between adjacent
+  accepted blocks. The regression measures +2 Hz to within 0.05 Hz
+  with an interference block between two valid pairs.
 
-These reproductions isolate local behavior. They leave the cause of the
-Diva's 2400 selection on the wired 2743-only and 3000-only calls open.
+The filtered fast tier passed 146 V.34 and shared modem tests. The
+isolated wired caller to 7930 also connected at 3200 baud and
+31200 bit/s both ways after 19.37 s, with 10/10 exact LCP echoes,
+zero PPP FCS errors and zero RTP packet loss. The capture is under
+`/tmp/eicon-393c9d10.EE9IXb/phase2-recovery-live` on CT 117. The
+cause of the Diva's 2400 selection on the wired 2743-only and
+3000-only calls remains open.
 
 ## Ordered implementation and qualification
 

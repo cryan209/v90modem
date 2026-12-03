@@ -37,6 +37,8 @@ static void check_answer_rate_pair(int offered_baud)
     int16_t from_answer[80];
 
     assert(call && answer);
+    v34_set_info0_max_baud_difference(call, 1);
+    v34_set_info0_max_baud_difference(answer, 2);
     for (int block = 0; block < 600 && !answer->rx.info1c_received; block++)
     {
         int call_len = v34_tx(call, from_call, 80);
@@ -46,6 +48,8 @@ static void check_answer_rate_pair(int offered_baud)
     }
     assert(answer->rx.info1c_received);
     assert(answer->rx.received_event == V34_EVENT_INFO1_OK);
+    assert(answer->rx.far_capabilities.max_baud_rate_difference == 1);
+    assert(answer->rx.local_info0_max_baud_difference == 2);
     for (int baud = V34_BAUD_RATE_2400; baud <= V34_BAUD_RATE_3429; baud++)
         assert(call->rx.local_info1c_usable[baud] ==
                (answer->rx.info1c.rate_data[baud].max_bit_rate > 0));
@@ -70,6 +74,7 @@ static void check_answer_rate_pair(int offered_baud)
 
     assert(v34_restart(answer, 3200, 31200, true) == 0);
     assert(!v34_phase2_no_rate_pair(answer));
+    assert(answer->rx.local_info0_max_baud_difference == 2);
     v34_free(answer);
     v34_free(call);
 }
@@ -100,6 +105,69 @@ static void check_diva_rate_selection(void)
     v34_free(call);
 }
 
+static void check_info1a_info0_limits(void)
+{
+    v34_state_t *call = v34_init(NULL, 3200, 31200, true, true, NULL, NULL, NULL, NULL);
+    v34_rx_state_t *rx;
+
+    assert(call);
+    rx = &call->rx;
+    rx->info0_received = true;
+    rx->local_info1c_usable[V34_BAUD_RATE_3200] = true;
+    rx->far_capabilities.max_baud_rate_difference = 5;
+    assert(try_frame(rx, 0, 9, V34_BAUD_RATE_3200, V34_BAUD_RATE_3000) < 0);
+    rx->local_info0_max_baud_difference = 5;
+    rx->far_capabilities.max_baud_rate_difference = 0;
+    assert(try_frame(rx, 0, 9, V34_BAUD_RATE_3200, V34_BAUD_RATE_3000) < 0);
+    rx->far_capabilities.max_baud_rate_difference = 5;
+    rx->far_capabilities.support_baud_rate_low_carrier[V34_BAUD_RATE_3429] = true;
+    assert(try_frame(rx, 0, 9, V34_BAUD_RATE_3200, V34_BAUD_RATE_3429) < 0);
+    assert(try_frame(rx, 0, 9, V34_BAUD_RATE_3200, V34_BAUD_RATE_2800) < 0);
+    assert(!rx->info1a_received);
+    assert(try_frame(rx, 0, 9, V34_BAUD_RATE_3200, V34_BAUD_RATE_3000) == 0);
+    assert(rx->info1a_received);
+    v34_free(call);
+}
+
+static void check_probe_frequency_offset(void)
+{
+    v34_state_t *answer = v34_init(NULL, 3200, 31200, false, true, NULL, NULL, NULL, NULL);
+    v34_rx_state_t *rx;
+
+    assert(answer);
+    rx = &answer->rx;
+    for (int i = 1; i < 8; i++)
+        rx->l1_l2_l1_empty[i] = 1500.0f;
+
+    /* Table 17 probe with a 1052 Hz pilot. Block 10 has interference
+       in the unoccupied 900 Hz bin and should be skipped. */
+    for (int block = 8; block <= 12; block++)
+    {
+        rx->l1_l2_duration = block;
+        for (int i = 0; i < LINE_PROBE_SAMPLES; i++)
+        {
+            double t = (block*LINE_PROBE_SAMPLES + i)/8000.0;
+            float sample = 0.0f;
+
+            for (int hz = 150; hz <= 3750; hz += 150)
+            {
+                if (hz != 900 && hz != 1200 && hz != 1800 && hz != 2400)
+                    sample += 100.0f*cos(2*M_PI*(hz == 1050 ? 1052 : hz)*t);
+            }
+            if (block == 10)
+                sample += 1000.0f*cos(2*M_PI*900*t);
+            rx->dft_buffer[i].re = sample;
+            rx->dft_buffer[i].im = 0.0f;
+        }
+        perform_l1_l2_analysis(rx);
+    }
+    assert(rx->l1_l2_gain_count == 4);
+    assert(rx->l1_l2_1050_phase_step_count == 2);
+    double offset_hz = rx->l1_l2_1050_phase_step_sum/(2*2*M_PI*0.020);
+    assert(fabs(offset_hz - 2.0) < 0.05);
+    v34_free(answer);
+}
+
 int main(void)
 {
     v34_state_t *v = v34_init(NULL, 2400, 9600, true, true, NULL, NULL, NULL, NULL);
@@ -124,6 +192,8 @@ int main(void)
     assert(rx->info1a_received && rx->info1a.baud_rate_a_to_c == 4);
     v34_free(v);
     check_diva_rate_selection();
+    check_info1a_info0_limits();
+    check_probe_frequency_offset();
     check_answer_rate_pair(V34_BAUD_RATE_3429);
     check_answer_rate_pair(V34_BAUD_RATE_3200);
     puts("PASS: V.34 INFO1a validates received and transmitted selections");

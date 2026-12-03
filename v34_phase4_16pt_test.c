@@ -324,7 +324,7 @@ static void check_v90_nominal_power_declaration(void)
         assert(s);
         v34_set_v90_mode(s, law);
         v34_tx_power(s, (float) power[i]);
-        assert(info0_sequence_tx(&s->tx) == 62);
+        assert(info0_sequence_tx(&s->tx, info0_max_baud_difference(&s->tx)) == 62);
         unsigned code = 0;
         for (int k = 0; k < 4; k++)
             code |= ((s->tx.txbuf[(29+k)/8] >> ((29+k)%8)) & 1) << k;
@@ -549,6 +549,61 @@ static void check_l2_grade_uses_all_occupied_tones(void)
     v34_free(s);
 }
 
+static void check_invalid_info1c_rows(void)
+{
+    v34_state_t *s = v34_init(NULL, 3200, 31200, false, true, NULL, NULL, NULL, NULL);
+
+    assert(s);
+    s->rx.info1c_received = true;
+    s->rx.l1_l2_gain_count = 1;
+    for (int i = 0; i < 25; i++)
+        s->rx.l1_l2_gain_sum[i] = 100.0f;
+
+    s->rx.info1c.rate_data[V34_BAUD_RATE_3200].max_bit_rate = 13;
+    s->rx.info1c.rate_data[V34_BAUD_RATE_3200].pre_emphasis = 15;
+    assert(!prepare_info1a(s));
+    s->rx.info1c.rate_data[V34_BAUD_RATE_3200].pre_emphasis = 0;
+    s->rx.info1c.rate_data[V34_BAUD_RATE_3200].max_bit_rate = 15;
+    assert(!prepare_info1a(s));
+    s->rx.info1c.rate_data[V34_BAUD_RATE_3200].max_bit_rate = 13;
+    assert(prepare_info1a(s));
+    assert(s->tx.info1a.baud_rate_a_to_c == V34_BAUD_RATE_3200);
+    v34_free(s);
+}
+
+static void check_v34_info1c_resend(void)
+{
+    v34_state_t *call = v34_init(NULL, 3200, 31200, true, true, NULL, NULL, NULL, NULL);
+    v34_state_t *answer = v34_init(NULL, 3200, 31200, false, true, NULL, NULL, NULL, NULL);
+    int16_t from_call[80], from_answer[80];
+    int offers = 0;
+    bool answer_sent_infomarksa = false;
+
+    assert(call && answer);
+    /* Send silence for the first INFO1c only, preserving the line clock.
+       The answerer's actual waveform must prompt a successful retry. */
+    for (int block = 0; block < 1000 && !call->rx.info1a_received; block++)
+    {
+        bool was_sending_info = call->tx.current_getbaud == get_info1_baud;
+        int call_len = v34_tx(call, from_call, 80);
+        bool sending_info = call->tx.current_getbaud == get_info1_baud;
+        if (!was_sending_info && sending_info)
+            offers++;
+        if (offers == 1 && (was_sending_info || sending_info))
+            memset(from_call, 0, call_len*sizeof(from_call[0]));
+        int answer_len = v34_tx(answer, from_answer, 80);
+        if (answer->tx.stage == V34_TX_STAGE_INFOMARKSA)
+            answer_sent_infomarksa = true;
+        v34_rx(answer, from_call, call_len);
+        v34_rx(call, from_answer, answer_len);
+    }
+    assert(answer_sent_infomarksa && offers == 2);
+    assert(answer->rx.info1c_received && call->rx.info1a_received);
+    puts("PASS: V.34 recovers a lost INFO1c on INFOMARKSa");
+    v34_free(answer);
+    v34_free(call);
+}
+
 static void check_k56_info1a_mode_flags(void)
 {
     /* V.34 Table 16 framing/CRC remains common; K56flex Draft 0.23 4.1
@@ -607,6 +662,8 @@ int main(void)
     int symbols;
 
     assert(s);
+    check_v34_info1c_resend();
+    check_invalid_info1c_rows();
     check_l2_grade_uses_all_occupied_tones();
     check_k56_info1a_mode_flags();
     check_k56_cc_tail_sample_boundary();

@@ -5320,6 +5320,28 @@ static int process_rx_info1a(v34_rx_state_t *s, info1a_t *info1a, uint8_t buf[])
             *info1a = saved_info1a;
             return -1;
         }
+        /* V.34 §10.1.2.3.5/Table 16: both INFO0 asymmetry limits apply,
+           and the upstream symbol rate must be usable at the answerer. */
+        if (s->info0_received)
+        {
+            int upstream = info1a->baud_rate_c_to_a;
+            int difference = abs(info1a->baud_rate_a_to_c - upstream);
+
+            if (difference > s->local_info0_max_baud_difference
+                || difference > s->far_capabilities.max_baud_rate_difference
+                || ((upstream == V34_BAUD_RATE_2743 || upstream == V34_BAUD_RATE_2800)
+                    && !s->far_capabilities.support_baud_rate_low_carrier[upstream])
+                || (upstream == V34_BAUD_RATE_3429
+                    && (!s->far_capabilities.support_baud_rate_low_carrier[upstream]
+                        || !s->far_capabilities.rate_3429_allowed)))
+            {
+                V34_RX_LOG(s->logging, SPAN_LOG_FLOW,
+                           "Rx INFO1a rejected: baud codes %d/%d conflict with INFO0\n",
+                           info1a->baud_rate_a_to_c, upstream);
+                *info1a = saved_info1a;
+                return -1;
+            }
+        }
 
         s->baud_rate = info1a->baud_rate_a_to_c;
         s->high_carrier = s->local_info1c_high_carrier[s->baud_rate];
@@ -6178,7 +6200,7 @@ static void put_info_bit(v34_rx_state_t *s, int bit, int time_offset)
         /*endif*/
         if (bit == 0)
         {
-            s->v90_infomarksa_run = 0;
+            s->infomarksa_run = 0;
             if (++s->persistence2 == 20)
             {
                 V34_RX_LOG(s->logging, SPAN_LOG_FLOW, "Rx - Tone A detected\n");
@@ -6209,14 +6231,14 @@ static void put_info_bit(v34_rx_state_t *s, int bit, int time_offset)
            the peer is retraining and we answer per 9.5.1.2.
            The threshold matches the 20 bauds the Tone A detector above uses,
            and is well past the 1-2 ones an isolated reversal produces. */
-        if (s->v90_infomarksa_run < 1000000)
-            s->v90_infomarksa_run++;
+        if (s->infomarksa_run < 1000000)
+            s->infomarksa_run++;
         /*endif*/
-        if (s->v90_infomarksa_run == 20)
+        if (s->infomarksa_run == 20)
         {
             V34_RX_LOG(s->logging, SPAN_LOG_FLOW,
                      "Rx - INFOMARKSa detected (%d consecutive ones)\n",
-                     s->v90_infomarksa_run);
+                     s->infomarksa_run);
             if (s->received_event == V34_EVENT_NONE
                 ||  s->received_event == V34_EVENT_TONE_SEEN)
             {
@@ -6531,6 +6553,15 @@ static void put_info_bit(v34_rx_state_t *s, int bit, int time_offset)
         /*endif*/
         s->persistence2 = 0;
         break;
+    }
+    /* V.34 §10.1.2.3.6: INFOMARKSa is continuous DPSK ones. Keep
+       framing INFO1a concurrently and exclude bits inside a frame. */
+    if (s->stage == V34_RX_STAGE_INFO1A && !s->v90_mode && s->calling_party)
+    {
+        if (!bit || !s->signal_present || s->bit_count > 0)
+            s->infomarksa_run = 0;
+        else if (s->infomarksa_run < 20)
+            s->infomarksa_run++;
     }
     /* V.34 12.2.1.4.1: repeated INFO0c is recovery, even after a tone
        reversal has occupied received_event. Keep CRC framing active. */
@@ -7206,6 +7237,8 @@ static int info_rx(v34_rx_state_t *s, const int16_t amp[], int len)
 V34_RX_LOG(s->logging, SPAN_LOG_FLOW, "Signal down\n");
                 s->signal_present = false;
                 s->persistence2 = 0;
+                if (!s->v90_mode)
+                    s->infomarksa_run = 0;
             }
             /*endif*/
         }
@@ -8281,7 +8314,11 @@ static int perform_l1_l2_analysis(v34_rx_state_t *s)
     }
     /*endif*/
     if (s->l1_l2_probe_ended  ||  skip_block)
+    {
+        /* The offset conversion assumes adjacent 20 ms blocks. */
+        s->l1_l2_have_prev_1050_phase = 0;
         return 0;
+    }
     /*endif*/
     /* Now resolve the analysis into gain and phase values for the bins which contain the tones */ 
     /* Base things around what happens at 1050Hz the first time through. */
@@ -8332,7 +8369,10 @@ static int perform_l1_l2_analysis(v34_rx_state_t *s)
         s->l1_l2_gain_count++;
         if (s->l1_l2_have_prev_1050_phase)
         {
-            step = phase_1050 - s->l1_l2_prev_1050_phase;
+            /* The DFT stores sin(phase) + j*cos(phase), so its polar
+               angle decreases with increasing input phase. INFO1
+               reports received minus transmitted frequency (Tables 15/16). */
+            step = s->l1_l2_prev_1050_phase - phase_1050;
             while (step > 3.14159265f)
                 step -= 2.0f*3.14159265f;
             while (step < -3.14159265f)
@@ -22603,6 +22643,7 @@ int v34_rx_restart(v34_state_t *s, int baud_rate, int bit_rate, int high_carrier
     s->rx.info1a_received = false;
     s->rx.info1c_received = false;
     memset(s->rx.local_info1c_usable, 0, sizeof(s->rx.local_info1c_usable));
+    s->rx.infomarksa_run = 0;
     s->rx.k56_phase2 = false;
     s->rx.repeated_info0c_pending = false;
     s->rx.repeated_info0a_pending = false;

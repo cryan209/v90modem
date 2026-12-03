@@ -2470,6 +2470,9 @@ typedef struct
     bool local_info1c_high_carrier[6];
     /*! Usable receive rows sent in the current V.34 INFO1c (Table 15). */
     bool local_info1c_usable[6];
+    /*! Maximum symbol-rate difference advertised in the local V.34 INFO0,
+        retained for §11.5 retrains that omit INFO0. */
+    int local_info0_max_baud_difference;
     /*! \brief Sticky flag for V.90 answerer recovery when stale INFO0a is seen
                during the INFO1a wait window. */
     bool v90_repeated_info0a_pending;
@@ -2500,7 +2503,7 @@ typedef struct
         tell INFOMARKSa (ones, a phase reversal every baud) from Tone A
         (unmodulated, so zeros) while waiting for INFO1a.  See
         V34_EVENT_INFOMARKSA_SEEN. */
-    int v90_infomarksa_run;
+    int infomarksa_run;
     /*! Goertzel state for the 1800 Hz guard tone and the 2400 Hz carrier, and
         the ratio between them in dB.  V.34 10.1.2.1 and 10.1.2.3 fix both
         levels, so the ratio says which state the peer is in:

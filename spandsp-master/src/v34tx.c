@@ -1119,7 +1119,7 @@ static int v90_info0d_nominal_power_code(const v34_tx_state_t *s)
 
 /* V34_INFO0_MAX_BAUD_DIFF=0..5: experiment.  Replaces INFO0 bits 21:23, the
    maximum allowed difference between the two directions' symbol rates (V.34
-   Table 12), in the INFO0 we send, and in the bound this modem itself applies
+   Table 14), in the INFO0 we send, and in the bound this modem itself applies
    when it answers (10.1.2.3.5, Table 16), so it never advertises a limit it
    ignores.  The native HSF K56flex client sends 0 where we send 5; the 7910
    offers K56flex to HSF and not to us (docs/k56flex_implementation.md,
@@ -1136,7 +1136,7 @@ static int info0_max_baud_difference(const v34_tx_state_t *tx)
 }
 /*- End of function --------------------------------------------------------*/
 
-static int info0_sequence_tx(v34_tx_state_t *s)
+static int info0_sequence_tx(v34_tx_state_t *s, int max_baud_difference)
 {
     uint8_t *t;
     uint16_t crc;
@@ -1281,7 +1281,7 @@ static int info0_sequence_tx(v34_tx_state_t *s)
     /* 21:23    Maximum allowed difference in symbol rates in the transmit and receive directions. With the symbol rates
                 labelled in increasing order, where 0 represents 2400 and 5 represents 3429, an integer between 0 and 5
                 indicates the difference allowed in number of symbol rate steps. */
-    bitstream_put(&bs, &t, info0_max_baud_difference(s), 3);
+    bitstream_put(&bs, &t, max_baud_difference, 3);
     /* 24       Set to 1 in an INFO0 sequence transmitted from a CME modem. */
     bitstream_put(&bs, &t, v34_capabilities.from_cme_modem, 1);
     /* 25       Set to 1 indicates the ability to support up to 1664-point signal constellations. */
@@ -1766,7 +1766,7 @@ static bool prepare_info1a(v34_state_t *s)
     /* V.34 10.1.2.3.5/Table 16: INFO1a jointly selects answer->call from
        the caller's INFO1c rows and call->answer from this receiver's L1/L2
        result.  The two INFO0 values bound their symbol-rate difference. */
-    allowed_difference = info0_max_baud_difference(&s->tx);
+    allowed_difference = s->rx.local_info0_max_baud_difference;
     if (allowed_difference > s->rx.far_capabilities.max_baud_rate_difference)
         allowed_difference = s->rx.far_capabilities.max_baud_rate_difference;
     answer_to_call = -1;
@@ -1781,9 +1781,10 @@ static bool prepare_info1a(v34_state_t *s)
 
             answer_rate = s->rx.info1c.rate_data[a].max_bit_rate;
             answer_carrier = s->rx.info1c.rate_data[a].use_high_carrier;
-            /* Table 15 bits 30:33 and the equivalent bits in each row:
-               zero excludes this answer-to-call symbol rate. */
-            if (answer_rate <= 0
+            /* V.34 §10.1.2.3.4/Table 15: zero excludes a row. The
+               projected rate and pre-emphasis codes must be defined. */
+            if (answer_rate <= 0 || answer_rate > 14
+                || s->rx.info1c.rate_data[a].pre_emphasis > 10
                 || !v34_local_tx_carrier_supported(a, answer_carrier))
                 continue;
             if (answer_rate > v34_configured_rate_n(s, a))
@@ -1933,20 +1934,7 @@ static void prepare_v90_info1a(v34_state_t *s)
     s->tx.info1a.power_reduction = 0;
     s->tx.info1a.additional_power_reduction = 0;
     s->tx.info1a.md = 0;
-    if (s->rx.l1_l2_1050_phase_step_count > 0) {
-        float offset_hz;
-        int offset_code;
-
-        offset_hz = (s->rx.l1_l2_1050_phase_step_sum
-                   / s->rx.l1_l2_1050_phase_step_count)
-                  / (2.0f*3.14159265f*0.020f);
-        offset_code = (int) lroundf(offset_hz/0.02f);
-        s->tx.info1a.freq_offset = (offset_code >= -511 && offset_code <= 511)
-                                ? offset_code : -512;
-    } else {
-        /* Table 10: -512 says the required 0.25 Hz accuracy was unavailable. */
-        s->tx.info1a.freq_offset = -512;
-    }
+    s->tx.info1a.freq_offset = v34_probe_frequency_offset(s);
 
     /* U_INFO is strictly greater than 66 and its point power may not exceed
        INFO0d's maximum.  Clamp a diagnostic preference rather than emit a
@@ -3589,7 +3577,8 @@ static complex_sig_t get_info0_baud(v34_state_t *s)
 static void info0_baud_init(v34_state_t *s)
 {
     V34_TX_LOG(&s->logging, SPAN_LOG_FLOW, "Tx - info0_baud_init()\n");
-    s->tx.txbits = info0_sequence_tx(&s->tx);
+    s->rx.local_info0_max_baud_difference = info0_max_baud_difference(&s->tx);
+    s->tx.txbits = info0_sequence_tx(&s->tx, s->rx.local_info0_max_baud_difference);
     s->tx.txptr = 0;
     s->tx.lastbit = complex_sig_set(TRAINING_SCALE(TRAINING_AMP), TRAINING_SCALE(0.0f));
     s->tx.current_modulator = V34_MODULATION_CC;
@@ -7590,7 +7579,7 @@ static complex_sig_t get_v34_call_phase3_wait_baud(v34_state_t *s)
 
 static complex_sig_t get_v34_call_info1a_wait_baud(v34_state_t *s)
 {
-    /* V.34 11.2.1.1.9 and 11.3.1.1.1: INFO1a still arrives on the answer
+    /* V.34 11.2.1.1.8 and 11.3.1.1.1: INFO1a still arrives on the answer
        modem's control channel after INFO1c transmission completes.  Do not
        switch this receiver to the primary channel until INFO1a has selected
        its answer-to-call baud/carrier parameters. */
@@ -7603,6 +7592,15 @@ static complex_sig_t get_v34_call_info1a_wait_baud(v34_state_t *s)
         s->tx.phase3_call_wait_j = true;
         s->tx.current_getbaud = get_v34_call_phase3_wait_baud;
     }
+    else if (++s->tx.tone_duration >= 700*600/1000 + (s->rx.round_trip_delay_estimate*600 + 4000)/8000
+             && s->rx.infomarksa_run >= 20)
+    {
+        /* V.34 §11.2.2.1.6: after 700 ms + RTD, answer INFOMARKSa by
+           resending INFO1c. The new wait starts after that frame ends. */
+        V34_TX_LOG(&s->logging, SPAN_LOG_FLOW,
+                   "Tx - V.34: INFOMARKSa while waiting for INFO1a; re-sending INFO1c\n");
+        info1_baud_init(s);
+    }
     return zero;
 }
 /*- End of function --------------------------------------------------------*/
@@ -7610,6 +7608,7 @@ static complex_sig_t get_v34_call_info1a_wait_baud(v34_state_t *s)
 static void v34_call_phase3_wait_init(v34_state_t *s)
 {
     s->tx.phase3_call_wait_j = false;
+    s->tx.tone_duration = 0;
     s->tx.current_getbaud = get_v34_call_info1a_wait_baud;
     V34_TX_LOG(&s->logging, SPAN_LOG_FLOW,
              "Tx - V.34 caller: INFO1c complete; silent while receiving INFO1a\n");
@@ -7786,6 +7785,8 @@ static void info1_baud_init(v34_state_t *s)
                      "Tx INFO1d (%s):\n",
                      s->tx.v92_info1d_mode
                          ? "V.92 Table 17" : "V.90 Table 9");
+        if (!s->tx.v90_mode)
+            s->rx.infomarksa_run = 0;
         prepare_info1c(s);
         if (getenv("V34_INFO1C_DBG"))
         {
