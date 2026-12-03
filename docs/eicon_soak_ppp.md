@@ -778,3 +778,39 @@ reversal timing (§11.2.1.2.4) includes the audio path through that
 gateway and the softmodem's packet and playout scheduling. Reducing
 local prefill lowered the reported modem round trip by 20 ms. The
 remaining 118 ms has not been divided among the media stages.
+
+### Wired V.34 test at the lower baud ceilings (2026-12-04)
+
+The same isolated CT 117 caller dialled the 7930 Diva over PCMA with
+40 ms local prefill. Each run changed only the caller's symbol-rate
+ceiling. The rates below are from the CRC-valid INFO1 exchange and the
+final MP negotiation. A2C is answerer to caller and C2A is caller to
+answerer.
+
+| Caller ceiling | Nonzero INFO1c rows (baud / bit/s) | Diva's selection, both ways | A2C / C2A bit/s | CONNECT time |
+|---|---|---:|---:|---:|
+| 2400 | 2400 / 21600 | 2400 | 19200 / 21600 | 18.85 s |
+| 2743 | 2400 / 21600, 2743 / 26400 | 2400 | 21600 / 21600 | 20.39 s |
+| 2800 | 2400 / 21600, 2743 / 26400 | 2400 | 21600 / 21600 | 20.45 s |
+| 3000 | 2400 / 21600, 2743 / 26400, 3000 / 28800 | 2400 | 21600 / 21600 | 20.31 s |
+
+All four calls opened LCP and returned 10/10 exact 200-byte echoes
+with zero PPP FCS errors and zero RTP loss. The Diva's CRC-valid
+INFO0a advertises 2743 and both 3000-baud carriers. Its 2800 capability
+bit is clear, so the caller leaves the optional 2800 row zero
+(V.34 §5.2 and §10.1.2.3.3, Table 14).
+
+A lab-only fixture then sent only the 2743 row on one call and only
+the 3000 row on another, using the normal probe results for those
+rows. Each call sent four CRC-valid INFO1c frames. In all eight
+CRC-valid replies, the Diva selected 2400 in both directions and
+projected 24000 bit/s C2A. That selection contradicted the single
+offered row. The caller stayed out of Phase 3 and both calls reached
+the 28 s probe deadline without CONNECT. The results apply to the
+Diva answering on this route. The earlier capture with the Diva as
+caller offered only 2400 and 3200, leaving neither 2743 nor 3000
+available to select in that direction.
+
+The runs are `baud-sweep-{2400,2743,2800,3000}` and
+`baud-only-{2743,3000}` under `/tmp/eicon-393c9d10.EE9IXb` on CT 117.
+The test span had zero channels in use after the sweep.
