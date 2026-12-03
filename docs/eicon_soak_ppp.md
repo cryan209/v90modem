@@ -769,3 +769,12 @@ All four live readings are above that threshold. This supports the
 delay explanation on 7930. A live crossing of the cutoff has yet to
 be observed. The isolated runs are `delay-{40,20,0,0-repeat}` under
 `/tmp/eicon-393c9d10.EE9IXb` on CT 117.
+
+The same calls used 20 ms RTP packets and reported mean RTCP RTT of
+1.013–1.213 ms on the CT 117 to Asterisk leg. Asterisk's live
+`7930@default` route sends the call to the Cisco BRI gateway via
+`toprouter-bri` with direct media disabled. The Diva's V.34 phase
+reversal timing (§11.2.1.2.4) includes the audio path through that
+gateway and the softmodem's packet and playout scheduling. Reducing
+local prefill lowered the reported modem round trip by 20 ms. The
+remaining 118 ms has not been divided among the media stages.
