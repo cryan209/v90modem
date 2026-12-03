@@ -612,3 +612,38 @@ hardware; PAP and IPCP were outside the probe.
 The build, logs and transmit/receive captures are under
 `/tmp/eicon-18ca578f.Fm4RNu` on CT 117. The probe originated without SIP
 registration and used its own ports and PTY.
+
+### Follow-up on the saved 3429-baud taps (2026-12-04)
+
+Independent 600-baud demodulation of the Phase 2 taps found the following
+CRC-valid frames. INFO1c rows give the projected bit rates for the caller's
+receive direction (V.34 Table 15). INFO1a selects the symbol rate in
+both directions (Table 16).
+
+| Caller | Pertinent INFO1c rows | Answerer's INFO1a |
+|---|---|---|
+| Our normal open offer | 3200: 31200, 3429: 33600 | Diva selected 3200 both ways, projected 31200 |
+| Our 3429-only test | 3429: 33600, every other row zero | Diva selected 2400 both ways, projected 24000 |
+| Diva, with our test answerer | 2400: 24000, 3200: 31200, 3429: zero | Test answerer sent 3429 both ways, projected rate zero |
+
+The Diva advertised 3429 capability in INFO0 in both roles. As caller
+it excluded 3429 from this call's receive options. As answerer it chose
+2400 even though the 3429-only caller had zeroed that row. Both forced
+selections therefore contradicted the caller's INFO1c. In the 3429-only
+call the Diva sent Phase 3 S at about 400/1600/2800 Hz, confirming
+2400 baud. In the reverse call our answerer sent S at 246/1959/3672 Hz,
+confirming 3429 baud. Our receive tap stayed at A-law idle from 2.33 s
+through 3.33 s, during and after the 3429-baud S transmission.
+
+The Diva's received L2 spectrum at our end was within 0.5 dB of its
+1650 Hz tone at 3150 and 3300 Hz, then fell by 1.5, 3.7 and 7.2 dB at
+3450, 3600 and 3750 Hz respectively. Those levels repeated with the
+normal offer, the 3200 ceiling and the forced tests. Our own L2 transmit
+tap was flat within 0.1 dB at those frequencies. The captures establish
+what each endpoint selected and sent. The Diva's internal probe decision
+and the spectrum at its receiver remain unmeasured. The qualified
+configuration is still the normal negotiation at 3200 on this path.
+
+The forced taps were analysed from local scratch copies under
+`/tmp/eicon-force3429-taps.4bQx2o`. No modem settings were changed during
+the analysis.
