@@ -737,3 +737,35 @@ The Diva still selects an excluded rate on this forced offer.
 The test artifacts are under `/tmp/eicon-393c9d10.EE9IXb` on CT 117
 and `/tmp/eicon393c9d10-caller.rA34Vx` on eicon420. The temporary
 modems exited and the Diva caller port was idle after the checks.
+
+### The Diva's 3429 control and measured modem delay (2026-12-04)
+
+Controller 7 reports `Config\Modem\Disabled Symb.` as `0000:0000`.
+The Linux TTY driver writes zero to the per-call disabled-symbol byte
+when it includes that field. Its `AT+MS` parser sets modulation and
+bit-rate limits. The CAPI V.34 Options word can disable 3429 with
+`0x2000`; the board loader has a separate `ModemOptions2` disable bit
+at `0x20000000`. The card's INFO0 and the management mask both show
+that 3429 is permitted on this controller.
+[Dialogic AT command reference](https://www.dialogic.com/webhelp/diva/9.5lin/206-324-14/at-command_set.htm)
+and [Dialogic CAPI modem reference](https://www.dialogic.com/~/media/manuals/divasdk5.0/206-446-06.pdf#page=12).
+
+With the same V.34 caller build and PCMA route to 7930, the connected
+channel's Diva management telemetry reported:
+
+| Local RTP prefill | Diva modem round trip | Diva symbol rate | CONNECT | Exact LCP echoes |
+|---|---:|---:|---:|---:|
+| 40 ms fixed | 138 ms | 3200 | 31200 bit/s | 10/10 |
+| 20 ms fixed | 127 ms | 3200 | 31200 bit/s | 10/10 |
+| 0 ms configured (legacy adaptive) | 118 ms | 3200 | 31200 bit/s | 10/10 |
+| 0 ms configured, repeat | 118 ms | 3200 | 31200 bit/s | 10/10 |
+
+All four calls had zero PPP FCS errors and zero RTP packet loss.
+The Diva reports these round-trip values at
+`State\B1\Modem\Roundtrip ms`. The separate Diva firmware emulator trace in
+`modem-dsp-emu/docs/v34_33600_20261014.md` locates a 3429 rejection
+at a compensated round trip of 280 ticks at 2400 Hz (116.7 ms).
+All four live readings are above that threshold. This supports the
+delay explanation on 7930. A live crossing of the cutoff has yet to
+be observed. The isolated runs are `delay-{40,20,0,0-repeat}` under
+`/tmp/eicon-393c9d10.EE9IXb` on CT 117.
