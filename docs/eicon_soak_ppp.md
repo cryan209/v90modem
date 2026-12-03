@@ -581,3 +581,34 @@ The user subsequently confirms that website browsing from the connected
 Windows 95 machine works again after refreshing. The live stats endpoint
 continues to report the three-member bundle; its calls were preserved during
 both the collector and NAT/proxy updates.
+
+## Wired V.34 check of 18ca578f on the 7930 Diva span (2026-12-03)
+
+The isolated CT 117 build dialled the dedicated 7930 span over Asterisk
+with PCMA passthrough and 40 ms of local RTP prefill. The caller used
+`AT+MS=V34,0`. One call offered up to 3429 baud and one capped the offer
+at 3200. Both completed the same check.
+
+| Caller baud ceiling | CONNECT time | Negotiated | Exact 200-byte LCP echoes | PPP FCS errors |
+|---|---:|---|---:|---:|
+| 3429 | 19.27 s | 3200 baud, 31200 bit/s both ways | 10/10 | 0 |
+| 3200 | 19.41 s | 3200 baud, 31200 bit/s both ways | 10/10 | 0 |
+
+The two transmit taps show S at 229, 1829 and 3429 Hz, with 1600 Hz
+spacing confirming 3200 baud. The RTP statistics report zero packet
+loss in both directions on each call. Each call established LAPM and
+reported exactly one CONNECT.
+
+Both calls retried Phase 2 once after the first INFO1c while we still
+heard Tone A (V.34 §§11.2.2.1.6 and 11.5.1.2). Independent 600-baud
+demodulation found valid CRCs on both transmitted INFO1c frames per
+call. In each call the 3200 and 3429 rows were unchanged across the
+retry. The receive tap had one CRC-valid INFO1a per call, on the
+successful attempt, selecting 3200 in both directions (Tables 15 and
+16). B1 measured 38.5 and 38.7 dB. Neither call exercised the
+bad-B1-to-V.42 recovery path. These were LCP echo checks over real
+hardware; PAP and IPCP were outside the probe.
+
+The build, logs and transmit/receive captures are under
+`/tmp/eicon-18ca578f.Fm4RNu` on CT 117. The probe originated without SIP
+registration and used its own ports and PTY.
