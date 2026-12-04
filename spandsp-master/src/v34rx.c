@@ -5323,7 +5323,10 @@ static int process_rx_info1a(v34_rx_state_t *s, info1a_t *info1a, uint8_t buf[])
             return -1;
         }
         /* V.34 §10.1.2.3.5/Table 16: both INFO0 asymmetry limits apply,
-           and the upstream symbol rate must be usable at the answerer. */
+           and the upstream symbol rate must be usable at the answerer.
+           Table 14 bit 14 declares 3429 support. Bit 19 is a transmit
+           restriction (Table 14 note 1), so INFO0c governs our upstream
+           transmitter even when the answerer cannot transmit at 3429. */
         if (s->info0_received)
         {
             int upstream = info1a->baud_rate_c_to_a;
@@ -5335,7 +5338,7 @@ static int process_rx_info1a(v34_rx_state_t *s, info1a_t *info1a, uint8_t buf[])
                     && !s->far_capabilities.support_baud_rate_low_carrier[upstream])
                 || (upstream == V34_BAUD_RATE_3429
                     && (!s->far_capabilities.support_baud_rate_low_carrier[upstream]
-                        || !s->far_capabilities.rate_3429_allowed)))
+                        || !v34_capabilities.rate_3429_allowed)))
             {
                 V34_RX_LOG(s->logging, SPAN_LOG_FLOW,
                            "Rx INFO1a rejected: baud codes %d/%d conflict with INFO0\n",

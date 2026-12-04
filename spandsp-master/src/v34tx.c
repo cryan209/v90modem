@@ -1677,9 +1677,11 @@ static void prepare_info1c(v34_state_t *s)
         /*endif*/
         measured_carrier = 0;
         measured_pre_emphasis = 0;
+        /* Table 14 note 1: the answer modem's bit 19 limits the
+           answer-to-call transmitter described by a V.34 INFO1c row. */
         if (i == V34_BAUD_RATE_3429
             && (!s->rx.far_capabilities.rate_3429_allowed
-                || !v34_capabilities.rate_3429_allowed))
+                || (s->tx.v90_mode && !v34_capabilities.rate_3429_allowed)))
             configured_max = 0;
         s->tx.info1c.rate_data[i].max_bit_rate =
             configured_max > 0
@@ -1752,9 +1754,9 @@ static bool prepare_info1a(v34_state_t *s)
         int configured_max;
 
         configured_max = (s->tx.baud_rate >= c) ? v34_configured_rate_n(s, c) : 0;
-        if (c == V34_BAUD_RATE_3429
-            && (!s->rx.far_capabilities.rate_3429_allowed
-                || !v34_capabilities.rate_3429_allowed))
+        /* Table 14 note 1: INFO0c bit 19 limits the caller's transmitter.
+           Our own transmit limit is checked separately for answer-to-call. */
+        if (c == V34_BAUD_RATE_3429 && !s->rx.far_capabilities.rate_3429_allowed)
             configured_max = 0;
         if (configured_max > 0)
             rx_max_rate[c] = v34_l2_probe_result(s, c,

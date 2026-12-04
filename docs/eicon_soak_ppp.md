@@ -826,6 +826,14 @@ trips of 101, 111 and 110 ms respectively. Its three calls returned
 10/10 exact LCP echoes each. The lower-rate selection persists below
 the 3429 delay cutoff.
 
+An alternate-carrier test on the same 10 ms host-clock setup offered
+the high carriers at 2743 and 3000 with the lower rows still enabled.
+Both calls had a 110 ms modem round trip. The Diva again selected
+2400 both ways, projected 24000 bit/s upstream in INFO1a, and
+connected at 21600 bit/s. Each returned 10/10 exact LCP echoes with
+zero PPP FCS errors and zero RTP loss. V.34 §5.3/Table 2 permits
+both carrier choices at these rates.
+
 ### Wired V.34 test at the lower baud ceilings (2026-12-04)
 
 The same isolated CT 117 caller dialled the 7930 Diva over PCMA with

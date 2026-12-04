@@ -59,10 +59,21 @@ encoding and precoder coefficients are session state.
   after one resend.
 - **INFO1a consistency.** The plain caller accepted 3200 toward the
   caller and 2400 toward the answerer with both INFO0 asymmetry maxima
-  set to zero. It also accepted an upstream 3429 selection with the
-  answerer's 3429 permission clear. The parser now enforces Table 16
-  against both INFO0s before retuning. Tone-initiated retrains retain
-  the advertised limit when they omit INFO0.
+  set to zero. The parser now enforces both Table 16 asymmetry limits
+  before retuning. Tone-initiated retrains retain the advertised limit
+  when they omit INFO0.
+- **Directional 3429 permission.** The earlier consistency check
+  rejected a legal INFO1a selecting 3200 answer-to-call and 3429
+  call-to-answer when the answerer declared 3429 support but cleared
+  its transmit permission. Table 14 note 1 applies bit 19 to the
+  transmitter that sent INFO0. The original parser failed this
+  regression before retuning. It now accepts the pair with both
+  asymmetry limits set to one, and still rejects 3429 upstream when
+  the answerer leaves its support bit clear. The reverse answerer
+  case chooses 3429 answer-to-call and 3200 call-to-answer when the
+  caller clears bit 19 and offers only the 3429 INFO1c receive row.
+  The focused INFO1 tests and 199 filtered duplex, engine and shared
+  K56flex regression cases passed.
 - **Invalid INFO1c rows.** With only a 3200 row available, the answerer
   selected it with pre-emphasis 15 in one check and projected-rate
   code 15 in another. The selector now skips rows outside the Table 15
@@ -122,6 +133,8 @@ cause of the Diva's 2400 selection on the wired 2743-only and
    exact payload at all six requested symbol rates over simulated u-law.
    The exact-rate clock-offset sweep passes at ±20 ppm in both laws
    (see `v34_data_mode_rates.md`, "Clock offset at the Table 8 maxima").
+   A separate high-carrier INFO1c sweep passed all six Table 8 maxima
+   in both laws, with at least one million exact bits per direction.
 
    When this matrix was first run, every rate except 2400 timed out at
    60 s with nothing trained.  At 9600 bit/s it now trains 11 of the 12

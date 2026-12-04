@@ -29,10 +29,12 @@ static int try_frame(v34_rx_state_t *s, int pe, int rate, int a2c, int c2a)
     return process_rx_info1a(s, &s->info1a, buf);
 }
 
-static void check_answer_rate_pair(int offered_baud)
+static void check_answer_rate_pair(int ceiling, int offered_baud, bool caller_may_tx_3429,
+                                   int expected_c2a)
 {
-    v34_state_t *call = v34_init(NULL, 3200, 31200, true, true, NULL, NULL, NULL, NULL);
-    v34_state_t *answer = v34_init(NULL, 3200, 31200, false, true, NULL, NULL, NULL, NULL);
+    int bps = ceiling == 3429 ? 33600 : 31200;
+    v34_state_t *call = v34_init(NULL, ceiling, bps, true, true, NULL, NULL, NULL, NULL);
+    v34_state_t *answer = v34_init(NULL, ceiling, bps, false, true, NULL, NULL, NULL, NULL);
     int16_t from_call[80];
     int16_t from_answer[80];
 
@@ -54,12 +56,13 @@ static void check_answer_rate_pair(int offered_baud)
         assert(call->rx.local_info1c_usable[baud] ==
                (answer->rx.info1c.rate_data[baud].max_bit_rate > 0));
 
-    /* A caller offering one INFO1c row against an answerer capped at 3200. */
+    /* Keep the measured probe and give the answerer one INFO1c row. */
+    answer->rx.far_capabilities.rate_3429_allowed = caller_may_tx_3429;
     memset(answer->rx.info1c.rate_data, 0, sizeof(answer->rx.info1c.rate_data));
     answer->rx.info1c.rate_data[offered_baud].max_bit_rate =
         offered_baud == V34_BAUD_RATE_3429 ? 14 : 13;
     v34_tx(answer, from_answer, 80);
-    if (offered_baud == V34_BAUD_RATE_3429)
+    if (expected_c2a < 0)
     {
         assert(v34_phase2_no_rate_pair(answer));
         assert(v34_get_tx_stage(answer) < V34_TX_STAGE_INFO1);
@@ -68,11 +71,11 @@ static void check_answer_rate_pair(int offered_baud)
     {
         assert(!v34_phase2_no_rate_pair(answer));
         assert(v34_get_tx_stage(answer) == V34_TX_STAGE_INFO1);
-        assert(answer->tx.info1a.baud_rate_a_to_c == V34_BAUD_RATE_3200);
-        assert(answer->tx.info1a.baud_rate_c_to_a == V34_BAUD_RATE_3200);
+        assert(answer->tx.info1a.baud_rate_a_to_c == offered_baud);
+        assert(answer->tx.info1a.baud_rate_c_to_a == expected_c2a);
     }
 
-    assert(v34_restart(answer, 3200, 31200, true) == 0);
+    assert(v34_restart(answer, ceiling, bps, true) == 0);
     assert(!v34_phase2_no_rate_pair(answer));
     assert(answer->rx.local_info0_max_baud_difference == 2);
     v34_free(answer);
@@ -120,12 +123,33 @@ static void check_info1a_info0_limits(void)
     rx->far_capabilities.max_baud_rate_difference = 0;
     assert(try_frame(rx, 0, 9, V34_BAUD_RATE_3200, V34_BAUD_RATE_3000) < 0);
     rx->far_capabilities.max_baud_rate_difference = 5;
-    rx->far_capabilities.support_baud_rate_low_carrier[V34_BAUD_RATE_3429] = true;
     assert(try_frame(rx, 0, 9, V34_BAUD_RATE_3200, V34_BAUD_RATE_3429) < 0);
     assert(try_frame(rx, 0, 9, V34_BAUD_RATE_3200, V34_BAUD_RATE_2800) < 0);
     assert(!rx->info1a_received);
     assert(try_frame(rx, 0, 9, V34_BAUD_RATE_3200, V34_BAUD_RATE_3000) == 0);
     assert(rx->info1a_received);
+    v34_free(call);
+}
+
+static void check_peer_3429_receive_only(void)
+{
+    v34_state_t *call = v34_init(NULL, 3429, 33600, true, true, NULL, NULL, NULL, NULL);
+    v34_rx_state_t *rx;
+
+    assert(call);
+    rx = &call->rx;
+    rx->info0_received = true;
+    rx->local_info1c_usable[V34_BAUD_RATE_3200] = true;
+    rx->local_info0_max_baud_difference = 1;
+    rx->far_capabilities.max_baud_rate_difference = 1;
+    rx->far_capabilities.support_baud_rate_low_carrier[V34_BAUD_RATE_3429] = true;
+    rx->far_capabilities.support_baud_rate_high_carrier[V34_BAUD_RATE_3429] = true;
+    /* INFO0a bit 14 allows the answerer to receive 3429. Its clear bit 19
+       limits its own transmitter to a different rate. */
+    assert(!rx->far_capabilities.rate_3429_allowed);
+    assert(try_frame(rx, 0, 14, V34_BAUD_RATE_3200, V34_BAUD_RATE_3429) == 0);
+    assert(rx->info1a_received && rx->baud_rate == V34_BAUD_RATE_3200);
+    assert(rx->info1a.baud_rate_c_to_a == V34_BAUD_RATE_3429);
     v34_free(call);
 }
 
@@ -193,9 +217,11 @@ int main(void)
     v34_free(v);
     check_diva_rate_selection();
     check_info1a_info0_limits();
+    check_peer_3429_receive_only();
     check_probe_frequency_offset();
-    check_answer_rate_pair(V34_BAUD_RATE_3429);
-    check_answer_rate_pair(V34_BAUD_RATE_3200);
+    check_answer_rate_pair(3200, V34_BAUD_RATE_3429, true, -1);
+    check_answer_rate_pair(3200, V34_BAUD_RATE_3200, true, V34_BAUD_RATE_3200);
+    check_answer_rate_pair(3429, V34_BAUD_RATE_3429, false, V34_BAUD_RATE_3200);
     puts("PASS: V.34 INFO1a validates received and transmitted selections");
     return 0;
 }
