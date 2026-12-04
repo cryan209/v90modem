@@ -779,6 +779,14 @@ gateway and the softmodem's packet and playout scheduling. Reducing
 local prefill lowered the reported modem round trip by 20 ms. The
 remaining 118 ms has not been divided among the media stages.
 
+Two follow-up calls on the same 20 ms route used `ME_JB_MS=1` and
+`ME_JB_MS=10`. Both held 138 ms in data mode, selected 3200 baud and
+returned 10/10 exact LCP echoes at 31200 bit/s with zero PPP FCS errors.
+The 1 ms arm showed 147 ms during training. PJMEDIA converts prefetch
+from milliseconds to codec frames and applies adaptive defaults to
+these sub-frame requests, so the configured values do not produce
+1 ms or 10 ms of fixed playout on this path.
+
 ### Wired V.34 test at the lower baud ceilings (2026-12-04)
 
 The same isolated CT 117 caller dialled the 7930 Diva over PCMA with

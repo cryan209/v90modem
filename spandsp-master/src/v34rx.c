@@ -3358,6 +3358,8 @@ int v34_rx_refit_training_rate(int baud_rate, float snr_db)
         return 0;
     }
     /*endif*/
+    if (baud_rate != V34_BAUD_RATE_3429)
+        return 0;
     if (snr_db >= 36.3f) return 33600;
     if (snr_db >= 34.5f) return 31200;
     if (snr_db >= 31.5f) return 28800;
@@ -12984,15 +12986,22 @@ bool v34_rx_b1_batch_eq_enabled(const v34_rx_state_t *s)
        once V.90 was offered, every fallback decoded white at 0.65-0.68
        from the grid (28800, 31200 and 21600 after 11.6) while plain V.34
        calls on the same lines read 0.006. */
+    /* At the Table 8 maximum on each lower baud, the LMS taps and tap
+       steering alone can lose the DATA lattice with a 20 ppm clock offset
+       even after a good B1. Use the complete B1 fit and the same timing
+       recovery used at 3200/3429. The lower-baud MP offer still uses its
+       own TRN calibration. */
     return s->duplex && (!s->v90_mode || s->v90_v34_fallback)
-        && v34_rx_dense_baud(s);
+        && (v34_rx_dense_baud(s)
+            || (s->baud_rate <= V34_BAUD_RATE_3000
+                && s->bit_rate == baud_rate_parameters[s->baud_rate].max_bit_rate_code));
 }
 
 bool v34_rx_data_mm_timing_enabled(const v34_rx_state_t *s)
 {
-    /* V.34 12.5.2: the 3429/26400-and-up primary also needs DATA timing
-     * recovery after PP/B1. Without it, the second primary burst loses
-     * the dense constellation even though B1 correlation is valid. */
+    /* V.34 11.4.1.1.5/11.4.1.2.5 in duplex and 12.5.2 in half duplex:
+       follow B1 conditioning with DATA timing recovery. In HDX the second
+       primary burst can lose the dense constellation despite a valid B1. */
     return v34_rx_b1_batch_eq_enabled(s)
         || (!s->duplex && s->baud_rate == V34_BAUD_RATE_3429 && s->bit_rate >= 26);
 }
@@ -13089,8 +13098,7 @@ float v34_rx_condition_b1_equalizer(v34_rx_state_t *s, float gain, float phase)
 
 bool v34_rx_phase4_trn_refit_enabled(const v34_rx_state_t *s)
 {
-    /* The receivers whose DATA mode replaces the taps with the B1 fit
-       (v34_rx_b1_batch_eq_enabled(): every duplex dense-baud rate). */
+    /* These two symbol rates have matching TRN-refit rate calibrations. */
     return s->duplex  &&  (!s->v90_mode  ||  s->v90_v34_fallback)
         &&  v34_rx_dense_baud(s);
 }

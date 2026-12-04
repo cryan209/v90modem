@@ -1909,8 +1909,57 @@ in six directions at 3000 baud. The old selector reached neither
 maximum. Both directions reached 26400 in five 2743-baud calls.
 At 3000 baud the two receivers still made independent decisions.
 
-These are software bearer results. The earlier live Diva tests
-established 2400 and 3200 baud on 7930. The Diva left 2800 out of
-INFO0 and still selected 2400 on 2743-only and 3000-only offers.
-The separate SmartLink bridge trial reached V.8 but negotiated
-no common mode, so it did not exercise V.34.
+Independent D-Modem firmware callers exercised the production engine
+over simulated u-law on a native Linux build. Agere and ESS both
+negotiated the requested symbol rate in each direction at all six
+rates and carried byte-exact payload. Of the 24 calls across four
+callers, 23 delivered exact payload. SmartLink chose 2400 when the
+answerer was configured for 2743. HSF chose 2743 at the 2800 setting
+and 2800 at the 3000 setting. The remaining HSF call, configured at
+2743, initially negotiated 26400/24000 bit/s. The answerer's 29.5 dB
+B1 estimate triggered rate renegotiation, the HSF sent Tone B, and
+the restart at 2400 ended with NO CARRIER from the HSF.
+
+The live Diva 7930 tests established 2400 and 3200 baud. The Diva
+left 2800 out of INFO0 and still selected 2400 on 2743-only and
+3000-only offers. See `eicon_soak_ppp.md` for the physical rig.
+
+### Clock offset at the Table 8 maxima
+
+The offline clock-error bearer delivered one million exact bits
+each way in all 24 zero-offset controls and in all 24 cases at
+16800 bit/s with ±20 ppm. At the Table 8 maxima, 14 of 24 offset
+cases passed. Failures were at 2400/21600 with −20 ppm and at
+2743/26400 and 3000/28800 with either sign, in both laws. With MP
+rates selected automatically under the same ceilings, 21 of 24
+passed. The three failures were at −20 ppm: one direction each
+at 2743/26400 A-law, 2800/26400 μ-law and 3000/28800 A-law. The
+affected directions fell from 34–36 dB on B1 to about 30 dB in
+data mode and decoded roughly 49% of bits incorrectly. At
+3000/28800 μ-law with −20 ppm, both directions lost the lattice
+within the first two 4096-symbol windows. Independently enabling
+data-mode Godard or disabling carrier tracking left the failure.
+
+V.34 §§11.4.1.1.5 and 11.4.1.2.5 put receiver conditioning on
+B1 before payload demodulation. The lower bauds used the LMS taps
+and tap steering alone even at their Table 8 maxima. Using the
+existing complete-frame B1 fit and Mueller–Müller timing at those
+maxima passed all 96 forced, automatic and zero-offset cases on
+macOS and Linux. The 3000/28800 μ-law case tracked about 5.5 samples
+of timing correction by the final logged window, held grid distance
+near 0.09, and recovered 1,000,320 and 1,002,086 bits without error.
+The 196 automatic-rate noise and delay cases also passed. The
+lower-baud MP offers still use the earlier TRN
+estimates. The 3429-specific refit rate table now rejects other
+symbol rates, so a lower-baud B1 fit uses the existing calibration
+for its own symbol rate. The V.34 regression selection passed 171
+cases, including the new exact-rate clock-offset rows.
+
+With the change, Agere and ESS again passed at the exact symbol
+rate on all six settings, and 22 of 24 D-Modem calls passed. The
+two failures were HSF at the 2400 and 2743 ceilings. In nine
+reruns per arm, both receivers passed 5/9 at the 2400 ceiling.
+The original and revised receivers passed 4/9 and 3/9 respectively
+at the 2743 ceiling. Failed calls started below the Table 8 maxima
+and followed a B1-triggered rate renegotiation. HSF calls at the
+2743 ceiling sometimes negotiated 2400 after a startup restart.

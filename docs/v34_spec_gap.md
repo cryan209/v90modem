@@ -118,7 +118,10 @@ cause of the Diva's 2400 selection on the wired 2743-only and
    accounting. `make v34-matrix-test` checks both laws at 9600 bit/s
    and at each Table 8 maximum. It checks both endpoints' actual
    symbol rates, checks the MP maxima, and returns a failing status
-   after running all 24 rows. Independent-peer qualification continues.
+   after running all 24 rows. Agere and ESS firmware callers delivered
+   exact payload at all six requested symbol rates over simulated u-law.
+   The exact-rate clock-offset sweep passes at ±20 ppm in both laws
+   (see `v34_data_mode_rates.md`, "Clock offset at the Table 8 maxima").
 
    When this matrix was first run, every rate except 2400 timed out at
    60 s with nothing trained.  At 9600 bit/s it now trains 11 of the 12
