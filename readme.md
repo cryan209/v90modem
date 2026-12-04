@@ -124,6 +124,7 @@ Start-up options set the power-on state:
 | `--sip-server`, `--username`, `--password` | Registrar and account; dialled numbers go to `sip:n@server`. Omit the server for peer-to-peer listening |
 | `--no-register` | Keep outbound authentication without registering a new Contact; not the usual incoming-call setup |
 | `--local-port`, `--rtp-port`, `--bind-addr` | Local SIP port, RTP port, address |
+| `--rtp-ptime 10\|20` | G.711 RTP packetization in milliseconds (default 20) |
 | `--pty-link path` | One console for commands and data (`+++` / `ATO`) |
 | `--control-link path --data-link path` | A command console that always speaks AT, and a data-only port |
 | `--mode name` | Power-on modulation offer (default `v90`): `v21`, `b103`, `b212`, `v23c`, `v22`, `v22-1200`, `v32`, `v32bis`, `v34`, `v90`, `v92`, `v91`, `k56`, `x2`, `x2-symm`, `clear`, `clear56`, `v120`, `v120-56`, `v110` |

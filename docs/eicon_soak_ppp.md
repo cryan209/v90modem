@@ -766,8 +766,8 @@ The Diva reports these round-trip values at
 `modem-dsp-emu/docs/v34_33600_20261014.md` locates a 3429 rejection
 at a compensated round trip of 280 ticks at 2400 Hz (116.7 ms).
 All four live readings are above that threshold. This supports the
-delay explanation on 7930. A live crossing of the cutoff has yet to
-be observed. The isolated runs are `delay-{40,20,0,0-repeat}` under
+delay explanation on 7930. The isolated runs are
+`delay-{40,20,0,0-repeat}` under
 `/tmp/eicon-393c9d10.EE9IXb` on CT 117.
 
 The same calls used 20 ms RTP packets and reported mean RTCP RTT of
@@ -786,6 +786,45 @@ The 1 ms arm showed 147 ms during training. PJMEDIA converts prefetch
 from milliseconds to codec frames and applies adaptive defaults to
 these sub-frame requests, so the configured values do not produce
 1 ms or 10 ms of fixed playout on this path.
+
+Shorter packets crossed the cutoff. With 10 ms RTP packets and
+`ME_JB_MS=0`, two wired CT 117 calls using the scratch build with
+10 ms packetization both reported a 107 ms modem round trip on
+the Diva, selected 3429 baud both ways, and connected at 33600
+bit/s. Both returned 10/10 exact 200-byte LCP echoes with zero
+PPP FCS errors. The stream wrapper handled 80 G.711 codewords per
+frame. Mean RTCP RTT on the first call was 1.415 ms. The 20 ms
+comparison with transmit defer disabled connected at 2400 baud and
+21600 bit/s with a 133 ms modem round trip.
+
+The current build exposes the shorter packetization as
+`--rtp-ptime 10`. With `ME_JB_MS=0` and `ME_TX_LOOP_TIMING=0`, the
+current build dialled 7930 twice and selected 3429 in both directions
+at modem round trips of 106 and 107 ms. Both calls connected at
+33600 bit/s and returned 10/10 exact LCP echoes with zero PPP FCS
+errors. With loop-timed transmit, the current build selected 3200
+on the 10 ms path at 118 ms. Disabling only transmit defer brought
+that to 117 ms, where the Diva also selected 3200. A 10 ms fixed
+receive prefill with loop timing read 128 ms and also selected 3200.
+Locally, two simultaneous mixed 10/20 ms SIP calls using the new
+option negotiated 33600 and transferred 416 exact bytes per call.
+
+Two longer LCP-only trials used 512-byte pseudorandom echoes with
+the same 10 ms host-clock setup. One selected 3200 at 117 ms and
+returned 44 exact echoes (22 KiB); the other selected 3429 at 106 ms
+and returned 42 exact echoes (21 KiB). Both had zero PPP FCS errors.
+The answering PPP service ended both sessions with `No network
+protocols running` before the 80-echo target. In total the current
+host-clock setup reached 3429 in three of four 3429-ceiling calls.
+
+The 10 ms trials with 2743 and 3000 ceilings still selected 2400.
+Both connected at 21600 bit/s and returned 10/10 exact LCP echoes.
+The Diva reported 121 and 130 ms modem round trips respectively.
+The current build using 10 ms packets and host-clock transmit also
+selected 2400 at the 2743, 2800 and 3000 ceilings, with modem round
+trips of 101, 111 and 110 ms respectively. Its three calls returned
+10/10 exact LCP echoes each. The lower-rate selection persists below
+the 3429 delay cutoff.
 
 ### Wired V.34 test at the lower baud ceilings (2026-12-04)
 

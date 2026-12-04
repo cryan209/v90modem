@@ -12,7 +12,7 @@
  * Usage:
  *   ./sip_v90_modem [--sip-server <host>] [--username <user>]
  *                   [--password <pass>]  [--pty-link <path> | --control-link <p> --data-link <p>]
- *                   [--local-port <port>] [--rtp-port <port>]
+ *                   [--local-port <port>] [--rtp-port <port>] [--rtp-ptime <ms>]
  *                   [--bind-addr <ip>] [--mode v21|b103|b212|v23c|x2|x2-symm|k56|v22|v22-1200|v32|v32bis|v34|v90|v91|v92|\n"
         "          clear|clear56|v120|v120-56]
  *                   [--verbose]
@@ -1837,7 +1837,7 @@ static void print_usage(FILE *f, const char *argv0)
         "Usage: %s [--sip-server host] [--username u] [--password p] [--no-register]\n"
         "          [--pty-link path | --control-link path --data-link path]\n"
         "          [--gui | --gui-web | --gui-loopback] (native macOS / browser signal monitor)\n"
-        "          [--local-port port] [--rtp-port port]\n"
+        "          [--local-port port] [--rtp-port port] [--rtp-ptime 10|20]\n"
         "          [--bind-addr ip] [--mode v21|b103|b212|v23c|x2|x2-symm|k56|v22|v22-1200|v32|v32bis|v34|v90|v91|v92] [--verbose]\n"
         "          [--auto-answer rings] [--connect-timeout seconds] [--profile file]\n"
         "          [--lines N [--recycle]]\n"
@@ -1861,6 +1861,7 @@ static void print_usage(FILE *f, const char *argv0)
         "--recycle gives every call a fresh worker process.\n"
         "--no-register retains outbound SIP authentication without registering a\n"
         "new Contact (useful for diagnostics alongside an existing registered line).\n"
+        "--rtp-ptime sets G.711 packetization in milliseconds (default 20).\n"
         "\n"
         "--mode sets the power-on V.8 offer (same as ME_MODE); AT+MS on the\n"
         "PTY changes it for later calls and ATZ/AT&F restore it.\n"
@@ -1919,6 +1920,7 @@ int main(int argc, char *argv[])
     char        bind_addr_buf[64];
     int         local_port  = 5060;
     int         rtp_port    = 0;
+    unsigned    rtp_ptime   = 20;
     pj_bool_t   aud_subsys_inited = PJ_FALSE;
 
     /* Hand GUI ownership to the local launcher before starting SIP threads. */
@@ -1974,6 +1976,13 @@ int main(int argc, char *argv[])
             local_port = atoi(argv[++i]);
         } else if (!strcmp(a, "--rtp-port") && has_val) {
             rtp_port = atoi(argv[++i]);
+        } else if (!strcmp(a, "--rtp-ptime") && has_val) {
+            const char *value = argv[++i];
+            if (strcmp(value, "10") != 0 && strcmp(value, "20") != 0) {
+                fprintf(stderr, "--rtp-ptime takes 10 or 20 milliseconds\n");
+                return 2;
+            }
+            rtp_ptime = (unsigned) atoi(value);
         } else if (!strcmp(a, "--bind-addr") && has_val) {
             bind_addr = argv[++i];
         } else if (!strcmp(a, "--auto-answer") && has_val) {
@@ -2002,7 +2011,7 @@ int main(int argc, char *argv[])
             static const char *const takes_value[] = {
                 "--sip-server", "--username", "--password", "--pty-link",
                 "--control-link", "--data-link",
-                "--local-port", "--rtp-port", "--bind-addr", "--mode",
+                "--local-port", "--rtp-port", "--rtp-ptime", "--bind-addr", "--mode",
                 "--line-index", "--answer-stagger"
             };
             bool missing = false;
@@ -2090,7 +2099,11 @@ int main(int argc, char *argv[])
     pjsua_media_config_default(&media_cfg);
     media_cfg.clock_rate      = SAMPLE_RATE;
     media_cfg.channel_count   = 1;
-    media_cfg.audio_frame_ptime = 20;   /* 20 ms frames */
+    media_cfg.audio_frame_ptime = rtp_ptime;
+    /* With 10 ms bridge ticks, send one 80-codeword G.711 frame per packet.
+       The default uses the codec's usual two frames per packet. */
+    if (rtp_ptime == 10)
+        media_cfg.ptime = rtp_ptime;
     media_cfg.enable_ice      = PJ_FALSE;
     media_cfg.ec_tail_len     = 0;      /* No echo cancellation */
     media_cfg.no_vad          = PJ_TRUE; /* No voice activity detection */
