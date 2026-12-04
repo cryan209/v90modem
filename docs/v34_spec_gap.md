@@ -115,9 +115,10 @@ cause of the Diva's 2400 selection on the wired 2743-only and
    rather than sending MP immediately.
 5. **In progress:** run `{2400,2743,2800,3000,3200,3429}` with legal
    carrier, rate and asymmetric-rate combinations; assert external sample
-   accounting.  `v34_duplex_test <baud> <bps> <ulaw|alaw>` already takes
-   the rate, so the matrix is one loop, and `make v34-matrix-test` runs
-   all twelve rows without stopping at the first failure.
+   accounting. `make v34-matrix-test` checks both laws at 9600 bit/s
+   and at each Table 8 maximum. It checks both endpoints' actual
+   symbol rates, checks the MP maxima, and returns a failing status
+   after running all 24 rows. Independent-peer qualification continues.
 
    When this matrix was first run, every rate except 2400 timed out at
    60 s with nothing trained.  At 9600 bit/s it now trains 11 of the 12

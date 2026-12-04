@@ -1886,3 +1886,31 @@ the rate; `ME_V34_MP_TX_PROJECTION=1` restores the projection. Our receive
 direction is unchanged, still capped by our own Phase 4 TRN measurement. The
 V.90 fallback path keeps its own rule. The D-Modem matrix (now 33 rows, with
 the six "peer calls us in V.34" rows) is exact 33/33.
+
+## All six symbol rates and the lower-rate TRN ceilings (2026-12-04)
+
+The duplex harness now checks the negotiated symbol rates separately
+from the MP bit rates. On the clean bearer, all 48 combinations of
+the six V.34 symbol rates, both G.711 laws, and delays of 0, 1, 7 and
+23 samples delivered at least one million error-free bits each way
+at the Table 8 maxima. The production engine pair also exchanged
+payload at all six symbol rates in both laws (12/12 calls).
+
+The automatic selector still omitted 2743/26400 and 3000/28800.
+The forced-rate calibration in both laws found failures through
+35.3 and 35.0 dB TRN respectively, with 20 and 9 clean receive
+directions above those readings. The new thresholds apply the
+existing 0.5 dB margin and require 35.9 and 35.6 dB respectively
+(V.34 §11.4). In 196 automatic-rate A/B calls using varied noise,
+delays and a separate holdout seed, both versions carried at least
+one million exact bits in each direction. The revised selector
+reached 26400 bit/s in 27 directions at 2743 baud and 28800 bit/s
+in six directions at 3000 baud. The old selector reached neither
+maximum. Both directions reached 26400 in five 2743-baud calls.
+At 3000 baud the two receivers still made independent decisions.
+
+These are software bearer results. The earlier live Diva tests
+established 2400 and 3200 baud on 7930. The Diva left 2800 out of
+INFO0 and still selected 2400 on 2743-only and 3000-only offers.
+The separate SmartLink bridge trial reached V.8 but negotiated
+no common mode, so it did not exercise V.34.

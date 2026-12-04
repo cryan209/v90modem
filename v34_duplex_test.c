@@ -787,6 +787,29 @@ static int run_case(int baud, int bps, bool alaw)
         if (v34_get_negotiated_mp_rates(call_modem, &a2c, &c2a) == 0)
             printf("Auto MP rates: answer-to-caller=%d caller-to-answer=%d\n", a2c*2400, c2a*2400);
     }
+    /* INFO1a selects the symbol rates independently of the MP bit rates. */
+    if (getenv("V34_DUPLEX_EXPECT_BAUD")) {
+        static const int rates[] = { 2400, 2743, 2800, 3000, 3200, 3429 };
+        int want = atoi(getenv("V34_DUPLEX_EXPECT_BAUD"));
+        int codes[] = {
+            v34_get_rx_baud_rate(call_modem), v34_get_tx_baud_rate(call_modem),
+            v34_get_tx_baud_rate(answer_modem), v34_get_rx_baud_rate(answer_modem)
+        };
+        int got[4] = { 0 };
+        bool ok = want > 0;
+
+        for (int i = 0; i < 4; i++) {
+            if (codes[i] >= 0 && codes[i] < (int)(sizeof(rates)/sizeof(rates[0])))
+                got[i] = rates[codes[i]];
+            ok = ok && got[i] == want;
+        }
+        printf("Symbol rates: caller a2c=%d c2a=%d, answerer a2c=%d c2a=%d (want %d)\n",
+               got[0], got[1], got[2], got[3], want);
+        if (!ok) {
+            printf("FAIL: symbol rates differ from V34_DUPLEX_EXPECT_BAUD\n");
+            return 1;
+        }
+    }
     /* V34_DUPLEX_EXPECT_RATES=a2c,c2a: the MP exchange must have settled on
        exactly these rates (bit/s), at both ends. */
     if (getenv("V34_DUPLEX_EXPECT_RATES")) {

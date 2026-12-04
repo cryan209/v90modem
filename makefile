@@ -678,15 +678,19 @@ v70-g729a-test: $(V70_STACK_OBJS)
 v34_phase2_decode_test: $(V34_PHASE2_DECODE_TEST_OBJS)
 	$(CC) $(V34_PHASE2_DECODE_TEST_OBJS) -o $@ -lm
 
-# The full V.34 symbol-rate matrix at 9600.  All twelve rows also run in
-# `make test` (tests/fast.list); this target reports every row rather than
-# stopping at the first failure.
+# Check every V.34 symbol rate at 9600 and its Table 8 maximum in both laws.
+# Run every row, then return a failing status if any row failed.
 v34-matrix-test: v34_duplex_test
-	@for b in 2400 2743 2800 3000 3200 3429; do \
+	@status=0; \
+	for profile in 2400:21600 2743:26400 2800:26400 3000:28800 3200:31200 3429:33600; do \
+	  baud=$${profile%:*}; max_bps=$${profile#*:}; \
 	  for law in ulaw alaw; do \
-	    ./v34_duplex_test $$b 9600 $$law 2>/dev/null | grep "V.34 duplex" || true; \
+	    V34_DUPLEX_EXPECT_BAUD=$$baud ./v34_duplex_test $$baud 9600 $$law || status=1; \
+	    V34_DUPLEX_EXPECT_BAUD=$$baud V34_DUPLEX_EXPECT_RATES=$$max_bps,$$max_bps \
+	      V34_DUPLEX_PAYLOAD=1000000 V34_DUPLEX_BLOCKS=7000 \
+	      ./v34_duplex_test $$baud $$max_bps $$law || status=1; \
 	  done; \
-	done
+	done; exit $$status
 
 v34-duplex-test: v34_duplex_test
 	./v34_duplex_test 2400 9600 ulaw
