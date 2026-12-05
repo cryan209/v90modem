@@ -3692,3 +3692,33 @@ also read 4.4 dB better on a 3200 tap offline, which has never run live.
 `docs/dmodem_interop.md` ("Optional 3429-baud upstream") has the numbers and
 the two traps the 3429/33600 start profile set.
 
+
+## RasFinder +27.7 s case re-examined offline (2026-12-05)
+
+Replaying `rf-current-20261023/r1-v90-6311` (`--dial --sync --split --echo-ref`)
+on current main still requests discontinuity recovery at TRACE +28800 ms (the
++27.7 s of the older note was the previous build's timing). Two separate things
+are in that log, and they are not one defect:
+
+- **The B1 template miss is the known MT5634SMI behaviour, not a new failure.**
+  Every template scores 4-8 % coarse (random alignment, a real B1 is 83-100 %),
+  because the peer does not reset its scrambler before B1 (V.34 10.1.3.1;
+  `tests/fast.list` row for `rf-mt5634-v90-b1`). The carried-scrambler blind
+  path then acquires from the 4-point CP'/E (decision error 0.00025, 36.0 dB)
+  and decodes 98-100 % ones from the first data bits. "fit=0.0 %" there is the
+  blind commit, not a failed lock.
+- **The collapse is a marginal-SNR event at 31200.** 4-point training reads
+  36.0 dB; in DATA the receiver reads 35.1 dB (decision error 0.2235 against
+  0.163 once settled) while `v34_data_snr_need_db[3200][31200]` is 35.9 dB.
+  `me_v90_upstream_rate_for_snr()` uses a different, lower figure for the same
+  rate (31200 at 35.0 dB), so 36.0 dB selects 31200 with 0.1 dB over the
+  data-mode need and ~0.9 dB under it once the 4-point-to-DATA loss is paid.
+  The second RasFinder V.90 capture (`r1-v90-6313`) also reads 36.0 dB at 4-point.
+  Current main answers the loss with a §9.6 step to 28800 (replay shows the Rd
+  request), but the replay cannot grade anything after our first divergent TX.
+
+Not done: changing the 31200 selection threshold. Two captures are too few,
+the live RasFinder runs of 2026-10-29 carried 31200 (9/10, 10/10 markers) as
+well as failing it, and 28800 is a 2400 bit/s cost. A fresh wired capture set
+with 4-point and DATA SNR per call is needed first. Tower SSH was unreachable
+on 2026-12-05, so none was taken.
