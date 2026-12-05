@@ -147,7 +147,7 @@ gate. The V.34 caller-direction corruption is closed (see Completed below).
 | **Broader hardware coverage** | V.90 analogue caller has Eicon hardware soaks, both laws, LAPM/V.42bis, PPP and exact HTTP. Legacy families have engine-pair payload; V.22bis also has hardware evidence. | Expand peers and networks for V.90 analogue, V.92 analogue and the legacy ladder. V.91/V.110/V.120 need a foreign digital endpoint and byte-exact bearer. Do not infer qualification from two instances of our own engine. | [Eicon soaks](eicon_soak_ppp.md), [hardware procedure](v90_hardware_interop.md), [README status](../readme.md#status-1-december-2026) |
 | **Fax upper rate and robustness** | Real Eicon pages in both directions and both laws up to 28800. T.30 Annex F is no longer a missing integration task. | Qualify 33600/class 2.1 on hardware and extend page/turnaround/recovery coverage. Check the later results in the fax notes rather than their early “absent” descriptions. | [Eicon fax results](eicon_v34_fax_20261009.md), [Annex F investigation](t30_annex_f_v34_fax.md), [HDX audit](v34_hdx_conformance_audit.md) |
 | **Multi-line deployment and setup load** | `--lines N` provides supervised process-per-line operation; local concurrent payload and a single-line CPU measurement exist. A per-call context rewrite is not a prerequisite for a pool of lines. | Qualify the supervisor behind the rig PBX, including registration/contact limits, restart/recycle, simultaneous training and sustained payload. Re-measure CPU under concurrent setup; the 10 October numbers below are not a current capacity guarantee. | [multi-line](multi_line.md), historical CPU measurement below |
-| **Cross-platform test baseline** | `tools/run_tests.py` runs fast/slow lists independently and reports all failures; the old stop-at-first-failure runner blocker is resolved. A fresh clone builds with `make -j` on macOS/ARM and on Debian 12 x86-64 (gcc 12, glibc 2.36; 29 October, a new CT on vmhost). `make test-fast` there: 638/645. Two are the HSF rows (they need the sibling `../cruft` checkout). The other five were V.34 duplex rows (fast.list 136, 180, 190, 202, 260), traced to the Phase 4 TRN slicer in P1 and fixed; `make test-fast` is now 645/645 on macOS and 643/645 on Linux, the two being the HSF rows that need `../cruft`. Row 180's rates are identical on both platforms; the 40 dB A-law row is bounded (`V34_DUPLEX_EXPECT_MAX_RATES`) because its step within the noise band is platform-dependent. | Run the HSF rows on Linux with a `cruft` checkout. Establish clean macOS/ARM and Linux/x86-64 results. Recheck the historical K56flex floating-point-margin row before calling it a current failure; do not carry forward the old 86/87 count. | [test runner](../tools/run_tests.py), [fast list](../tests/fast.list), [slow list](../tests/slow.list) |
+| **Cross-platform test baseline** | `tools/run_tests.py` runs fast/slow lists independently and reports all failures; the old stop-at-first-failure runner blocker is resolved. A fresh clone builds with `make -j` on macOS/ARM and on Debian 12 x86-64 (gcc 12, glibc 2.36; 29 October, a new CT on vmhost). `make test-fast` there: 638/645. Two are the HSF rows (they need the sibling `../cruft` checkout). The other five were V.34 duplex rows (fast.list 136, 180, 190, 202, 260), traced to the Phase 4 TRN slicer in P1 and fixed; `make test-fast` is now 645/645 on macOS and 643/645 on Linux, the two being the HSF rows that need `../cruft`. Row 180's rates are identical on both platforms; the 40 dB A-law row is bounded (`V34_DUPLEX_EXPECT_MAX_RATES`) because its step within the noise band is platform-dependent. | Run the HSF rows on Linux with a `cruft` checkout. Establish clean macOS/ARM and Linux/x86-64 results. The historical K56flex floating-point-margin row was rechecked on 6 December 2026: `k56flex_client_test` passes on Linux x86-64, so the old 86/87 count no longer applies. | [test runner](../tools/run_tests.py), [fast list](../tests/fast.list), [slow list](../tests/slow.list) |
 
 All live PCM qualification requires law-matched, byte-exact G.711. The recent
 A↔mu-law-transcoded Diva comparisons are not evidence of a V.90 datapump defect.
@@ -242,13 +242,15 @@ suite run on this date. Interop claims come from the dated entries in
   - `v34_gardner_test.c` used `uint32_t` without `<stdint.h>`.
 - **Build prerequisites.** The readme's apt package list really is required:
   libtiff, libjpeg, alsa, opus, ffmpeg, v4l and uuid.
-- **`make test`.** 86 of the 87 steps pass, in ~150 s on 4 cores.
-  - The one failure is `k56flex_client_test` row "RC loop + HP + noise, A 32k":
-    the client fails in PRIME on Linux x86-64.
-  - That test uses its own seeded RNG, so this looks like a floating-point
-    margin difference against the macOS/ARM host it was written on.
-  - It is the first test in the recipe, so on Linux it stops `make test`
-    before anything else runs.
+- **`make test`.** At the time of the first Linux build (October), 86 of the
+  87 steps passed, in ~150 s on 4 cores.
+  - **Resolved (6 December 2026).** The one failure then was a
+    `k56flex_client_test` row ("RC loop + HP + noise, A 32k"; PRIME failed on
+    x86-64). That row no longer exists in the test source, and a clean rebuild
+    of the K56 objects at HEAD on Debian x86-64 (vmhost CT 128) ends with
+    `k56flex_client_test: 0 failures`, as on macOS/ARM.
+  - The runner now runs each binary independently (`tools/run_tests.py`), so
+    one platform-sensitive row can no longer stop the rest.
 
 ## 2. Capability matrix
 
@@ -299,8 +301,9 @@ suite run on this date. Interop claims come from the dated entries in
    - The hundreds of experiment knobs should then become a small set of
      validated defaults.
 3. **Linux portability of the test suite.** See section 1. The suite should
-   run each binary independently, or `k56flex_client_test` should be fixed or
-   moved, so that one platform-sensitive row does not hide 86 others.
+   run each binary independently so that one platform-sensitive row does not
+   hide the others. Done: `tools/run_tests.py`; `k56flex_client_test` passes on
+   x86-64 (6 December 2026).
 
 ### P1: voice-modem mode is missing most of the legacy ladder
 
@@ -451,8 +454,8 @@ suite run on this date. Interop claims come from the dated entries in
 
 ## 4. Original suggested order (historical; superseded above)
 
-1. Build fixes (done with this note). Still to do: make `make test` run
-   every binary even when one fails, and fix `k56flex_client_test` on x86-64.
+1. Build fixes (done with this note). Test runner and the
+   `k56flex_client_test` x86-64 failure are both resolved (6 December 2026).
 2. AT/configuration layer: `AT+MS`, strict command-line parsing,
    `--mode v22`, and a documented short list of supported knobs.
 3. V.25 answer/originate automode plus the V.32bis engine integration. Do
