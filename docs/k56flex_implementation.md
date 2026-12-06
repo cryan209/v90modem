@@ -4278,6 +4278,48 @@ reach the first-training quality. Not yet determined whether that is the
 emulated HSF's retrain behaviour or something in our probe stream after a
 retrain (level, timing or length against the first Phase 3).
 
-Next: compare the client's downstream SNR/equalizer figures after the first
-training and after the retrain (the pump's state), and our probe stream
-between the two.
+
+### Why the downstream degrades after a retrain (client probe clock)
+
+Our probe stream is not the cause. The server's TX probes during the retrain
+are byte-identical to the first training's: with the retrain 212960 samples
+later, 48786 consecutive bytes match from 10.902 s to 17.0 s of the first
+training, apart from the first 0.5 s of each segment (52000, seed 1).
+
+The client's measurement of those same probes differs. Its probe-clock record
+(`client-probe-clock.json`) shows, per probe period, the tone phase
+differences and frequency offset it measures:
+
+| | tone phase differences (max) | frequency offset |
+|---|---|---|
+| first training | 0.0075 rad, then 0.0001 rad from the third period | 0.0044 to -0.00008 |
+| retrain (52000 seed 1) | 0.40 to 1.18 rad in every period | -0.03 to +1.16 |
+
+The same channel noise gives 10^4 times larger phase differences on the retrain.
+The client then adopts a resampler rate that is wrong for a 0 ppm path
+(`resampler_rate` in `client-symbols.json`, relative to 134217728):
+
+| run | burst | resampler offset after retrain | downstream payload after |
+|---|---|---|---|
+| 52000 seed 1 | 3 s, -30 dBFS | +110 ppm | not exact |
+| 48000 seed 1 | 3 s, -30 dBFS | +110 ppm | not exact |
+| 52000 seed 1 | 3 s, -24 dBFS | +231 ppm | not exact (upstream too) |
+| 52000 seed 1 | 3 s, -38 dBFS | +42 ppm | exact |
+| 52000 seed 7 | 3 s, -30 dBFS | -118 ppm | exact |
+| 44000 seed 1 | 3 s, -30 dBFS | -18 ppm | exact |
+| 52000 seed 1 | 0.5 s, -30 dBFS | 0 ppm | exact |
+| 52000, no burst | none | 0 ppm | exact (0 framing errors) |
+
+Failures coincide with a large positive estimate (110 and 231 ppm); 0, 42, -18
+and -118 ppm all carried the payload. The client's DFE tap variance
+(`loop6_variance`) is 0.14 at the start of the retrain's probes against 0.001
+at the first training's, so its equalizer starts the retrain from the taps
+adapted through the burst. Framing errors (3300 to 4600) are not a measure of
+the degradation: the 0.5 s burst, with no clock error, still logs 3273 of
+them, from the lost interval itself.
+
+So the downstream degradation is the emulated HSF re-estimating our clock
+from noisy retrain probes, not a defect in what we send. Not yet determined
+why the estimator is so noisy on the retrain when it is clean on the first
+training (the probe start's alignment to its 128-sample block clock is the
+first thing to check); a real client may differ.
