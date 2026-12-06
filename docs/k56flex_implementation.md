@@ -4167,3 +4167,44 @@ cannot be used as is: it returns false for a K56 call (`g_mod != ME_MOD_V34`),
 because the K56 server's TX is the K56 train stream rather than the V.34
 transmitter. Not yet known: whether the client's Phase 2 here carries INFO0/
 INFO1 again or the K56 PCM startup directly after L2.
+
+### Re-entering Phase 2 for a client retrain: the client sends INFO1c, our L1/L2 measurement fails (6 December 2026)
+
+Implemented (capture only, behind `ME_K56FLEX_QUALITY_HOLD_MS`): on the
+client's Tone B in data, `me_k56_retrain_locked()` drops the K56 train and
+upstream state and restarts the *Phase-2 modem of the call* through
+`k56flex_startup_new_retrain()` (V.34 `v34_restart` + `v34_start_retrain`:
+silence, Tone A, no INFO0; 11.5.2.2 into 11.2.1.2). The READY Phase-2 modem is
+now kept (`k56flex_startup_take_phase2`) so its INFO0 state bounds the retrain;
+`k56flex_startup_test`, `k56flex_client_test` and `k56flex_upstream_test` pass.
+Normal calls (variable unset) are unchanged: the 0.5 s hold and the hang-up
+on carrier loss remain.
+
+Native client's sequence with the engine answering (same rig and burst):
+`CallB` -> our Tone A -> `CALL_A_AbarDetect1` -> our reversal ->
+`CallBCount40`/`CallBBAR` -> `CallWaitAAbar` -> our second reversal ->
+`CallWaitL1L2` (L1/L2 probing) -> `CallSecondB` -> second reversals ->
+`CallL1`/`CallL2` -> `Tx_Info` (**it sends INFO1c**) -> `CallWaitJ` /
+`CALL_INFO1A`, then `CALL_Infofail` after about 2 s, and a fresh `CallB`.
+So the client follows 11.2.1.1 fully; what fails is our answer:
+
+- **Our L1/L2 analysis of the client's probing fails on a retrain.** The
+  log has `Tx INFO1d probe: baud=... unusable, no carrier fit (far low=0
+  high=0, blocks=12)` for every symbol rate, then `no legal measured duplex
+  symbol-rate pair` and INFO1a with a projected rate of 0 (fresh Phase-2 modem),
+  or `L2 ended after 0 blocks (1200 Hz at 0.70 of the probe tones)`, `L1/L2
+  block 8 skipped: empty bins 35.3 dB above L1's` and `no L2 analysis blocks`
+  (restarted Phase-2 modem). The same code measures the first Phase 2 of the
+  same call at 28800/31200 with SNR 43.8 dB, so this is timing of the
+  analysis window against the client's L1/L2 after a retrain, not the line.
+- **With the restarted modem our second Tone A reversal lands late.** The
+  client's second reversal is at block 2383 against 2204 with a freshly
+  created modem (about 3 s later); that late reversal shifts the client's L1.
+  A fresh modem avoids it but lacks the call's INFO0 (INFO1a would have no
+  rate pair: `far low=0 high=0`), so neither variant completes.
+
+Next: print the restarted modem's Phase-2 stage timeline against the client's
+(tx stages 3..16, the round-trip delay RTDEa of 11.2.1.2.4 and the reversal
+delay of 11.2.1.2.5) and find why the L1/L2 rx window and reversal timing
+differ from the first Phase 2. After INFO1a the existing probes/MP path
+should then run unchanged, which has not been reached.

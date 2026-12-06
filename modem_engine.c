@@ -5556,6 +5556,7 @@ static bool me_v8_no_ci(void)
 static k56flex_v8bis_t *g_k56 = NULL;
 static k56flex_train_t *g_k56_train = NULL;
 static k56flex_startup_t *g_k56_startup = NULL;
+static void *g_k56_phase2 = NULL;   /* READY Phase-2 modem, kept for retrains (INFO0 state) */
 static k56flex_upstream_pcm_t *g_k56_upstream = NULL;
 static int g_k56_baud_code, g_k56_high_carrier, g_k56_upstream_bps;
 static bool g_k56_b1_started;
@@ -5573,8 +5574,6 @@ static uint64_t g_k56_prime_at;
 /* g_rx_audio_samples when the upstream error first went over the limit in
  * me_k56_data_bit(), 0 while it is under. */
 static uint64_t g_k56_bad_since;
-/* Capture experiment: samples of the Tone A answer to a peer's retrain sent so far; -1 = not answering. */
-static long g_k56_retrain_tx_pos = -1;
 
 /* MICA primes as soon as it accepts MP' (resident 15FF/160A).  A Lucent
  * server does not: the 7910 repeats its final record until ~120 ms after
@@ -6332,10 +6331,11 @@ static void me_k56_v8bis_new_locked(bool initiate)
     g_k56_prime_at = 0;
     g_k56_bad_since = 0;
     g_k56_upstream_bps = 0;
-    g_k56_retrain_tx_pos = -1;
     g_k56_b1_started = false;
     g_k56_negotiated = false;
     g_k56_last_phase = K56T_FAILED;
+    k56flex_startup_free_phase2(g_k56_phase2);
+    g_k56_phase2 = NULL;
     g_k56 = k56flex_v8bis_new(&cfg);
     g_state = ME_V8;
     ME_LOG("[ME] K56flex V.8bis: %s as %s%s, %s advertised, v90=%d\n",
@@ -6477,12 +6477,49 @@ static void me_k56_startup_progress_locked(void)
             st = K56S_FAILED;
         }
     }
+    if (st != K56S_FAILED) {
+        k56flex_startup_free_phase2(g_k56_phase2);
+        g_k56_phase2 = k56flex_startup_take_phase2(g_k56_startup);
+    }
     k56flex_startup_free(g_k56_startup);
     g_k56_startup = NULL;
     if (st == K56S_FAILED || !me_k56_probe_start_locked()) {
         g_state = ME_HANGUP;
         g_phase_start_ms = 0;
     }
+}
+
+/* Client-initiated retrain from DATA (V.34 11.5.2.2): drop the K56 train and
+ * upstream state and re-run Phase 2 from Tone A. Capture experiment, only with
+ * ME_K56FLEX_QUALITY_HOLD_MS set. */
+static void me_k56_retrain_locked(void)
+{
+    free(g_k56_train);
+    g_k56_train = NULL;
+    k56flex_upstream_pcm_free(g_k56_upstream);
+    g_k56_upstream = NULL;
+    g_k56_lec = false;
+    g_k56_prime_at = 0;
+    g_k56_bad_since = 0;
+    g_k56_upstream_bps = 0;
+    g_k56_b1_started = false;
+    g_k56_last_phase = K56T_FAILED;
+    if (g_v34) {
+        v34_free(g_v34);
+        g_v34 = NULL;
+    }
+    k56flex_startup_free(g_k56_startup);
+    g_k56_startup = k56flex_startup_new_retrain(g_k56_phase2, me_verbose_enabled());
+    g_k56_phase2 = NULL;   /* owned by the startup now, success or not */
+    if (!g_k56_startup) {
+        trace_phase("K56flex retrain: cannot start Phase 2");
+        g_state = ME_HANGUP;
+        return;
+    }
+    g_state = ME_TRAINING;
+    g_mod = ME_MOD_NONE;
+    g_phase_start_ms = trace_now_ms();
+    trace_phase("K56flex peer retrain tone in data; Phase 2 re-entered from Tone A (11.5.2.2, capture)");
 }
 
 static void me_k56_progress_locked(void)
@@ -6573,16 +6610,6 @@ static void me_k56_train_fill_locked(uint8_t *codewords, int count)
     }
     for (size_t i = got; i < (size_t)count; i++)
         codewords[i] = pcm_idle();
-    if (g_k56_retrain_tx_pos >= 0) {
-        /* V.34 11.5.1.2: 70 ms of silence, then Tone A (2400 Hz, phase reversed after 100 ms: 11.2.1.2.3 asks >= 50 ms of Tone A; a 10-sample
-         * period at 8 kHz) until the peer moves on. The sequence is
-         * round(A*sin(2*pi*3*n/10)); A = 4000 is a capture level, not a constant. */
-        static const int16_t tone[10] = {0, 3804, -2351, -2351, 3804, 0, -3804, 2351, 2351, -3804};
-        for (int i = 0; i < count; i++, g_k56_retrain_tx_pos++)
-            codewords[i] = g_k56_retrain_tx_pos < 560 ? pcm_idle()
-                         : linear_to_pcm(g_k56_retrain_tx_pos >= 560 + 800 ? -tone[(g_k56_retrain_tx_pos - 560) % 10]
-                                                                        : tone[(g_k56_retrain_tx_pos - 560) % 10]);
-    }
     if (g_k56_lec) {
         /* What went out, for the line echo canceller (g_k56_lec). */
         for (int offset = 0; offset < count; ) {
@@ -16823,6 +16850,7 @@ void me_destroy(void)
     if (g_v8bis)    { v8bis_modem_free(g_v8bis);                 g_v8bis    = NULL; }
     if (g_k56_train){ free(g_k56_train);                         g_k56_train = NULL; }
     k56flex_startup_free(g_k56_startup); g_k56_startup = NULL;
+    k56flex_startup_free_phase2(g_k56_phase2); g_k56_phase2 = NULL;
     k56flex_upstream_pcm_free(g_k56_upstream); g_k56_upstream = NULL;
     g_k56_lec = false;
     g_k56_prime_at = 0;
@@ -17438,6 +17466,7 @@ void me_on_sip_disconnected_status(int sip_status)
     if (g_k56) { k56flex_v8bis_free(g_k56); g_k56 = NULL; }
     if (g_k56_train) { free(g_k56_train); g_k56_train = NULL; }
     k56flex_startup_free(g_k56_startup); g_k56_startup = NULL;
+    k56flex_startup_free_phase2(g_k56_phase2); g_k56_phase2 = NULL;
     k56flex_upstream_pcm_free(g_k56_upstream); g_k56_upstream = NULL;
     g_k56_lec = false;
     g_k56_prime_at = 0;
@@ -18797,15 +18826,16 @@ void me_rx_audio(const int16_t *amp, int len)
             ME_CB_PROF(1, v34_rx(g_v34, amp, len));
             if (g_state == ME_DATA && getenv("ME_K56FLEX_QUALITY_HOLD_MS")
                 && v34_get_rx_event(g_v34) == V34_EVENT_PEER_RETRAIN) {
-                /* Capture experiment (V.34 11.5.1.2): the client holds Tone B
-                 * after its receiver failed; answer with silence and Tone A
-                 * through the V.34 answer-retrain path and record what it
-                 * does next. The K56 train/upstream state is not restarted. */
+                /* Capture experiment: the client holds Tone B after its
+                 * receiver failed (V.34 11.5.1.1). */
                 v34_clear_peer_retrain_event(g_v34);
-                if (g_k56_retrain_tx_pos < 0) {
-                    trace_phase("K56flex peer retrain tone in data; answering with silence then Tone A (V.34 11.5.1.2, capture)");
-                    g_k56_retrain_tx_pos = 0;
-                }
+                /* The K56 upstream receiver is a V.90-mode object. A K56flex
+                 * retrain is plain V.34 Phase 2 (11.5.2.2 -> 11.2.1.2), which
+                 * k56flex_startup already runs for the call's first Phase 2:
+                 * re-enter it from silence + Tone A, then the PCM probes. */
+                me_k56_retrain_locked();
+                pthread_mutex_unlock(&g_state_mtx);
+                return;
             }
             if (v34_v90_upstream_carrier_lost(g_v34)) {
                 /* V.34 11.6: a lost upstream needs another training

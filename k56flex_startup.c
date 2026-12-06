@@ -61,18 +61,15 @@ static void unexpected_data(void *user, int bit)
     fail(s, "unexpected V.34 primary data before K56flex handoff");
 }
 
-static void progress(k56flex_startup_t *s)
+static int phase2_begin(k56flex_startup_t *s, bool retrain)
 {
-    if (s->state == K56S_V8 && s->v8_done) {
-        /* Do not destroy/reinitialize inside SpanDSP's result callback. */
-        v8_free(s->v8);
-        s->v8 = NULL;
         /* Common Phase 2, answer-shaped A/INFO0, not V.90's 62-bit INFO0d.
          * A low initial rate is a research ceiling, not a selected data rate. */
         s->phase2 = v34_init(NULL, 3200, 31200, false, true,
                              idle_bit, s, unexpected_data, s);
-        if (!s->phase2) { fail(s, "Phase-2 allocation failed"); return; }
+        if (!s->phase2) { fail(s, "Phase-2 allocation failed"); return -1; }
         v34_set_k56_phase2(s->phase2, true);
+        if (retrain) v34_start_retrain(s->phase2);   /* 11.5.2.2: silence, then Tone A */
         v34_tx_power(s->phase2, -10.0f);
         if (s->verbose) {
             span_log_set_level(v34_get_logging_state(s->phase2),
@@ -81,6 +78,16 @@ static void progress(k56flex_startup_t *s)
         }
         s->state = K56S_PHASE2;
         s->samples = 0;
+        return 0;
+}
+
+static void progress(k56flex_startup_t *s)
+{
+    if (s->state == K56S_V8 && s->v8_done) {
+        /* Do not destroy/reinitialize inside SpanDSP's result callback. */
+        v8_free(s->v8);
+        s->v8 = NULL;
+        if (phase2_begin(s, false) < 0) return;
     }
     if (s->state != K56S_PHASE2) return;
     v34_state_t *v = s->phase2;
@@ -125,6 +132,41 @@ k56flex_startup_t *k56flex_startup_new(int v8_calling_party, int verbose)
     if (verbose) fprintf(stderr, "[K56S] negotiated K56flex: V.8 %s, no fallback\n",
                          v8_calling_party ? "caller (MS sender)" : "answerer (MS receiver)");
     return s;
+}
+
+k56flex_startup_t *k56flex_startup_new_retrain(void *kept_phase2, int verbose)
+{
+    k56flex_startup_t *s;
+    v34_state_t *v = kept_phase2;
+    if (!v) return NULL;
+    s = calloc(1, sizeof(*s));
+    if (!s) return NULL;
+    s->verbose = verbose;
+    s->last_rx = s->last_tx = -1;
+    s->v8_done = 1;
+    /* V.34 11.5.2.2 then 11.2.1.2: the same modem restarts, keeping the
+     * INFO0 exchange of the call; silence and Tone A, no INFO0. */
+    if (v34_restart(v, 3200, 31200, true) != 0) { free(s); return NULL; }
+    v34_start_retrain(v);
+    s->phase2 = v;
+    s->state = K56S_PHASE2;
+    s->samples = 0;
+    if (verbose) fprintf(stderr, "[K56S] retrain: Phase 2 restarted from silence and Tone A\n");
+    return s;
+}
+
+void *k56flex_startup_take_phase2(k56flex_startup_t *s)
+{
+    void *v;
+    if (!s) return NULL;
+    v = s->phase2;
+    s->phase2 = NULL;
+    return v;
+}
+
+void k56flex_startup_free_phase2(void *phase2)
+{
+    if (phase2) v34_free(phase2);
 }
 
 void k56flex_startup_free(k56flex_startup_t *s)
