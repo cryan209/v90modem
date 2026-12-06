@@ -4323,3 +4323,29 @@ from noisy retrain probes, not a defect in what we send. Not yet determined
 why the estimator is so noisy on the retrain when it is clean on the first
 training (the probe start's alignment to its 128-sample block clock is the
 first thing to check); a real client may differ.
+
+### Probe-start alignment ruled out; the clock state is stale from the burst
+
+The retrain's probes start 212960 samples after the first training's: 0 modulo
+the 160-sample frame, but 96 modulo the client's 128-sample block. That is not
+the cause. First-training calls with the channel delay at 0, 64, 96 and 128
+samples (no burst, 52000) all give identical probe-clock records (maximum tone
+phase difference 0.0075, 0.0075, 0.004, then 0.0001 rad).
+
+What does track the damage is the burst. The largest tone phase difference in
+the retrain's probe-clock records, 52000 seed 1, by burst:
+
+| burst | at the first record (before our probes) | worst in the retrain | resampler offset |
+|---|---|---|---|
+| 0.5 s, -30 dBFS | 0.000 | 0.000 | 0 ppm |
+| 3 s, -38 dBFS | 0.155 | 0.47 | +42 ppm |
+| 3 s, -30 dBFS | 0.400 | 1.18 | +110 ppm |
+| 3 s, -24 dBFS | 0.733 | 2.31 | +231 ppm |
+
+The offset is already there at the first record, before the retrain's probes
+arrive, and grows with the burst's length and depth. So the emulated client's
+probe-clock estimator is not reset when it retrains: it carries what it
+adapted to while the burst was corrupting DATA, and the retrain's probes start
+from that. Our probes and their alignment are exonerated. If a real modem
+needs a reset there, nothing on our side can supply it; the 0.5 s burst, which
+retrains with clean state, carries data exactly.
