@@ -1,5 +1,28 @@
 # V.92 Phase 4 Implementation Status
 
+## libv90modem full-startup interoperability (2026-12-06)
+
+With libv90modem at `db57a6eb1cd93`, V.92 with V.42 LAPM passed both
+call directions, both G.711 laws and 10/20 ms blocks. All eight local
+software calls transferred 16 KiB byte-for-byte each way, then held
+data mode for another six seconds. Our answerer negotiated 53,333 down
+and 28,000–29,333 up; our caller negotiated 56,000 down and
+42,666–44,000 up. V.90-only peers still connected in all four role/law
+combinations (8 KiB each way). No live SIP or hardware was tested.
+
+- **Analogue TX (§6.4.3):** a CPd prefilter can start with zero taps.
+  Preserve the actual transmit delay, including across mapping frames.
+  The receive-side inverse still requires a nonzero leading tap.
+- **Digital startup (§9.6.1.1.2, §9.6.1.1.6):** an early CPu arrived
+  around 551 DS0 before the TRN2u refit; the CPd became designable
+  later, around 103 DS0. Arm B1u from the queued CPd rather than
+  permanently failing at the earlier CPu. No thresholds were relaxed.
+- **B1u replay:** at 10 ms the provisional receiver and the refit
+  replay could both feed the initial SABME into LAPM. Hold carrier
+  exposure and upstream delivery until the replay rather than reset
+  LAPM sequence state mid-transfer.
+
+
 The V.92 Phase 4 message layer now has strict codecs for the two fixed-size
 forms that can be implemented without inventing negotiated filter or
 constellation parameters:

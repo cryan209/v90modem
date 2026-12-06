@@ -124,6 +124,7 @@ bool v92_upstream_decode_frame(v92_upstream_rx_state_t *state,
 void v92_upstream_wave_tx_init(v92_upstream_wave_tx_t *state);
 void v92_upstream_wave_rx_init(v92_upstream_wave_rx_t *state);
 bool v92_upstream_wave_profile_validate(const v92_cpd_frame_t *cpd);
+bool v92_upstream_wave_tx_profile_validate(const v92_cpd_frame_t *cpd);
 bool v92_upstream_wave_encode_frame(v92_upstream_wave_tx_t *state,
                                     const v92_cpd_frame_t *cpd,
                                     const uint8_t *bits,

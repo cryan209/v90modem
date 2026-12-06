@@ -108,7 +108,7 @@ static bool control(void *user, const uint8_t *bits, int n)
             }
             if (f.selected_upstream_drn > 19
                 || !(s->rate_mask & (1u << (f.selected_upstream_drn-1)))
-                || !v92_upstream_wave_profile_validate(&f)) {
+                || !v92_upstream_wave_tx_profile_validate(&f)) {
                 fail(s, "CPd selects an unsupported upstream profile");
                 return false;
             }

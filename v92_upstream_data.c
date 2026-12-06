@@ -249,7 +249,7 @@ static double cpd_gain(const v92_cpd_frame_t *cpd)
     return (double)cpd->gain_q0_16/(4.0*65536.0);
 }
 
-bool v92_upstream_wave_profile_validate(const v92_cpd_frame_t *cpd)
+static bool wave_profile_validate(const v92_cpd_frame_t *cpd, bool receive)
 {
     v92_upstream_profile_t profile;
 
@@ -262,8 +262,18 @@ bool v92_upstream_wave_profile_validate(const v92_cpd_frame_t *cpd)
             || cpd->lp1 > V92_CPD_MAX_TAPS
             || cpd->lz2 < 1 || cpd->lz2 > V92_CPD_MAX_TAPS
             || cpd->lp2 > V92_CPD_MAX_TAPS
-            || fabs(q0_15(cpd->prefilter_ff[0])) < 1.0e-9))
+            || (receive && cpd->prefilter_ff[0] == 0)))
         return false;
+    if (cpd->coeffs_present && !receive) {
+        /* §6.4.3: the transmit filter sums delayed x(n); leading zero
+         * coefficients are a real delay on the wire, not an error.
+         * Reject a wholly zero numerator, which cannot send any data. */
+        int tap = 0;
+        while (tap < cpd->lz2 && cpd->prefilter_ff[tap] == 0)
+            tap++;
+        if (tap == cpd->lz2)
+            return false;
+    }
     for (int i = 0; i < V92_UPSTREAM_INTERVALS; i++) {
         int set = cpd->dfi[i%6];
         int points;
@@ -283,6 +293,17 @@ bool v92_upstream_wave_profile_validate(const v92_cpd_frame_t *cpd)
         }
     }
     return true;
+}
+
+bool v92_upstream_wave_profile_validate(const v92_cpd_frame_t *cpd)
+{
+    /* Our receive-side inverse divides by z2(0). */
+    return wave_profile_validate(cpd, true);
+}
+
+bool v92_upstream_wave_tx_profile_validate(const v92_cpd_frame_t *cpd)
+{
+    return wave_profile_validate(cpd, false);
 }
 
 void v92_upstream_wave_tx_init(v92_upstream_wave_tx_t *state)
@@ -485,7 +506,7 @@ bool v92_upstream_wave_encode_ki(v92_upstream_wave_tx_t *state,
     double gain;
 
     if (!state || !ki || !samples
-        || !v92_upstream_wave_profile_validate(cpd)
+        || !v92_upstream_wave_tx_profile_validate(cpd)
         || !wave_data_profile(cpd, &profile))
         return false;
     for (int i = 0; i < V92_UPSTREAM_INTERVALS; i++)
@@ -547,7 +568,7 @@ bool v92_upstream_wave_encode_frame(v92_upstream_wave_tx_t *state,
     uint8_t ki[V92_UPSTREAM_INTERVALS];
 
     if (!state || !bits || !samples
-        || !v92_upstream_wave_profile_validate(cpd)
+        || !v92_upstream_wave_tx_profile_validate(cpd)
         || !wave_data_profile(cpd, &profile))
         return false;
     data = state->data;

@@ -845,6 +845,35 @@ static void test_filter_baseline(void)
         assert(v92_upstream_wave_decode_frame(&rx, &decoded, wave, received, 36));
         assert(!memcmp(bits, received, 36));
     }
+    /* §6.4.3: a peer may put pure delay before its first nonzero
+     * feed-forward coefficient. The analogue encoder must send that delay,
+     * including across mapping frames. Our inverse cannot recover it. */
+    cp.lp1 = 64;
+    cp.lz2 = 128;
+    cp.prefilter_ff[0] = 0;
+    cp.prefilter_ff[13] = 32767;
+    assert(v92_cpd_encode(&cp, 12, packed, sizeof(packed), &length));
+    assert(v92_cpd_decode(packed, length, &decoded, &diag));
+    assert(v92_upstream_wave_tx_profile_validate(&decoded));
+    assert(!v92_upstream_wave_profile_validate(&decoded));
+    v92_cpd_frame_t undelayed = decoded;
+    undelayed.prefilter_ff[0] = 32767;
+    undelayed.prefilter_ff[13] = 0;
+    v92_upstream_wave_tx_t reference;
+    v92_upstream_wave_tx_init(&reference);
+    v92_upstream_wave_tx_init(&tx);
+    double want[48], actual[48];
+    for (int frame = 0; frame < 4; frame++) {
+        for (int i = 0; i < 36; i++) bits[i] = (frame*7 + i + i/3)%2;
+        assert(v92_upstream_wave_encode_frame(&reference, &undelayed, bits, 36,
+                                              want + 12*frame));
+        assert(v92_upstream_wave_encode_frame(&tx, &decoded, bits, 36,
+                                              actual + 12*frame));
+    }
+    for (int i = 0; i < 48; i++)
+        assert(actual[i] == (i < 13 ? 0.0 : want[i - 13]));
+    decoded.prefilter_ff[13] = 0;
+    assert(!v92_upstream_wave_tx_profile_validate(&decoded));
     v90_free(digital);
     puts("PASS: Table 18 baseline 192 total / 128 per-section filter capacity");
 }
@@ -1178,6 +1207,7 @@ int main(int argc, char **argv)
         test_spec_scr(false);
         test_spec_scr(true);
         test_spec_trn2u_contexts();
+        test_filter_baseline();
         return 0;
     }
     if (argc == 2 && !strcmp(argv[1], "--cleardown")) {

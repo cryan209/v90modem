@@ -2002,6 +2002,7 @@ static bool           g_v92_b1u_train_pending = false;
  * precoder, whose state picks each symbol's class member. */
 static v92_cpd_frame_t g_v92_cpd_sent;
 static bool           g_v92_cpd_sent_precoded = false;
+static bool           g_v92_startup_b1u_attempted = false;
 /* A precoded B1u missed its deadline on this call: from the retrain on,
  * the CPd carries no 6.4.2 coefficients and data mode keeps the decision
  * feedback instead (me_v92_plain_dfe()).  Per call, kept across retrains. */
@@ -10078,6 +10079,10 @@ static void v90_cp_live_worker_stop(void)
 static void v92_upstream_live_byte(void *user_data, uint8_t byte)
 {
     (void)user_data;
+    /* §9.6.1.1.6: on startup this capture will be replayed through the
+     * B1u-trained equaliser. Don't deliver its LAPM bytes twice. */
+    if (g_state == ME_TRAINING && g_v92_b1u_train_pending)
+        return;
     ds_rx_push_bytes(&g_data_stack, &byte, 1);
 }
 
@@ -10412,6 +10417,8 @@ static void me_v92_b1u_train_locked(v92_p3_eq_t *eq, double scale)
         v92_p3_eq_set_capture(eq, NULL, 0);
         ME_LOG("[ME] V.92 B1u training: reference not found (best correlation %.3f at %d)\n",
                corr, at);
+        if (g_v90 && v90_get_tx_phase(g_v90) == V90_TX_DATA)
+            enter_v90_data_locked();
         return;
     }
     n = v92_p3_eq_replay_capture(eq, 0, replay, V92_B1U_TRAIN_CAPTURE);
@@ -10973,7 +10980,7 @@ static void v92_live_p4u_frame(void *user_data,
                 if (g_v92_rn_rx_active && !v90_v92_cpd_designed(g_v90)) {
                     g_v92_rn_arm_pending = true;
                     ME_LOG("[ME] V.92 9.8: CPu before our CPd is designed; B1u receiver armed once it is\n");
-                } else {
+                } else if (g_v92_rn_rx_active) {
                     me_v92_arm_b1u_locked();
                 }
             }
@@ -11155,6 +11162,7 @@ static void cleanup_v34_v90_training_locked(void)
     g_v92_p4_refit_armed = false;
     g_v92_b1u_train_pending = false;
     g_v92_cpd_sent_precoded = false;
+    g_v92_startup_b1u_attempted = false;
     g_v92_aided_refits = false;
     g_v92_aided_frames_seen = 0;
     g_v92_p4_refits_seen = 0;
@@ -11657,6 +11665,7 @@ static bool restart_v90_phase2_locked(const char *reason)
     g_v92_p4_refit_armed = false;
     g_v92_b1u_train_pending = false;
     g_v92_cpd_sent_precoded = false;
+    g_v92_startup_b1u_attempted = false;
     g_v92_aided_refits = false;
     g_v92_aided_frames_seen = 0;
     g_v92_p4_refits_seen = 0;
@@ -16946,6 +16955,7 @@ static void v92_call_state_reset_locked(void)
     g_v92_p4_refit_armed = false;
     g_v92_b1u_train_pending = false;
     g_v92_cpd_sent_precoded = false;
+    g_v92_startup_b1u_attempted = false;
     g_v92_plain_upstream = false;
     g_v92_aided_refits = false;
     g_v92_aided_frames_seen = 0;
@@ -21757,7 +21767,8 @@ static void enter_v90_data_locked(void)
     /* V.92 §9.6.1.1.6 does not expose carrier/data until B1u has conditioned
      * the PCM-upstream receiver.  Downstream B1d can finish first. */
     if (g_v92_active
-        && (!g_v92_upstream_rx_active || !g_v92_upstream_rx.locked))
+        && (!g_v92_upstream_rx_active || !g_v92_upstream_rx.locked
+            || g_v92_b1u_train_pending))
         return;
     upstream_rate = g_v92_active
         ? ((int)g_v92_upstream_rx.cpd.selected_upstream_drn + 17)*8000/6
@@ -24409,6 +24420,15 @@ static void me_rx_g711_impl(const uint8_t *codewords, int count)
         && !g_v92_p3_follow_active) {
         (void)v92_trn2u_demod_feed_adaptive(&g_v92_p3_cpt_demod,
                                              codewords, count);
+    }
+    /* §9.6.1.1.2: SUVu/CPu can arrive before the TRN2u estimate
+     * supports a CPd. Arm once the native transmitter has actually
+     * queued its CPd, using that frozen design, before processing the
+     * next receive block (which could contain the peer's acknowledgement). */
+    if (g_state == ME_TRAINING && g_v92_trn2u_active && g_v92_active && g_v90
+        && !g_v92_startup_b1u_attempted && v90_v92_cpd_designed(g_v90)) {
+        g_v92_startup_b1u_attempted = true;
+        me_v92_arm_b1u_locked();
     }
     /* The equaliser also runs on through B1u and data once the B1u
      * receiver takes its output (g_v92_upstream_slicer_set). */
