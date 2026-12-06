@@ -86,6 +86,12 @@ The emsdk installer needs Python 3.10 or newer; on a Mac whose `python3` is the
 Command Line Tools' 3.9, set `EMSDK_PYTHON` and `EM_PYTHON` to a Homebrew
 `python3.13` for both `./emsdk install 4.0.16` and the build.
 
+Rebuilt 2026-12-07 from 3bfbbb96's sources (the 2026-11-19 build predated 31
+of its 132 sources). `v90_analogue_phase4.c` needed an explicit `<stdio.h>`,
+which the native build gets indirectly. `test.mjs` 57/57 (V.34 33600/33600,
+V.90 31200/56000, V.92 48000/56000), `test-reliability.mjs` 8/8,
+`test-offline.mjs` 15/15.
+
 Rebuilt 2026-11-19 from 20742534's sources (the previous build, 2026-10-17,
 predated 43 of its 119 sources). The builder now takes the engine sources from
 the `SRCS` that `make -pn` evaluates: the first `SRCS =` line alone missed

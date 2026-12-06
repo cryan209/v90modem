@@ -50,9 +50,9 @@ rebuilding the WASM and the test suite are in
 [browser_modem_demo.md](browser_modem_demo.md).
 
 **Engine freshness.** The WASM in `web/modem-lab/dist/` is a checked-in build;
-`dist/build-info.json` records the hash of every C source it was built from. On
-6 December 2026, 31 of its 132 sources had changed since the 19 November build,
-so the lab lags `main`. Rebuild with `tools/build_modem_wasm.py` (Emscripten
+`dist/build-info.json` records the hash of every C source it was built from, so
+any source whose hash differs means the lab lags `main`. Last rebuilt
+2026-12-07 from 3bfbbb96. Rebuild with `tools/build_modem_wasm.py` (Emscripten
 4.0.16; see [browser_modem_demo.md](browser_modem_demo.md#rebuild-and-verify)).
 
 ## V.90 DIL Lab
