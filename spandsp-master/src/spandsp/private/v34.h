@@ -2414,6 +2414,9 @@ typedef struct
     /*! \brief Set once a Tone A retrain has been reported, so it is announced
                only once per Phase 3/4 attempt. */
     bool phase34_tone_a_reported;
+    /* K56flex upstream: the retrain tone keeps its V.34 owner (call modem
+       Tone B, answer modem Tone A) although v90_mode is set. */
+    bool k56_retrain_roles;
     /*! \brief V.34 11.5.1.1 / 11.8.1: the answer modem's 2400 Hz DPSK control
                channel (INFO0a) seen by a duplex call modem in Phase 3/4.
                Per-baud correlations for the current 160-sample block, and

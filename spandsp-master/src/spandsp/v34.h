@@ -1043,6 +1043,10 @@ SPAN_DECLARE(void) v34_tx_hold_first_info0(v34_state_t *s, int ms);
     Does not alter RX measurement, manufacture INFO1, or enter DATA. */
 SPAN_DECLARE(void) v34_set_k56_phase2(v34_state_t *s, int enabled);
 
+/*! K56flex upstream receive: watch for the V.34 retrain tone of the peer's
+    own role (call modem Tone B, answer modem Tone A), not V.90's swapped one. */
+SPAN_DECLARE(void) v34_set_k56_retrain_roles(v34_state_t *s, int enabled);
+
 /*! Re-supply the peer's INFO0 bits 26:27 (V.92 Table 16 capability and
     short-Phase-2 request) after v34_restart() when the following Phase 2
     omits INFO0, as a V.90 9.5 retrain does.  V.92 9.3 makes the capability

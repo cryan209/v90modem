@@ -4131,3 +4131,39 @@ Phase 2 with PCM probes (as at call start), or V.34 only. Next capture: let
 the engine answer with Tone A and record the client's transmission after
 that, then decide which. Not captured here: the MT5634MU's retrain, and
 retrains started by the server side.
+
+### Answering the client's retrain with Tone A: the client re-enters V.34 Phase 2 (6 December 2026)
+
+Same rig and burst as above, with `ME_K56FLEX_QUALITY_HOLD_MS=60000`. When
+the server's V.34 upstream receiver reports the peer's retrain tone, the
+engine now (capture only, behind that variable) sends 70 ms of silence, then
+Tone A (2400 Hz), reversed in phase after 100 ms (V.34 11.2.1.2.3 asks at
+least 50 ms of Tone A first, 11.5.2.2 the 50 ms detection and silence).
+
+- **Detection needed a fix.** The server's upstream receiver is in
+  `v90_mode` (A-law or not), which swaps the tone it watches for to Tone A,
+  so it never saw the client's Tone B (listenA=1 in the watcher). K56flex
+  keeps V.34 roles, so `v34_set_k56_retrain_roles()` (set where the K56
+  upstream receiver is created) restores call modem = Tone B / answer modem
+  = Tone A. Detection then fires 240 ms after the tone starts. The event
+  repeats every 80 ms until cleared, so the engine clears it and answers
+  once.
+- **Client response, from `client-events.json` and the client TX tap:**
+  Tone B (1200 Hz) -> our Tone A lands: `CALL_A_AbarDetect1` -> our reversal
+  lands: `CallBCount40` then the client's own Tone B reversal (a 40 ms
+  count, the 11.2.1.1.5 sequence) -> `CallWaitAAbar` / `CALL_Abar_ADetect1`,
+  waiting for the second Tone A reversal. We sent none, so the client went
+  **silent for about 2.0 s** (34.5-36.45 s) and then restarted at Tone B
+  (`CallB`, `CALL_A_AbarDetect1`) as a fresh retrain attempt.
+- So the client re-enters ordinary V.34 Phase 2 (11.2.1.1/11.2.1.2) on a
+  K56flex retrain. Its retry interval is about 2 s.
+
+**Still to do for a working retrain.** Detect the client's Tone B phase
+reversal in the server's receive audio and send the second Tone A reversal
+40 +/- 1 ms after it (11.2.1.2.5), then L1/L2 and the rest of Phase 2 through
+the V.34 answerer, and then restart K56flex's PCM probes (SIL0, ID, P1..P3,
+gates, MP) with the K56 train/upstream state reset. `respond_v34_retrain_locked`
+cannot be used as is: it returns false for a K56 call (`g_mod != ME_MOD_V34`),
+because the K56 server's TX is the K56 train stream rather than the V.34
+transmitter. Not yet known: whether the client's Phase 2 here carries INFO0/
+INFO1 again or the K56 PCM startup directly after L2.

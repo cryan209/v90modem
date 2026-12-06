@@ -5572,6 +5572,8 @@ static uint64_t g_k56_prime_at;
 /* g_rx_audio_samples when the upstream error first went over the limit in
  * me_k56_data_bit(), 0 while it is under. */
 static uint64_t g_k56_bad_since;
+/* Capture experiment: samples of the Tone A answer to a peer's retrain sent so far; -1 = not answering. */
+static long g_k56_retrain_tx_pos = -1;
 
 /* MICA primes as soon as it accepts MP' (resident 15FF/160A).  A Lucent
  * server does not: the 7910 repeats its final record until ~120 ms after
@@ -5616,6 +5618,7 @@ static bool me_k56_upstream_v34_locked(int bps)
          * Clause 7/V.34 GPC was validated in received TRN;
          * preserve V.90's separate GPA default elsewhere. */
         v34_set_v90_mode(g_v34, g_law == ME_LAW_ALAW);
+        v34_set_k56_retrain_roles(g_v34, 1);
         v34_set_put_phase4_bit(g_v34, me_k56_phase4_bit, NULL);
         v34_force_v90_phase4_cp_rx(g_v34);
         if (v34_set_rx_data_scrambler(g_v34, 18))
@@ -6328,6 +6331,7 @@ static void me_k56_v8bis_new_locked(bool initiate)
     g_k56_prime_at = 0;
     g_k56_bad_since = 0;
     g_k56_upstream_bps = 0;
+    g_k56_retrain_tx_pos = -1;
     g_k56_b1_started = false;
     g_k56_negotiated = false;
     g_k56_last_phase = K56T_FAILED;
@@ -6568,6 +6572,16 @@ static void me_k56_train_fill_locked(uint8_t *codewords, int count)
     }
     for (size_t i = got; i < (size_t)count; i++)
         codewords[i] = pcm_idle();
+    if (g_k56_retrain_tx_pos >= 0) {
+        /* V.34 11.5.1.2: 70 ms of silence, then Tone A (2400 Hz, phase reversed after 100 ms: 11.2.1.2.3 asks >= 50 ms of Tone A; a 10-sample
+         * period at 8 kHz) until the peer moves on. The sequence is
+         * round(A*sin(2*pi*3*n/10)); A = 4000 is a capture level, not a constant. */
+        static const int16_t tone[10] = {0, 3804, -2351, -2351, 3804, 0, -3804, 2351, 2351, -3804};
+        for (int i = 0; i < count; i++, g_k56_retrain_tx_pos++)
+            codewords[i] = g_k56_retrain_tx_pos < 560 ? pcm_idle()
+                         : linear_to_pcm(g_k56_retrain_tx_pos >= 560 + 800 ? -tone[(g_k56_retrain_tx_pos - 560) % 10]
+                                                                        : tone[(g_k56_retrain_tx_pos - 560) % 10]);
+    }
     if (g_k56_lec) {
         /* What went out, for the line echo canceller (g_k56_lec). */
         for (int offset = 0; offset < count; ) {
@@ -18771,6 +18785,18 @@ void me_rx_audio(const int16_t *amp, int len)
         }
         if (g_v34 && g_k56_upstream_bps && g_state != ME_HANGUP) {
             ME_CB_PROF(1, v34_rx(g_v34, amp, len));
+            if (g_state == ME_DATA && getenv("ME_K56FLEX_QUALITY_HOLD_MS")
+                && v34_get_rx_event(g_v34) == V34_EVENT_PEER_RETRAIN) {
+                /* Capture experiment (V.34 11.5.1.2): the client holds Tone B
+                 * after its receiver failed; answer with silence and Tone A
+                 * through the V.34 answer-retrain path and record what it
+                 * does next. The K56 train/upstream state is not restarted. */
+                v34_clear_peer_retrain_event(g_v34);
+                if (g_k56_retrain_tx_pos < 0) {
+                    trace_phase("K56flex peer retrain tone in data; answering with silence then Tone A (V.34 11.5.1.2, capture)");
+                    g_k56_retrain_tx_pos = 0;
+                }
+            }
             if (v34_v90_upstream_carrier_lost(g_v34)) {
                 /* V.34 11.6: a lost upstream needs another training
                  * exchange, not delivery of unframed noise to the DTE.
@@ -18778,7 +18804,8 @@ void me_rx_audio(const int16_t *amp, int len)
                 static bool traced;
                 if (getenv("ME_K56FLEX_QUALITY_HOLD_MS")) {
                     /* Capture diagnostic: stay up and let the peer retrain. */
-                    if (!traced) trace_phase("K56flex upstream carrier lost; holding (capture)");
+                    if (!traced) trace_phase("K56flex upstream carrier lost; holding (capture); rx stage %s duplex %d",
+                                                 v34_rx_stage_name(v34_get_rx_stage(g_v34)), (int)v34_is_duplex(g_v34));
                     traced = true;
                 } else {
                     trace_phase("K56flex upstream carrier lost; ending call");

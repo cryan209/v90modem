@@ -18709,7 +18709,7 @@ static void v34_rx_watch_peer_retrain(v34_rx_state_t *s,
            predicate the control-channel receive carrier is already chosen on
            a few thousand lines up -- so the tone to listen for is simply the
            frequency this receiver is tuned to. */
-        const bool listen_tone_a = (s->calling_party != s->v90_mode);
+        const bool listen_tone_a = (s->calling_party != (s->v90_mode && !s->k56_retrain_roles));
         /* 2*cos(2*pi*f/8000).  160 samples = 20 ms per block, and both 2400
            and 1200 Hz land exactly on a bin (48 and 24). */
         const float tone_a_coeff = listen_tone_a ? -0.6180339887f
@@ -22780,6 +22780,12 @@ SPAN_DECLARE(int) v34_x2_prepare_upstream(v34_state_t *s, int baud_index, int hi
     s->rx.phase3_s_guard_samples = 0;
     return 0;
 }
+
+SPAN_DECLARE(void) v34_set_k56_retrain_roles(v34_state_t *s, int enabled)
+{
+    s->rx.k56_retrain_roles = enabled != 0;
+}
+/*- End of function --------------------------------------------------------*/
 
 SPAN_DECLARE(void) v34_set_k56_phase2(v34_state_t *s, int enabled)
 {
