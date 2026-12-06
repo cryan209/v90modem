@@ -72,6 +72,9 @@ there are no external scripts, fonts, audio files, or network requests.
 
 ## Rebuild and verify
 
+The Test suite panel has its own build and check; see
+[labs.md](labs.md#test-suite-in-the-browser-prototype).
+
 Install the official Emscripten SDK 4.0.16, then:
 
 ```

@@ -5,7 +5,7 @@ locally; none fetches anything from the network.
 
 | Lab | What it is | How to open |
 |---|---|---|
-| **The Modem Lab** | Two real engines (WebAssembly) call each other on a virtual line: V.21 to V.92, x2 and K56flex | `make labs`, then the link it prints |
+| **The Modem Lab** | Two real engines (WebAssembly) call each other on a virtual line: V.21 to V.92, x2 and K56flex. Its Test suite panel runs `fast.list`'s 238 engine-pair rows | `make labs`, then the link it prints |
 | **V.90 DIL Lab** | Author a Ja descriptor, impair the DS0, see the downstream rate (V.90 §8.4.1, §9.3.2.9) | `make labs`, or open [`tools/v90_dil_lab.html`](../tools/v90_dil_lab.html) directly |
 | **Live signal monitor** | Waveforms, constellations, eye, DS0 bytes and AT console of a running modem | `./sip_v90_modem --gui-web --loopback` ([GUI mode](gui_mode.md)) |
 | **Call HTML export** | One self-contained page decoding a recorded call | `./vpcm_decode --visualize-html call.html recording.wav` ([export](html_call_export.md)) |
@@ -54,6 +54,61 @@ rebuilding the WASM and the test suite are in
 any source whose hash differs means the lab lags `main`. Last rebuilt
 2026-12-07 from 3bfbbb96. Rebuild with `tools/build_modem_wasm.py` (Emscripten
 4.0.16; see [browser_modem_demo.md](browser_modem_demo.md#rebuild-and-verify)).
+
+## Test suite in the browser (prototype)
+
+The Modem Lab's **Test suite** panel runs the 238 `engine_pair_test` rows
+of [`tests/fast.list`](../tests/fast.list) in WebAssembly: two complete
+engines, configured with AT commands over their DTE ports, call each other and
+are graded by the same C driver as natively. Filter the rows, pick a worker
+count, press **Run**; click a row for its output. With `make labs` it reads
+the live `fast.list`, otherwise the copy in `dist/suite/rows.json` made at
+build time. The same runner works in Node:
+
+```bash
+node web/modem-lab/test-suite.mjs [--grep V34] [--jobs 8] [--json out.json]
+```
+
+It is not a replacement for `make test-fast`, which stays the gate. The other
+573 fast-tier rows (Python, shell, and the other C test programs) do not run
+here, and nor do fax paths (SpanDSP's T.4/T.42 code is compiled but libtiff
+and libjpeg are not linked).
+
+**How it works.** Natively `engine_pair_test` forks two `v90_engine_peer`
+processes, sends them frames over pipes and talks to each one's DTE over a
+PTY. [`tools/build_suite_wasm.py`](../tools/build_suite_wasm.py) builds two
+modules into `web/modem-lab/dist/suite/`:
+
+- `suite-driver.wasm`: `engine_pair_test.c` and `fdm_bank.c`. Under
+  `__EMSCRIPTEN__` only `spawn()` differs, handing over to
+  `web/modem-lab/suite/suite_driver.c`.
+- `suite-peer.wasm`: the engine (`SRCS` less `sip_modem.c`, with the real
+  `data_interface.c` and AT interpreter), all of SpanDSP, and
+  `v90_engine_peer.c`'s `peer_setup()`/`peer_frame()`/`peer_finish()`.
+  `suite_peer.c` provides `openpty()`.
+
+[`suite-runner.mjs`](../web/modem-lab/dist/suite/suite-runner.mjs) creates
+a fresh peer instance per side and joins them to the driver through emulated
+devices: frames in and out, and each PTY as a non-blocking queue of 1 KB in
+each direction (as a real PTY holds). `data_interface.c`'s reader thread is
+`di_reader_step()` (`DI_EXTERNAL_READER`), run before every frame and
+whenever the driver touches the PTY. The driver's waits are real `usleep`s,
+so the `+++` guard time holds. Native builds are unchanged: the same three
+peer functions are driven by `main()`, and the reader thread loops on the
+same step.
+
+**Agreement with native** (7 December 2026, arm64 Mac): 238/238 pass in
+Node and in the browser. Comparing every row's CONNECT, timing and
+`closed loop:` lines with native, 236/238 are identical. The two that are
+not are the `--gap-ms 140 --gap-insert --hold-seconds 30` rows (V.34, and
+V.90 with `ME_V90_UPSTREAM_3429=0`). They pass, CONNECT at the same rate and
+time, but the run ends 7-9 frames from native (for example 398720 against
+397600 samples). Native gives the same count every run, even nine at once.
+A native peer built with `-ffp-contract=off` also gives the native count, so
+FMA contraction is not the cause; the cause is open. Before 1 KB was imposed on the
+engine-to-DTE side as well, five payload-heavy rows also differed, which
+is how the PTY depth was found. Speed is about half native: 836 against
+414 row-seconds.
 
 ## V.90 DIL Lab
 

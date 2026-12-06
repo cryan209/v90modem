@@ -249,6 +249,7 @@ reference-data/artifacts/v90-peer-retrain-data-20260825T230105Z	10	5749654	docs/
 reference-data/artifacts/v92-loop-upstream	2	23293	docs/project_history.md; docs/v92_p3_rx_line_plan.md; git-tracked fixture; makefile; tools/v92_fit_line_channel.py; v92_line_channel.h; v92_line_channel_r4.h; v92_p3_rx_line_test.c
 reference-data/artifacts/voice-pcm-fidelity	11	1198994	tools/voice_pcm_fidelity.py
 reference-data/artifacts/wasm-build	238	6978942	docs/browser_modem_demo.md; tools/build_modem_wasm.py
+reference-data/artifacts/wasm-suite-build	410	10968059	docs/labs.md; tools/build_suite_wasm.py (object cache, rebuilt on demand)
 reference-data/artifacts/x2-codec-path-20261006-9600	20	17303985	docs/x2_v34_upstream_review.md
 reference-data/artifacts/x2-codex-20261012-after-change	15	5667989	docs/x2_implementation.md
 reference-data/artifacts/x2-codex-20261012-control	3	668	docs/x2_implementation.md

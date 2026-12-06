@@ -3,6 +3,7 @@
 The modular source remains in web/modem-lab/dist; no third-party bundler needed.
 """
 import base64
+import re
 import html as html_escape
 from pathlib import Path
 
@@ -53,6 +54,10 @@ function createOfflineModemRunner(){
 """
     script = engine+'\n'+negotiation+'\n'+pair+'\n'+fsk+'\n'+setup+app
     assert '</script' not in script.lower()
+    # The test-suite panel needs its own 4 MB of WASM and workers: not in the single file.
+    html = re.sub(r'<details id="suitePanel".*?</details>', '', html, flags=re.S)
+    html = html.replace('<script type="module" src="suite/suite-panel.mjs"></script>', '')
+    assert 'suitePanel' not in html and 'suite-panel' not in html, 'suite panel markup changed; update the packager'
     html = html.replace('<link rel="stylesheet" href="style.css">', '<style>'+(DIST/'style.css').read_text()+'</style>')
     license_text=html_escape.escape((DIST/'COPYING.spandsp').read_text())
     html=html.replace('<a href="NOTICE.txt">Source &amp; license</a>', '<a href="#license">Source &amp; license</a>')

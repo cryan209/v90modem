@@ -1707,12 +1707,15 @@ static void handle_command_bytes(const uint8_t *buf, int n)
 /* PTY reader thread                                                   */
 /* ------------------------------------------------------------------ */
 
-static void *pty_reader_thread(void *arg)
+/* One pass of the reader: wait up to timeout_us for DTE input, run the
+ * timers (S7, escape guard, diagnostics, class 2.0) and handle what arrived.
+ * The thread below loops on it; a build without threads (the browser test
+ * suite, DI_EXTERNAL_READER) calls di_reader_step() between frames instead. */
+static void pty_reader_step(long timeout_us)
 {
-    (void)arg;
     uint8_t buf[256];
 
-    while (running) {
+    {
         fd_set fds;
         int maxfd = ctrl_pty.master_fd;
 
@@ -1731,7 +1734,7 @@ static void *pty_reader_thread(void *arg)
             if (data_pty.master_fd > maxfd)
                 maxfd = data_pty.master_fd;
         }
-        struct timeval tv = { .tv_sec = 0, .tv_usec = 50000 }; /* 50 ms */
+        struct timeval tv = { .tv_sec = 0, .tv_usec = timeout_us };
 
         int r = select(maxfd + 1, &fds, NULL, NULL, &tv);
 
@@ -1755,7 +1758,7 @@ static void *pty_reader_thread(void *arg)
         }
 
         if (r <= 0)
-            continue;
+            return;
 
         /* With no process holding the slave, a pty master selects readable
          * for ever and read() returns 0, or -1 with EIO on macOS.  Left
@@ -1801,8 +1804,23 @@ static void *pty_reader_thread(void *arg)
             usleep(20000);
         }
     }
+}
+
+static void *pty_reader_thread(void *arg)
+{
+    (void)arg;
+    while (running)
+        pty_reader_step(50000); /* 50 ms */
     return NULL;
 }
+
+#ifdef DI_EXTERNAL_READER
+void di_reader_step(void)
+{
+    if (running)
+        pty_reader_step(0);
+}
+#endif
 
 /* ------------------------------------------------------------------ */
 /* PTY setup helpers                                                   */
@@ -1958,6 +1976,10 @@ static int di_start(void)
     fc2_init(fc2_write, fc2_dial, fc2_answer, fc2_hangup, NULL);
 
     running = 1;
+#ifdef DI_EXTERNAL_READER
+    (void) pty_reader_thread;
+    return 0;
+#endif
     if (pthread_create(&reader_tid, NULL, pty_reader_thread, NULL) != 0) {
         perror("pthread_create");
         t31_free(t31);
@@ -2008,7 +2030,9 @@ int di_open_split(const char *control_link_path, const char *data_link_path)
 void di_close(void)
 {
     running = 0;
+#ifndef DI_EXTERNAL_READER
     pthread_join(reader_tid, NULL);
+#endif
 
     diagnostic_reset(true);
     pthread_mutex_destroy(&upstream_ring.mtx);

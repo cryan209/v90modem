@@ -314,6 +314,7 @@ The browser labs are indexed at [`web/index.html`](../web/index.html); `make lab
 | Tool | What it does |
 |---|---|
 | [`build_modem_wasm.py`](build_modem_wasm.py) | Build the browser engine from vendored sources, without touching native objects. |
+| [`build_suite_wasm.py`](build_suite_wasm.py) | Build `engine_pair_test` and `v90_engine_peer` as WebAssembly for the lab's Test suite panel and `web/modem-lab/test-suite.mjs` ([labs](../docs/labs.md#test-suite-in-the-browser-prototype)). |
 | [`gui_apple_test.py`](gui_apple_test.py) | Hardware-free Apple GUI check: on-hook idle, AT control and fresh sessions. |
 | [`gui_ata_test.py`](gui_ata_test.py) | Local SIP registrar/auth/listener lifecycle check; no physical ATA required. |
 | [`gui_audio_clock_test.py`](gui_audio_clock_test.py) | Verify native audio sample-clock accounting with an offline audio engine. |

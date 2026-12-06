@@ -392,8 +392,22 @@ static int exchange(side_t *side, int k, const uint8_t *from, uint8_t *next)
         || read_full(side[k].from_fd, next, back);
 }
 
+#ifdef __EMSCRIPTEN__
+/* The browser test suite has no processes: web/modem-lab/suite/suite_driver.c
+ * starts the peer as a second WebAssembly instance and hands back file
+ * descriptors that behave as the pipes and PTY do here (docs/labs.md). */
+int suite_spawn(const char *name, const char *pty_path, const char *log_path,
+                int call, int alaw, int linear, const char *const *env, int n_env,
+                int *to_fd, int *from_fd);
+#endif
+
 static int spawn(side_t *s, int alaw)
 {
+#ifdef __EMSCRIPTEN__
+    s->pid = 1;
+    return suite_spawn(s->name, s->pty_path, s->log_path, s->call, alaw, s->linear,
+                       s->env, s->n_env, &s->to_fd, &s->from_fd);
+#endif
     int in[2], out[2];
 
     if (pipe(in) || pipe(out))
