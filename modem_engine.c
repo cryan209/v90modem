@@ -6354,6 +6354,16 @@ static int me_k56_source_word(void *user, uint16_t *word)
 
 static int me_k56_idle_bit(void *user) { (void)user; return 1; }
 static void me_k56_phase4_bit(void *user, int bit) { (void)user; (void)bit; }
+/* 0.5 s (4000 samples) by default. ME_K56FLEX_QUALITY_HOLD_MS is a capture
+ * diagnostic: a longer hold lets a peer-initiated retrain play out on the
+ * wire instead of being cut short by our hang-up. */
+static uint64_t k56_quality_hold_samples(void)
+{
+    const char *e = getenv("ME_K56FLEX_QUALITY_HOLD_MS");
+    long ms = e ? atol(e) : 500;
+    return ms > 0 ? (uint64_t)ms * 8 : 4000;
+}
+
 static void me_k56_data_bit(void *user, int bit)
 {
     (void)user;
@@ -6373,7 +6383,7 @@ static void me_k56_data_bit(void *user, int bit)
          * 15 s of clean V.42 at 0.18. Only a loss held for 0.5 s ends it. */
         if (settled > 0 && error > limit) {
             if (!g_k56_bad_since) g_k56_bad_since = g_rx_audio_samples;
-            else if (g_rx_audio_samples - g_k56_bad_since >= 4000) {
+            else if (g_rx_audio_samples - g_k56_bad_since >= k56_quality_hold_samples()) {
                 trace_phase("K56flex upstream quality lost for 0.5 s: %.3f > %.3f; ending call",
                             error, limit);
                 g_state = ME_HANGUP;
@@ -18765,8 +18775,15 @@ void me_rx_audio(const int16_t *amp, int len)
                 /* V.34 11.6: a lost upstream needs another training
                  * exchange, not delivery of unframed noise to the DTE.
                  * K56 renegotiation is not implemented yet: fail closed. */
-                trace_phase("K56flex upstream carrier lost; ending call");
-                g_state = ME_HANGUP;
+                static bool traced;
+                if (getenv("ME_K56FLEX_QUALITY_HOLD_MS")) {
+                    /* Capture diagnostic: stay up and let the peer retrain. */
+                    if (!traced) trace_phase("K56flex upstream carrier lost; holding (capture)");
+                    traced = true;
+                } else {
+                    trace_phase("K56flex upstream carrier lost; ending call");
+                    g_state = ME_HANGUP;
+                }
             }
             if (g_state != ME_DATA && g_state != ME_HANGUP && g_k56_b1_started
                 && k56flex_train_phase(g_k56_train) == K56T_DATA

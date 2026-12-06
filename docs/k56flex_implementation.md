@@ -4091,3 +4091,43 @@ left untouched. Disposable evidence, including failed uploads, raw taps,
 RTP/DTE logs, binary/build records and all failed attempts, is under
 `artifacts/mt5634mu-improve-20261030/`. No new permanent capture fixture is
 needed: the regression tests generate their input.
+
+## What the native HSF client does when its receiver fails (6 December 2026)
+
+Capture of a peer-initiated K56flex retrain, the evidence the "retrain and
+fallback" item in "Not covered" lacked. No ITU or draft text in the tree
+describes it, so this is the peer's observable behaviour only.
+
+**Rig.** `tools/k56flex_hsf_pair.py --downstream-rate 44000
+--max-upstream-rate 28800 --rx-delay-samples 32 --rx-burst 25 3 -30` against
+the native HSF client (cruft), with `ME_K56FLEX_QUALITY_HOLD_MS=60000`. The
+new `--rx-burst START_S DUR_S DBFS` adds an AWGN window (-30 dBFS for 3 s,
+starting 25 s of channel time after pump creation, about 12 s into data) to
+the client's analogue receive path only. The engine's two
+upstream-loss hang-ups in `modem_engine.c` (the 0.5 s quality hold and
+"upstream carrier lost") are both skipped when that variable is set; with it
+unset, behaviour is unchanged (500 ms hold, hang up on carrier loss).
+
+**Observed (call `b3`, 80 s, server held up throughout).**
+
+- The call reached DATA at +22.66 s (28800 up / 44000 down).
+- At 34.0 s, its transmit changed from the upstream data signal (rms 2934,
+  zero-crossing about 2076 Hz) to a steady tone at **1200 Hz** (rms 2623) and
+  stayed so to the end of the call (46 s).
+- The client's state machine went `TxReTrainWait75ms` (block 2127), then
+  `CallB` with `CALL_ADETECT1` (block 2131), later `DEMY` receive (block 2752).
+  So it retrains as the V.34 *calling modem* (Tone B, 1200 Hz) and waits to
+  detect our Tone A (V.34 11.5.1.x) before going on. It never timed out in 46 s.
+- Our server kept transmitting downstream PCM unchanged (rms about 3900) the
+  whole time: it neither saw nor answered the retrain. With the stock
+  settings it hangs up 0.5 s after the loss (`upstream quality lost`, or
+  `upstream carrier lost`), which is what cuts this retrain short.
+
+**What this means for the implementation.** K56flex in-call retrain from the
+peer starts as a V.34 retrain, Tone B from the client. Our V.34
+answer-retrain code (11.5.1.2, already used for V.34 and V.90 calls) is the
+natural responder; the open question is what follows Tone A: a full K56
+Phase 2 with PCM probes (as at call start), or V.34 only. Next capture: let
+the engine answer with Tone A and record the client's transmission after
+that, then decide which. Not captured here: the MT5634MU's retrain, and
+retrains started by the server side.

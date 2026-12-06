@@ -63,6 +63,9 @@ def main():
     ap.add_argument("--rx-delay-samples", type=int, default=0,
                     help="test-only causal delay at 16 kHz; 32 matches +/-10 ppm controls over 40 s")
     ap.add_argument("--rx-seed", type=int, default=1)
+    ap.add_argument("--rx-burst", type=float, nargs=3, metavar=("START_S", "DUR_S", "DBFS"),
+                    help="test-only extra AWGN window (seconds of channel time since Phase 2 "
+                         "pump creation) to force a native retrain mid-call")
     ap.add_argument("--require-startup", action="store_true",
                     help="fail unless native K56 reaches Phase 3 through real V.8/INFO1")
     ap.add_argument("--require-audio-gates", action="store_true",
@@ -84,10 +87,11 @@ def main():
     from analogue_rx_channel import AnalogueRxChannel, ImpairedDAC
     rx_channel = None
     if (args.rx_noise_dbfs is not None or args.rx_gain_db or args.rx_clock_ppm
-            or args.rx_delay_samples):
+            or args.rx_delay_samples or args.rx_burst):
         try:
             rx_channel = AnalogueRxChannel(gain_db=args.rx_gain_db, noise_dbfs=args.rx_noise_dbfs,
-                clock_ppm=args.rx_clock_ppm, delay_samples=args.rx_delay_samples, seed=args.rx_seed)
+                clock_ppm=args.rx_clock_ppm, delay_samples=args.rx_delay_samples, seed=args.rx_seed,
+                burst=args.rx_burst)
         except ValueError as exc:
             ap.error(str(exc))
         drift = args.seconds*16000*abs(rx_channel.step-1)

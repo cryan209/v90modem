@@ -31,7 +31,7 @@ def _weights(phase):
 
 class AnalogueRxChannel:
     def __init__(self, *, gain_db=0.0, noise_dbfs=None, clock_ppm=0.0,
-                 delay_samples=0, seed=1):
+                 delay_samples=0, seed=1, burst=None):
         if not all(math.isfinite(x) for x in (gain_db, clock_ppm)):
             raise ValueError("gain and clock must be finite")
         if noise_dbfs is not None and not math.isfinite(noise_dbfs):
@@ -49,6 +49,11 @@ class AnalogueRxChannel:
         self.gain = 10**(gain_db/20)
         self.noise_rms = 0 if noise_dbfs is None else 32768*10**(noise_dbfs/20)
         self.step = 1/(1 + clock_ppm*1e-6)
+        # burst=(start_s, duration_s, noise_dbfs): extra AWGN for a window of
+        # channel time (16 kHz samples since the DAC was installed), used to
+        # force the native receiver into a retrain mid-call. Test-only.
+        self.burst = None if burst is None else (
+            int(burst[0]*16000), int((burst[0]+burst[1])*16000), 32768*10**(burst[2]/20))
         self.rng = random.Random(seed)
         self.seed = seed
         self.buffer, self.base = [], 0
@@ -78,7 +83,10 @@ class AnalogueRxChannel:
             else:
                 value = self._sample(center)
             signal = value*self.gain
-            noise = self.rng.gauss(0, self.noise_rms) if self.noise_rms else 0.0
+            rms = self.noise_rms
+            if self.burst and self.burst[0] <= self.output_count+i < self.burst[1]:
+                rms = math.hypot(rms, self.burst[2])
+            noise = self.rng.gauss(0, rms) if rms else 0.0
             self.signal_energy += signal*signal
             self.noise_energy += noise*noise
             value = round(signal + noise)
