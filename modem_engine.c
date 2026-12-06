@@ -5574,6 +5574,12 @@ static uint64_t g_k56_prime_at;
 /* g_rx_audio_samples when the upstream error first went over the limit in
  * me_k56_data_bit(), 0 while it is under. */
 static uint64_t g_k56_bad_since;
+/* g_rx_audio_samples when the upstream was declared lost (quality held bad,
+ * or carrier lost), 0 while it is not.  From then on no bits reach the DTE
+ * and the call waits for a retrain (V.34 11.5.2), see me_k56_upstream_lost(). */
+static uint64_t g_k56_lost_since;
+/* Retrains entered from DATA on this call, either side's. */
+static int g_k56_retrains;
 
 /* MICA primes as soon as it accepts MP' (resident 15FF/160A).  A Lucent
  * server does not: the 7910 repeats its final record until ~120 ms after
@@ -6330,6 +6336,8 @@ static void me_k56_v8bis_new_locked(bool initiate)
     g_k56_lec = false;
     g_k56_prime_at = 0;
     g_k56_bad_since = 0;
+    g_k56_lost_since = 0;
+    g_k56_retrains = 0;
     g_k56_upstream_bps = 0;
     g_k56_b1_started = false;
     g_k56_negotiated = false;
@@ -6359,9 +6367,8 @@ static int me_k56_source_word(void *user, uint16_t *word)
 
 static int me_k56_idle_bit(void *user) { (void)user; return 1; }
 static void me_k56_phase4_bit(void *user, int bit) { (void)user; (void)bit; }
-/* 0.5 s (4000 samples) by default. ME_K56FLEX_QUALITY_HOLD_MS is a capture
- * diagnostic: a longer hold lets a peer-initiated retrain play out on the
- * wire instead of being cut short by our hang-up. */
+/* Local policy, not an ITU value: 0.5 s (4000 samples) by default.
+ * Diagnostic: hold before a bad upstream is declared lost and retrained (ms). */
 static uint64_t k56_quality_hold_samples(void)
 {
     const char *e = getenv("ME_K56FLEX_QUALITY_HOLD_MS");
@@ -6369,18 +6376,37 @@ static uint64_t k56_quality_hold_samples(void)
     return ms > 0 ? (uint64_t)ms * 8 : 4000;
 }
 
+/* After the upstream is declared lost, how long to wait for the client's own
+ * retrain (Tone B, 11.5.1.1) before we start one (11.5.2.1).  The native HSF
+ * client sends Tone B within about 0.1 s of its own receiver failing
+ * (TxReTrainWait75ms, docs/k56flex_implementation.md, 6 December), so this
+ * only decides who starts when the client has not noticed.  Local policy. */
+#define K56_RETRAIN_WAIT_SAMPLES 4000
+/* Retrains from DATA allowed on one call before we give up and hang up.
+ * Local policy: a line that needs more is not carrying data. */
+#define K56_MAX_RETRAINS 3
+
+/* V.34 11.5/11.6: a lost upstream needs another training exchange, not
+ * delivery of unframed noise to the DTE.  Stop the bits and wait for a
+ * retrain; me_k56 receive loop starts one if the client does not. */
+static void me_k56_upstream_lost(const char *why)
+{
+    if (g_k56_lost_since) return;
+    g_k56_lost_since = g_rx_audio_samples ? g_rx_audio_samples : 1;
+    trace_phase("K56flex upstream lost (%s); waiting for a retrain", why);
+}
+
 static void me_k56_data_bit(void *user, int bit)
 {
     (void)user;
-    if (bit >= 0 && g_state == ME_DATA && g_k56_train && g_v34
+    if (bit >= 0 && g_state == ME_DATA && g_k56_train && g_v34 && !g_k56_lost_since
         && v34_v90_upstream_rx_acquired(g_v34)
         && !v34_v90_upstream_carrier_lost(g_v34)) {
         float settled = 0;
         float error = v34_v90_upstream_rx_error(g_v34, &settled);
         /* Local raw-data confidence policy, as on x2: a fourfold error
          * increase with a 0.08 floor is not an ITU DSP constant. V.34
-         * 11.6 requires reacquisition after loss; until K56 renegotiation
-         * exists, end the call rather than forwarding unframed noise. */
+         * 11.6 requires reacquisition after loss: a held loss retrains. */
         float limit = fmaxf(0.08f, 4.0f*settled);
         /* The error is a 16-symbol average (V34_V90_T3_ERR_FAST_SHIFT), so
          * one 5 ms burst on an analogue line crosses the limit: the
@@ -6389,9 +6415,9 @@ static void me_k56_data_bit(void *user, int bit)
         if (settled > 0 && error > limit) {
             if (!g_k56_bad_since) g_k56_bad_since = g_rx_audio_samples;
             else if (g_rx_audio_samples - g_k56_bad_since >= k56_quality_hold_samples()) {
-                trace_phase("K56flex upstream quality lost for 0.5 s: %.3f > %.3f; ending call",
-                            error, limit);
-                g_state = ME_HANGUP;
+                char why[64];
+                snprintf(why, sizeof why, "quality %.3f > %.3f held", error, limit);
+                me_k56_upstream_lost(why);
                 return;
             }
         } else {
@@ -6489,11 +6515,19 @@ static void me_k56_startup_progress_locked(void)
     }
 }
 
-/* Client-initiated retrain from DATA (V.34 11.5.2.2): drop the K56 train and
- * upstream state and re-run Phase 2 from Tone A. Capture experiment, only with
- * ME_K56FLEX_QUALITY_HOLD_MS set. */
-static void me_k56_retrain_locked(void)
+/* Retrain from DATA: drop the K56 train and upstream state and re-run Phase 2
+ * from silence and Tone A, then the PCM probes as at call start.  The client
+ * retrains as the V.34 call modem (Tone B); we either respond to that
+ * (11.5.2.2) or start one ourselves (11.5.2.1, initiated), which differs only
+ * in waiting for the client's silence before taking its Tone B. */
+static void me_k56_retrain_locked(bool initiated)
 {
+    if (++g_k56_retrains > K56_MAX_RETRAINS) {
+        trace_phase("K56flex retrain %d exceeds %d on this call; ending call",
+                    g_k56_retrains, K56_MAX_RETRAINS);
+        g_state = ME_HANGUP;
+        return;
+    }
     free(g_k56_train);
     g_k56_train = NULL;
     k56flex_upstream_pcm_free(g_k56_upstream);
@@ -6501,6 +6535,7 @@ static void me_k56_retrain_locked(void)
     g_k56_lec = false;
     g_k56_prime_at = 0;
     g_k56_bad_since = 0;
+    g_k56_lost_since = 0;
     g_k56_upstream_bps = 0;
     g_k56_b1_started = false;
     g_k56_last_phase = K56T_FAILED;
@@ -6509,7 +6544,7 @@ static void me_k56_retrain_locked(void)
         g_v34 = NULL;
     }
     k56flex_startup_free(g_k56_startup);
-    g_k56_startup = k56flex_startup_new_retrain(g_k56_phase2, me_verbose_enabled());
+    g_k56_startup = k56flex_startup_new_retrain(g_k56_phase2, initiated, me_verbose_enabled());
     g_k56_phase2 = NULL;   /* owned by the startup now, success or not */
     if (!g_k56_startup) {
         trace_phase("K56flex retrain: cannot start Phase 2");
@@ -6519,7 +6554,9 @@ static void me_k56_retrain_locked(void)
     g_state = ME_TRAINING;
     g_mod = ME_MOD_NONE;
     g_phase_start_ms = trace_now_ms();
-    trace_phase("K56flex peer retrain tone in data; Phase 2 re-entered from Tone A (11.5.2.2, capture)");
+    trace_phase(initiated ? "K56flex retrain %d initiated: Phase 2 re-entered from Tone A (11.5.2.1)"
+                          : "K56flex retrain %d: peer's Tone B in data; Phase 2 re-entered from Tone A (11.5.2.2)",
+                g_k56_retrains);
 }
 
 static void me_k56_progress_locked(void)
@@ -16855,6 +16892,8 @@ void me_destroy(void)
     g_k56_lec = false;
     g_k56_prime_at = 0;
     g_k56_bad_since = 0;
+    g_k56_lost_since = 0;
+    g_k56_retrains = 0;
     v21_release();
     if (g_v22bis)   { v22bis_free(g_v22bis);                     g_v22bis   = NULL; }
     v32bis_release_locked();
@@ -17471,6 +17510,8 @@ void me_on_sip_disconnected_status(int sip_status)
     g_k56_lec = false;
     g_k56_prime_at = 0;
     g_k56_bad_since = 0;
+    g_k56_lost_since = 0;
+    g_k56_retrains = 0;
     g_k56_negotiated = false;
     g_k56_client_role = false;
     g_k56_last_phase = K56T_FAILED;
@@ -18824,33 +18865,35 @@ void me_rx_audio(const int16_t *amp, int len)
         }
         if (g_v34 && g_k56_upstream_bps && g_state != ME_HANGUP) {
             ME_CB_PROF(1, v34_rx(g_v34, amp, len));
-            if (g_state == ME_DATA && getenv("ME_K56FLEX_QUALITY_HOLD_MS")
+            if (g_state == ME_DATA
                 && v34_get_rx_event(g_v34) == V34_EVENT_PEER_RETRAIN) {
-                /* Capture experiment: the client holds Tone B after its
-                 * receiver failed (V.34 11.5.1.1). */
+                /* The client holds Tone B after its receiver failed (V.34
+                 * 11.5.1.1). The K56 upstream receiver is a V.90-mode object;
+                 * a K56flex retrain is plain V.34 Phase 2 (11.5.2.2 ->
+                 * 11.2.1.2), which k56flex_startup already runs for the
+                 * call's first Phase 2: re-enter it, then the PCM probes. */
                 v34_clear_peer_retrain_event(g_v34);
-                /* The K56 upstream receiver is a V.90-mode object. A K56flex
-                 * retrain is plain V.34 Phase 2 (11.5.2.2 -> 11.2.1.2), which
-                 * k56flex_startup already runs for the call's first Phase 2:
-                 * re-enter it from silence + Tone A, then the PCM probes. */
-                me_k56_retrain_locked();
+                me_k56_retrain_locked(false);
                 pthread_mutex_unlock(&g_state_mtx);
+                me_drain_rx_to_dte();
                 return;
             }
             if (v34_v90_upstream_carrier_lost(g_v34)) {
-                /* V.34 11.6: a lost upstream needs another training
-                 * exchange, not delivery of unframed noise to the DTE.
-                 * K56 renegotiation is not implemented yet: fail closed. */
-                static bool traced;
-                if (getenv("ME_K56FLEX_QUALITY_HOLD_MS")) {
-                    /* Capture diagnostic: stay up and let the peer retrain. */
-                    if (!traced) trace_phase("K56flex upstream carrier lost; holding (capture); rx stage %s duplex %d",
-                                                 v34_rx_stage_name(v34_get_rx_stage(g_v34)), (int)v34_is_duplex(g_v34));
-                    traced = true;
-                } else {
-                    trace_phase("K56flex upstream carrier lost; ending call");
+                if (g_state == ME_DATA)
+                    me_k56_upstream_lost("carrier lost");
+                else if (g_state != ME_HANGUP) {
+                    /* Before DATA there is no link to keep: fail closed. */
+                    trace_phase("K56flex upstream carrier lost before DATA; ending call");
                     g_state = ME_HANGUP;
                 }
+            }
+            if (g_state == ME_DATA && g_k56_lost_since
+                && g_rx_audio_samples - g_k56_lost_since >= K56_RETRAIN_WAIT_SAMPLES) {
+                /* The client has not retrained on its own: start one. */
+                me_k56_retrain_locked(true);
+                pthread_mutex_unlock(&g_state_mtx);
+                me_drain_rx_to_dte();
+                return;
             }
             if (g_state != ME_DATA && g_state != ME_HANGUP && g_k56_b1_started
                 && k56flex_train_phase(g_k56_train) == K56T_DATA

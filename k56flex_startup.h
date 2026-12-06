@@ -15,7 +15,9 @@ enum { K56S_V8, K56S_PHASE2, K56S_READY, K56S_FAILED };
 k56flex_startup_t *k56flex_startup_new(int v8_calling_party, int verbose);
 /* Retrain (V.34 11.5.2.2): the answer modem that heard the client's Tone B
  * for more than 50 ms skips V.8 and starts Phase 2 with silence and Tone A. */
-k56flex_startup_t *k56flex_startup_new_retrain(void *kept_phase2, int verbose);
+/* initiated: we start the retrain (V.34 11.5.2.1) rather than answer the
+ * client's Tone B (11.5.2.2). */
+k56flex_startup_t *k56flex_startup_new_retrain(void *kept_phase2, int initiated, int verbose);
 /* Hand the Phase-2 modem (its INFO0 state bounds every later retrain) to the
  * caller after READY; the startup no longer owns or frees it. Free with
  * k56flex_startup_free_phase2(). */

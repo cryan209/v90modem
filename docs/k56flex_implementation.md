@@ -4240,7 +4240,7 @@ variable set), 100 s call:
   first CONNECT, before the 25 s burst, so **data after the retrain is not yet
   verified**; the harness needs a second payload sent after the retrain.
 
-Remaining before this is a feature: (1) verify payload and LAPM across the
+Remaining before this was a feature (since done, see "Retrain is now the default" below, except LAPM and the hardware peers): (1) verify payload and LAPM across the
 retrain (`ME_K56FLEX_QUALITY_HOLD_MS` is still needed to keep the call up;
 the 0.5 s hang-up and carrier-lost paths must hand over to the retrain
 instead of ending the call); (2) the server-initiated retrain and the rate
@@ -4349,3 +4349,45 @@ adapted to while the burst was corrupting DATA, and the retrain's probes start
 from that. Our probes and their alignment are exonerated. If a real modem
 needs a reset there, nothing on our side can supply it; the 0.5 s burst, which
 retrains with clean state, carries data exactly.
+
+### Retrain is now the default, from either side (6 December 2026)
+
+`ME_K56FLEX_QUALITY_HOLD_MS` is no longer needed to keep a K56flex call up
+across a retrain. On the server (`modem_engine.c`):
+
+- The client's Tone B in DATA is answered by default (V.34 11.5.2.2), as the
+  capture runs above did behind the variable.
+- A held upstream quality loss (0.5 s over the limit) or a lost upstream
+  carrier no longer hangs up. It declares the upstream lost, stops passing
+  bits to the DTE, and waits 0.5 s for the client's own Tone B. If none comes,
+  we start the retrain ourselves (11.5.2.1): silence, then Tone A, taking the
+  client's Tone B only after its 70 ms of silence (`v34_retrain_initiated()`,
+  11.5.1.2). The variable now only sets the 0.5 s hold.
+- Three retrains from DATA per call at most; a fourth hangs up. Carrier loss
+  before DATA still hangs up. The hold, wait and limit are local policy, not
+  ITU values.
+
+`tools/k56flex_hsf_pair.py --tx-burst START_S DUR_S DBFS` adds AWGN to the
+client's upstream into the engine only, so that only our receiver fails and
+the client does not notice. Same rig as above (44000 down, 28800 up, 100 s,
+8192-byte payloads, `--post-retrain-payload-bytes 8192`), no capture variable:
+
+| Impairment | Who retrains | Upstream lost | Retrain starts | DATA again | Payload after, up / down |
+|---|---|---|---|---|---|
+| `--rx-burst 25 3 -30` (client RX) | client (Tone B) | - | 34.24 s | 47.90 s | exact / exact |
+| `--tx-burst 35 0.8 -20` (our RX) | us (Tone A) | 35.52 s, error 0.631 > 0.335 | 36.02 s | 49.78 s | exact / exact |
+| `--tx-burst 35 0.8 -30` (our RX) | us (Tone A) | 35.52 s, error 0.660 > 0.335 | 36.02 s | 49.78 s | exact / exact |
+| `--tx-burst 35 3 -30` or `-20` | us (Tone A) | 35.52 s | 36.02 s | none; Phase 2 timed out at 66 s | - |
+
+The client answers our Tone A in DATA as a V.34 call modem should (11.5.1.2):
+`TxReTrainWait75ms`, `CallB`, then the Phase 2 states of a first training. The
+3 s bursts fail because the burst is still on when the client goes silent
+before its Tone B: the 70 ms gap is buried in noise, our FIRST_A never sees it,
+times out after 2.5 s and reverses Tone A blind, and the two Phase 2s fall out
+of step (the client ends in `CALL_Infofail`). The gap gate is right per
+11.5.1.2 and shared with live V.34/V.90, so it stays: a line that is still
+that noisy when the retrain starts will not train either.
+
+Remaining: a retrain against the MT5634MU and the 7910 (the native HSF
+client is the only peer covered), and V.42 across a retrain (the harness
+runs V.14, `+ES=1`).

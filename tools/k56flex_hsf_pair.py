@@ -6,6 +6,7 @@ normal Flex-only V.8bis -> V.8 -> K56 startup. Carrier observations alone
 are not success: --payload-bytes/--require-payload checks actual duplex DTE.
 """
 import argparse
+import random
 import errno
 import hashlib
 import json
@@ -40,6 +41,23 @@ def drain(fd, output):
         output.extend(data)
 
 
+def _ulaw_decode(b):
+    # G.711 mu-law expansion, 14-bit range scaled to 16 bits.
+    b = ~b & 0xff
+    t = (((b & 0x0f) << 3) + 0x84) << ((b & 0x70) >> 4)
+    return (0x84 - t) if b & 0x80 else (t - 0x84)
+
+
+def _ulaw_encode(x):
+    x = int(max(-32635, min(32635, x)))
+    sign = 0x80 if x < 0 else 0
+    x = (-x if x < 0 else x) + 0x84
+    exp = 7
+    while exp and not x & (0x4000 >> (7 - exp)):
+        exp -= 1
+    return ~(sign | (exp << 4) | ((x >> (exp + 3)) & 0x0f)) & 0xff
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--cruft", type=Path, default=ROOT.parent / "cruft")
@@ -66,6 +84,10 @@ def main():
     ap.add_argument("--rx-burst", type=float, nargs=3, metavar=("START_S", "DUR_S", "DBFS"),
                     help="test-only extra AWGN window (seconds of channel time since Phase 2 "
                          "pump creation) to force a native retrain mid-call")
+    ap.add_argument("--tx-burst", type=float, nargs=3, metavar=("START_S", "DUR_S", "DBFS"),
+                    help="test-only AWGN window on the client's upstream into the engine "
+                         "(seconds of audio-socket time), so that only OUR receiver fails "
+                         "and the server has to start the retrain")
     ap.add_argument("--require-startup", action="store_true",
                     help="fail unless native K56 reaches Phase 3 through real V.8/INFO1")
     ap.add_argument("--require-audio-gates", action="store_true",
@@ -234,6 +256,10 @@ def main():
     carrier_frame = None
     fd, frames, end_reason = None, 0, "duration limit"
     start_wall = time.monotonic()
+    tx_burst = None
+    if args.tx_burst:
+        tx_burst = (int(args.tx_burst[0]*50), int((args.tx_burst[0]+args.tx_burst[1])*50),
+                    32768*10**(args.tx_burst[2]/20), random.Random(args.rx_seed))
     final_state = None
     proc = None
     try:
@@ -275,6 +301,9 @@ def main():
                         for _ in range(args.seconds * 50):
                             if time.monotonic() - start_wall > 180:
                                 raise RuntimeError("wall-clock limit")
+                            if tx_burst and tx_burst[0] <= frames < tx_burst[1]:
+                                tx = bytes(_ulaw_encode(_ulaw_decode(b) + tx_burst[3].gauss(0, tx_burst[2]))
+                                           for b in tx)
                             try:
                                 sock.sendall(tx)
                                 incoming = bytearray()

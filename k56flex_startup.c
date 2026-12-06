@@ -134,7 +134,7 @@ k56flex_startup_t *k56flex_startup_new(int v8_calling_party, int verbose)
     return s;
 }
 
-k56flex_startup_t *k56flex_startup_new_retrain(void *kept_phase2, int verbose)
+k56flex_startup_t *k56flex_startup_new_retrain(void *kept_phase2, int initiated, int verbose)
 {
     k56flex_startup_t *s;
     v34_state_t *v = kept_phase2;
@@ -152,10 +152,14 @@ k56flex_startup_t *k56flex_startup_new_retrain(void *kept_phase2, int verbose)
      * the unreversed tone, which the client never recognises. */
     v34_set_k56_phase2(v, true);
     v34_start_retrain(v);
+    /* 11.5.2.1: until the client notices our Tone A it is still sending
+     * data; take its Tone B only after its 70 ms of silence (11.5.1.2). */
+    if (initiated) v34_retrain_initiated(v);
     s->phase2 = v;
     s->state = K56S_PHASE2;
     s->samples = 0;
-    if (verbose) fprintf(stderr, "[K56S] retrain: Phase 2 restarted from silence and Tone A\n");
+    if (verbose) fprintf(stderr, "[K56S] retrain (%s): Phase 2 restarted from silence and Tone A\n",
+                         initiated ? "ours, 11.5.2.1" : "client's, 11.5.2.2");
     return s;
 }
 

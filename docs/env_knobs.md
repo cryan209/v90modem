@@ -414,7 +414,7 @@ or the makefile, `s` a script, `d` a current doc, `h` `docs/project_history.md`
 | `DS_V42BIS_FORCE_COMPRESSED` | data_stack.c |  | d | Diagnostic A/B for V.42bis 7.8.1/7.9: compressed transfer |
 | `ME_DATA_HOLD` | modem_engine.c |  | dh | ME_DATA_HOLD=1 keeps a call up after a V.42 failure.  The physical modem is |
 | `ME_K56FLEX_CLIENT_PROBE` | modem_engine.c | me_k56c_call( | d | In a K56flex client call the receiver runs until DATA or 40 s; elsewhere |
-| `ME_K56FLEX_QUALITY_HOLD_MS` | modem_engine.c |  | d | wire instead of being cut short by our hang-up. |
+| `ME_K56FLEX_QUALITY_HOLD_MS` | modem_engine.c |  | d | Diagnostic: hold before a bad upstream is declared lost and retrained (ms). |
 | `ME_TX_DISRUPT_AFTER_MS` | modem_engine.c | 0 | - | it cannot be mistaken for a signal we meant to send. |
 | `ME_TX_DISRUPT_MS` | modem_engine.c | 1500 | - |  |
 | `ME_TX_NOISE_AFTER_MS` | modem_engine.c | 0 | t | transmitted in ME_DATA |
