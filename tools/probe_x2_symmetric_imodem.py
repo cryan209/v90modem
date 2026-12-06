@@ -42,7 +42,7 @@ class EnginePeer:
         env = os.environ.copy(); env['ME_MODE'] = 'x2-symm'; env['ME_DATA_FRAMING']=os.environ.get('ME_DATA_FRAMING','lapm')
         self.environment = {k:v for k,v in env.items() if k.startswith('ME_')}
         self.engine_sha256 = hashlib.sha256(self.engine.read_bytes()).hexdigest()
-        self.pty='/private/tmp/'+self.output.name+'-pty'
+        self.pty='/private/tmp/%s-%d-pty' % (self.output.name, os.getpid())  # unique: parallel probes share output names
         self.dte=None; self.dte_text=bytearray(); self.payload_sent=False
         self.process = subprocess.Popen([str(self.engine), self.pty]+(['--alaw'] if os.environ.get('X2_SYM_LAW')=='alaw' else [])+(['--call'] if os.environ.get('X2_SYM_CALL')=='1' else []),
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.log, env=env)

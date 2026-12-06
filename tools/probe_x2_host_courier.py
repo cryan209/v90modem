@@ -223,7 +223,7 @@ def main():
             def drain(self):
                 if self.pty_fd is None:
                     try:
-                        self.pty_fd = os.open('/private/tmp/' + self.output.name + '-pty',
+                        self.pty_fd = os.open(engine_pty,
                                               os.O_RDWR | os.O_NONBLOCK | os.O_NOCTTY)
                     except FileNotFoundError:
                         return
@@ -463,7 +463,16 @@ def main():
             probe.ulaw_to_linear = lambda v: v if isinstance(v, float) else decode(v)
         probe.EnginePeer = ResampledPeer
 
+    # The emulator's EnginePeer names the engine PTY /private/tmp/<output>-pty,
+    # so two probes with the same output name (tests/slow.list runs rows in
+    # parallel, each with "$TMPDIR/out") shared one PTY and crossed DTEs.
+    # Make it unique per process, as probe_x2_client_imodem.py does.
+    engine_pty = '/private/tmp/%s-%d-pty' % (output.name, os.getpid())
+
     def native_payload(command, *a, **kw):
+        if str(command[0]) == str(args.engine):
+            command = list(command)
+            command[1] = engine_pty
         if str(command[0]) == str(args.engine) and not args.pty_source:
             command = [*command, '--tx-file', str(source), '--tx-at', str(args.host_at)]
         if '--at' in command:
