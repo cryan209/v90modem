@@ -3575,6 +3575,12 @@ static const struct
    144 directions.  Errors at refit readings up to 35.14 dB (10-1231 bits);
    all 99 directions above 35.14 were clean.  The live table asks 35.6 dB
    of the live reading, which runs 2-3 dB below the refit on the same TRN.
+   2400/21600 and 2800/26400: the same method, injected noise 30-46 dB, 144
+   directions each.  2400: bit errors (65-11346) at refit readings up to
+   34.34 dB, all 101 directions above clean; one more direction never
+   trained (its caller's own TRN read 3.4 dB, an acquisition failure that
+   precedes the rate choice).  2800: errors (3-379) up to 35.06 dB, all 89
+   above clean.
    The threshold is 0.1 dB above the highest failure, plus the same
    V34_TRN_RATE_MARGIN_DB the live table asks.  Empirical, not ITU values.
    Kept apart from v34_rx_refit_training_rate(), which the engine's B1
@@ -3584,7 +3590,13 @@ int v34_rx_low_baud_refit_rate(int baud_rate, float snr_db)
     if (!isfinite(snr_db))
         return 0;
     /*endif*/
+    if (baud_rate == V34_BAUD_RATE_2400  &&  snr_db >= 34.4f + V34_TRN_RATE_MARGIN_DB)
+        return 21600;
+    /*endif*/
     if (baud_rate == V34_BAUD_RATE_2743  &&  snr_db >= 36.5f + V34_TRN_RATE_MARGIN_DB)
+        return 26400;
+    /*endif*/
+    if (baud_rate == V34_BAUD_RATE_2800  &&  snr_db >= 35.1f + V34_TRN_RATE_MARGIN_DB)
         return 26400;
     /*endif*/
     if (baud_rate == V34_BAUD_RATE_3000  &&  snr_db >= 35.2f + V34_TRN_RATE_MARGIN_DB)
@@ -3843,18 +3855,17 @@ int v34_phase4_trn_measured_rate_n(v34_state_t *st, float *snr_db)
             rate_n = refit_n;
         /*endif*/
     }
-    else if (s->duplex  &&  !s->v90_mode
-             &&  (s->baud_rate == V34_BAUD_RATE_2743  ||  s->baud_rate == V34_BAUD_RATE_3000))
+    else if (s->duplex  &&  !s->v90_mode  &&  s->baud_rate <= V34_BAUD_RATE_3000)
     {
-        /* At the 2743 and 3000 Table 8 maxima DATA also runs on the B1 fit
+        /* At the 2400-3000 Table 8 maxima DATA also runs on the B1 fit
            (v34_rx_b1_batch_eq_enabled()), so the same argument holds for
            that one rung; below it DATA keeps the TRN taps and the live
            reading stands.  The live LMS reading is bimodal here: at 48 dB
            injected it read 35.2-35.4 or 36.1-36.8 dB per receiver,
            straddling the 35.9 dB the live table asks for 26400, while the
            refit read 38.1-38.9 and forced 26400 decoded error free on
-           every one of those directions.  At 3000 the refit reads 2-3 dB
-           above the live reading too.  See v34_rx_low_baud_refit_rate(). */
+           every one of those directions.  At 2400, 2800 and 3000 the refit
+           reads 2-3 dB above the live reading too.  See v34_rx_low_baud_refit_rate(). */
         double refit = v34_rx_phase4_trn_refit(s, NULL);
         int refit_n = (refit > 0.0)  ?  v34_rx_low_baud_refit_rate(s->baud_rate, (float) refit)/2400  :  0;
 

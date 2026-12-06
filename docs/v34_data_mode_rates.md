@@ -1997,9 +1997,8 @@ plus the 0.5 dB live-table margin, so 37.0 dB.
 | holdout: seed 9, delays 1/11, both laws, 37-45 dB | 40/40 directions error free, 26400 in 27 |
 | 44 dB, delay 0, both laws (was 24000) | 26400 both ways, 1M bits, 0 errors |
 
-The 2400 and 2800 maxima (21600, 26400) also run on the B1 fit and
-presumably have the same live-tap penalty; they keep the live table until
-their refit is calibrated.
+The 2400, 2800 and 3000 maxima (21600, 26400, 28800) also run on the B1 fit;
+they were calibrated the same way the same day (below).
 
 ### 3000/28800 on the same refit (2026-12-07)
 
@@ -2019,3 +2018,31 @@ almost never qualified 28800).
 Below the refit threshold the live table still decides, and at 35-37 dB it
 reads 31.7-33.3 dB live, which is 24000: the step from 28800 goes straight
 to 24000 with no 26400 between, because only the top rung has a refit row.
+
+### 2400/21600 and 2800/26400 on the same refit (2026-12-07)
+
+Forced top rate, 1M PRBS bits each way, both laws, delays 0/7/23, 30-46 dB
+injected, 144 directions per baud. Threshold = 0.1 dB above the highest
+refit reading with bit errors, plus 0.5 dB (V.34 Table 8, 11.4):
+
+| baud/rate | errors at refit up to | clean above | threshold |
+|---|---|---|---|
+| 2400/21600 | 34.34 dB (65-11346 bits) | 101/101 | 34.9 dB |
+| 2800/26400 | 35.06 dB (3-379 bits) | 89/89 | 35.6 dB |
+
+One more 2400 direction (A-law, delay 0, 44 dB, forced 21600) never trained:
+the caller's own Phase 4 TRN read 3.4 dB, so acquisition failed before any
+rate was chosen. It repeats on a rerun; forced 19200 on the same line trains
+and is clean. That is an acquisition fault, not a rate threshold, and is left
+open.
+
+| check | 2400/21600 | 2800/26400 |
+|---|---|---|
+| seeds 1-8 x 48 dB, delay 1, A-law | 8/8 both ways, 0 errors | 8/8 both ways, 0 errors |
+| holdout: seed 9, delays 1/11, both laws, 30-44 dB (28 calls each) | 0 errors; 21600 from 36 dB, 16800-19200 below | 0 errors; 26400 from 38 dB (one direction at 36), 19200-24000 below |
+
+At 2400 the live table asked 21600 from 34.1 dB live, which the 48 dB line
+only reaches on some receivers (33.4-34.5); 2800 already reached 26400 at 48
+dB live (35.4-36.6 against 35.4), so there the refit mainly moves the 38-44 dB
+lines up. The fast-tier 2400/35 dB row, which asked 19200, now asks 21600 both
+ways (1M bits clean) and moves to 33 dB for the 19200 rung.

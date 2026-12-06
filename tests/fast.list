@@ -331,6 +331,12 @@ V34_DUPLEX_LINEAR=1 V34_DUPLEX_PPM=-50 V34_DUPLEX_PAYLOAD=1000000 ./v34_duplex_t
 # direction; 26400 now qualifies on that refit (v34_rx_low_baud_refit_rate()),
 # and seeds 1-8 pick it both ways at 48/50/52 dB, 24/24 error free (2026-12-07).
 V34_DUPLEX_EXPECT_BAUD=2743 V34_DUPLEX_AUTO_RATE=1 V34_DUPLEX_EXPECT_RATES=26400,26400 V34_DUPLEX_DELAY=1 V34_DUPLEX_NOISE_DB=48 V34_DUPLEX_NOISE_SEED=3 V34_DUPLEX_PAYLOAD=1000000 V34_DUPLEX_BLOCKS=7000 ./v34_duplex_test 2743 26400 alaw
+# 2400/21600 and 2800/26400 qualify on the same refit: seeds 1-8 at 48 dB
+# pick them both ways, 16/16 error free.  2800 at 34 dB injected reads a refit
+# of 34.1-34.6, under the 35.6 it needs (errors up to 35.06).
+V34_DUPLEX_EXPECT_BAUD=2400 V34_DUPLEX_AUTO_RATE=1 V34_DUPLEX_EXPECT_RATES=21600,21600 V34_DUPLEX_DELAY=1 V34_DUPLEX_NOISE_DB=48 V34_DUPLEX_NOISE_SEED=3 V34_DUPLEX_PAYLOAD=1000000 V34_DUPLEX_BLOCKS=8000 ./v34_duplex_test 2400 21600 alaw
+V34_DUPLEX_EXPECT_BAUD=2800 V34_DUPLEX_AUTO_RATE=1 V34_DUPLEX_EXPECT_RATES=26400,26400 V34_DUPLEX_DELAY=1 V34_DUPLEX_NOISE_DB=48 V34_DUPLEX_NOISE_SEED=3 V34_DUPLEX_PAYLOAD=1000000 V34_DUPLEX_BLOCKS=8000 ./v34_duplex_test 2800 26400 alaw
+V34_DUPLEX_EXPECT_BAUD=2800 V34_DUPLEX_AUTO_RATE=1 V34_DUPLEX_NOISE_DB=34 V34_DUPLEX_EXPECT_MAX_RATES=24000,24000 ./v34_duplex_test 2800 26400 ulaw
 # 3000/28800 qualifies on the same refit.  This clean-bearer row asked
 # 28800/26400 on the live readings (35.6/34.4 dB); on the refit it asks 28800
 # both ways, a million bits each way error free.  At 35 dB injected the refit
@@ -1255,11 +1261,14 @@ V34_TEST_RENEG_NO_TRN=answer V34_DUPLEX_DELAY=5 V34_DUPLEX_RENEG=4000 ./v34_dupl
 ./engine_pair_test --seconds 65 --hold-seconds 10 --expect V34 --both-env ME_MODE=v34 --both-env ME_V34_BAUD=3200 --call-env ME_V34_B1_TX_HOLD_MS=0 --both-env ME_V42_T400_MS=1500 --answer-env ME_V34_TEST_BAD_FIRST_B1=1 --answer-log 'no error-control peer (V.42 detection' --answer-log 'B1: did not correlate at 3200 baud' --call-log 're-running detection on the recovered link (28800 bps)' --answer-log 're-running detection on the recovered link (28800 bps)' --both-log 'V.42 LAPM connected' --answer-expect 31200 --call-expect 28800 --payload-first
 # V.34 11.4 receive-rate choice from the Phase-4 TRN SNR at 2400-3000 baud,
 # calibrated 2026-11-09 against one million PRBS bits per forced rate.  At
-# 35 dB injected noise 2400 baud asks 19200 (the old (SNR+13)/6 formula asked
+# 33 dB injected noise 2400 baud asks 19200 (the old (SNR+13)/6 formula asked
 # 16800).  At 14 dB injected, 2743 baud falls to the 4800 floor and is
 # error-free, where the formula asked 12000 and came out white.  Both are
-# stable over delays 0-7.
-V34_DUPLEX_AUTO_RATE=1 V34_DUPLEX_NOISE_DB=35 V34_DUPLEX_EXPECT_RATES=19200,19200 ./v34_duplex_test 2400 21600 ulaw
+# stable over delays 0-7.  The 2400 row was at 35 dB until the 21600 top rate
+# qualified on the TRN refit (2026-12-07): there it now asks 21600 both ways
+# (refit 34.9-35.4 dB against 34.9 needed), a million bits each way error free.
+V34_DUPLEX_AUTO_RATE=1 V34_DUPLEX_NOISE_DB=33 V34_DUPLEX_EXPECT_RATES=19200,19200 ./v34_duplex_test 2400 21600 ulaw
+V34_DUPLEX_AUTO_RATE=1 V34_DUPLEX_NOISE_DB=35 V34_DUPLEX_EXPECT_RATES=21600,21600 V34_DUPLEX_PAYLOAD=1000000 V34_DUPLEX_BLOCKS=8000 ./v34_duplex_test 2400 21600 ulaw
 # The 10 dB row is NOT stable over delay.  Its caller used to lose INFO1a to
 # reversals the two-sample jump test missed (delays 0-11: 3/12-9/12 pass
 # depending on Phase 2 timing); with the three-sample test (2026-11-25)
