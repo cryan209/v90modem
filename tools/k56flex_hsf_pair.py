@@ -73,6 +73,11 @@ def main():
     ap.add_argument("--payload-bytes", type=int, default=0,
                     help="check this many raw 8N1 host bytes in each direction after carrier")
     ap.add_argument("--require-payload", action="store_true")
+    ap.add_argument("--post-retrain-payload-bytes", type=int, default=0,
+                    help="after the native client loses DATA and regains it (a retrain, see "
+                         "--rx-burst), send a second distinct payload of this size each way "
+                         "and require it intact; the first payload is only required to be "
+                         "present, since a retrain may add octets around it")
     args = ap.parse_args()
     if (args.downstream_rate is not None and args.expect_downstream_rate is not None
             and args.downstream_rate != args.expect_downstream_rate):
@@ -219,6 +224,12 @@ def main():
     expected_up = hashlib.shake_256(b"v90modem Flex upstream payload").digest(args.payload_bytes)
     expected_down = hashlib.shake_256(b"v90modem Flex downstream payload").digest(args.payload_bytes)
     packed_up = encode_8n1(expected_up)
+    expected_up2 = hashlib.shake_256(b"v90modem Flex upstream payload after retrain").digest(args.post_retrain_payload_bytes)
+    expected_down2 = hashlib.shake_256(b"v90modem Flex downstream payload after retrain").digest(args.post_retrain_payload_bytes)
+    packed_up2 = encode_8n1(expected_up2)
+    sent_up2 = sent_down2 = 0
+    data_was_up = data_lost = False
+    regained_frame = None
     sent_up = sent_down = 0
     carrier_frame = None
     fd, frames, end_reason = None, 0, "duration limit"
@@ -302,6 +313,23 @@ def main():
                                     if sent_down < len(expected_down):
                                         try:
                                             sent_down += os.write(fd, expected_down[sent_down:])
+                                        except BlockingIOError:
+                                            pass
+                            if args.post_retrain_payload_bytes and client.pump:
+                                up_now = bool(client.pump.state()["data"]
+                                              and client.pump.env.datapump_carrier == 3)
+                                if data_was_up and not up_now:
+                                    data_lost = True
+                                if up_now:
+                                    data_was_up = True
+                                    if data_lost and regained_frame is None:
+                                        regained_frame = frames
+                                if regained_frame is not None and frames >= regained_frame + 100:
+                                    if sent_up2 < len(packed_up2):
+                                        sent_up2 += client.pump.write(packed_up2[sent_up2:])
+                                    if sent_down2 < len(expected_down2):
+                                        try:
+                                            sent_down2 += os.write(fd, expected_down2[sent_down2:])
                                         except BlockingIOError:
                                             pass
                             if client.failure:
@@ -392,6 +420,14 @@ def main():
             "server_downstream_ceiling": env.get("ME_K56FLEX_RATE", "56000"),
             "client_carrier_interruptions": carrier_interruptions,
             "client_received_packed_bytes": len(client_received),
+            "post_retrain_payload_bytes": args.post_retrain_payload_bytes,
+            "post_retrain_data_lost": data_lost,
+            "post_retrain_regained_at_s": None if regained_frame is None else regained_frame / 50,
+            "post_retrain_sent_up": sent_up2, "post_retrain_sent_down": sent_down2,
+            "post_retrain_upstream_exact": bool(args.post_retrain_payload_bytes
+                                                and expected_up2 in server_serial),
+            "post_retrain_downstream_exact": bool(args.post_retrain_payload_bytes
+                                                  and expected_down2 in client_serial),
             "payload_bytes_requested": args.payload_bytes,
             "upstream_serial_bytes": len(server_serial),
             "downstream_serial_bytes": len(client_serial),

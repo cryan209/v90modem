@@ -4246,3 +4246,38 @@ the 0.5 s hang-up and carrier-lost paths must hand over to the retrain
 instead of ending the call); (2) the server-initiated retrain and the rate
 after it; (3) the same capture against the MT5634MU and the 7910, which are
 not covered here.
+
+### Payload across the retrain (6 December 2026)
+
+`tools/k56flex_hsf_pair.py --post-retrain-payload-bytes N` sends a second,
+distinct payload each way once the native client's DATA state has dropped and
+come back (the retrain), and checks it intact (`post_retrain_*` fields in
+`report.json`). Same rig as above (28800 upstream cap, 3 s -30 dBFS burst at
+25 s, `ME_K56FLEX_QUALITY_HOLD_MS` set, 100 s call), 8192 bytes each way:
+
+| Downstream | Seed | DATA regained | Upstream after | Downstream after | Client framing errors |
+|---|---|---|---|---|---|
+| 32000 | 7 | 47.3 s | exact | exact | not recorded |
+| 44000 | 1 | 47.4 s | exact | exact | 292 |
+| 48000 | 1 | not recorded | exact | **not exact** | 3345 |
+| 52000 | 1 | 48.8 s | exact | **not exact** | 4614 |
+| 52000 | 7 | not recorded | exact | exact | 3620 |
+
+So the server's upstream and the K56 PCM downstream both carry data after a
+retrain (6 of 6 upstream payloads exact; downstream 3 of 5). At 48000 and
+52000 the client's downstream is degraded after the retrain: sparse byte
+slips (97% of the payload matched in order, about 35 breaks in 1.6 s) and
+thousands of framing errors over the 50 s after DATA returns. A 100 s control
+at 52000 with no burst has 0 framing errors and exact payloads, so this is
+retrain-specific, not rate or run length. Our transmitted PCM is statistically
+unchanged across the retrain (rms 3911 before, 3911 after; peak 9340; 104
+codewords in use at both ends), and the upstream is clean, so the cause is on
+the client's receive side of the retrain: it trains its downstream equalizer
+on our probes again, and at the rates with the least margin that does not
+reach the first-training quality. Not yet determined whether that is the
+emulated HSF's retrain behaviour or something in our probe stream after a
+retrain (level, timing or length against the first Phase 3).
+
+Next: compare the client's downstream SNR/equalizer figures after the first
+training and after the retrain (the pump's state), and our probe stream
+between the two.
