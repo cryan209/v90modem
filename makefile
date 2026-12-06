@@ -24,10 +24,12 @@ SPANDSP_HOST_STAMP := $(SPANDSP_ROOT)/.build-host
 # for the whole library changes our transmit and decode (v90_engine_replay
 # --sync differs on 3 of 24 RasFinder taps; v34tx.c alone at -O2, even with
 # every function optnone, stops v56_loopback_test --ad 5 --edd 3 syncing),
-# so only v34rx.c is built optimised, with clang, and it confines that to
-# the regions it marks itself (see the comment at the top of v34rx.c).  Its
-# unoptimised B1 acquisition made 20-26 ms media callbacks after B1.
-SPANDSP_V34RX_OPT_CFLAGS = -O2
+# so only v34rx.c is built optimised.  Its unoptimised B1 acquisition made
+# 20-26 ms media callbacks after B1.  With clang it used to confine that to
+# the regions it marks itself, but clang contracts multiply-adds inside those
+# optnone regions whatever FP_CFLAGS says; without contraction the whole file
+# at -O2 is what gcc builds, and it is exact (comment at the top of v34rx.c).
+SPANDSP_V34RX_OPT_CFLAGS = -O2 -DV34RX_WHOLE_FILE_OPTIMIZE
 # gcc has no region pragmas here, so it builds the whole of v34rx.c
 # optimised; on x86-64 that emits no FMA (no -march), and -ffp-contract=off
 # keeps it so, so the float results are the unoptimised ones.  Without it the
@@ -36,6 +38,13 @@ SPANDSP_V34RX_OPT_CFLAGS = -O2
 # (artifacts/mt5634mu-k56-20261027/server-l).  Checked there with
 # v90_upstream_replay: identical bits.
 SPANDSP_V34RX_GCC_CFLAGS = -O2 -ffp-contract=off
+# No floating-point contraction anywhere, in SpanDSP or the engine.  clang
+# fuses a*b+c into one multiply-add on arm64 even at -O0, which rounds once
+# instead of twice; gcc on x86-64 has no FMA to fuse into, and WebAssembly
+# has none either.  Without this an arm64 Mac's floats are the odd ones out:
+# the Modem Lab's WASM suite and an x86-64 replay see different last bits,
+# and a retrain can amplify them into a different call (docs/labs.md).
+FP_CFLAGS = -ffp-contract=off
 
 # Shared defaults
 PJ_CFLAGS   ?=
@@ -152,7 +161,7 @@ endif
 
 TIFF_CFLAGS := $(shell pkg-config --cflags libtiff-4 2>/dev/null || echo "-I$(HOMEBREW_PREFIX)/include")
 
-CFLAGS = -Wall -Wextra -O2 -g \
+CFLAGS = -Wall -Wextra -O2 -g $(FP_CFLAGS) \
          -MMD -MP \
          -I. -I$(SPANDSP_DIR) -I$(SPANDSP_DIR)/.. -Iport \
          $(PJ_CFLAGS) $(TIFF_CFLAGS) \
@@ -1016,9 +1025,18 @@ $(SPANDSP_LIB): FORCE
 	fi; \
 	printf '%s\n' "$$current_host" > "$(SPANDSP_HOST_STAMP)"; \
 	if $(CC) --version 2>/dev/null | grep -q clang; then \
-		opt="$(SPANDSP_V34RX_OPT_CFLAGS)"; \
+		opt="$(SPANDSP_V34RX_OPT_CFLAGS) $(FP_CFLAGS)"; \
 	else \
 		opt="$(SPANDSP_V34RX_GCC_CFLAGS)"; \
+	fi; \
+	vendor_cflags="$$(sed -n 's/^CFLAGS = //p' "$(SPANDSP_ROOT)/src/Makefile")"; \
+	fp_stamp="$(SPANDSP_ROOT)/src/.fp-cflags"; \
+	if [ "$$(cat "$$fp_stamp" 2>/dev/null)" != "$(FP_CFLAGS)" ]; then \
+		echo "Rebuilding SpanDSP with FP_CFLAGS=$(FP_CFLAGS)"; \
+		$(MAKE) -C "$(SPANDSP_ROOT)/src" mostlyclean-compile mostlyclean-libtool \
+			clean-libtool clean-libLTLIBRARIES >/dev/null; \
+		: > "$(SPANDSP_ROOT)/src/.v34-opt-cflags"; \
+		printf '%s\n' "$(FP_CFLAGS)" > "$$fp_stamp"; \
 	fi; \
 	if [ -n "$$opt" ]; then \
 		stamp="$(SPANDSP_ROOT)/src/.v34-opt-cflags"; \
@@ -1027,10 +1045,10 @@ $(SPANDSP_LIB): FORCE
 			printf '%s\n' "$$opt" > "$$stamp"; \
 		fi; \
 		$(MAKE) -C "$(SPANDSP_ROOT)/src" \
-			CFLAGS="$$opt $$(sed -n 's/^CFLAGS = //p' "$(SPANDSP_ROOT)/src/Makefile")" \
+			CFLAGS="$$opt $$vendor_cflags" \
 			v34rx.lo; \
 	fi; \
-	$(MAKE) -C "$(SPANDSP_ROOT)"
+	$(MAKE) -C "$(SPANDSP_ROOT)" CFLAGS="$(FP_CFLAGS) $$vendor_cflags"
 
 # Order-only: under make -j nothing may compile before SpanDSP's configure
 # has written spandsp.h and pjproject's has written pj/compat/os_auto.h, and

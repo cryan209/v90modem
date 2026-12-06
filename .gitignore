@@ -275,3 +275,4 @@ v92_su_test
 vpcm_analogue_peer_test
 x2_client_test
 spandsp-master/src/.v34-opt-cflags
+spandsp-master/src/.fp-cflags

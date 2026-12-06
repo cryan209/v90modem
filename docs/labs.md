@@ -99,25 +99,32 @@ same step.
 
 **Agreement with native** (7 December 2026, arm64 Mac): 238/238 pass in
 Node and in the browser. Comparing every row's CONNECT, timing and
-`closed loop:` lines with native, 236/238 are identical. The two that are
-not are the `--gap-ms 140 --gap-insert --hold-seconds 30` rows (V.34, and
-V.90 with `ME_V90_UPSTREAM_3429=0`). They pass, CONNECT at the same rate and
-time, but the run ends 7-9 frames from native (for example 398720 against
-397600 samples). Native gives the same count every run, even nine at once. The cause is
-floating point, not the harness. clang on arm64 contracts `a*b+c` into fused
-multiply-adds, even in SpanDSP's -O0 build, and WebAssembly has none. In the
-V.34 row both sides' input is byte-identical up to 15.89 s, but the answer's
-transmit diverges at 15.71 s. The first DATA receiver figures differ too:
-answer distance to grid 0.1412 / 36.9 dB natively against 0.1426 / 36.8 dB in
-WASM, and call 0.1352 against 0.1297. A native build with `-ffp-contract=off`
-on SpanDSP **and** the engine reproduces WASM's figures exactly (0.1426 and
-0.1297). After that a smaller difference remains, such as libm or
-optimisation level, and the run ends at 376320 samples rather than WASM's
-376960 (native 375520). The 140 ms gap's §11.6 retrain then decides
-differently in each build: ones-lock, baud and refit all differ. That makes
-these two rows chaotic in the last bit, not wrong in either build. Expect
-them to differ on any platform with different rounding, including x86-64
-natively. Before 1 KB was imposed on the
+`closed loop:` lines with native, 237/238 are identical. The exception is
+the V.90 `--gap-ms 140 --gap-insert --hold-seconds 30` row with
+`ME_V90_UPSTREAM_3429=0`. It passes and CONNECTs at the same rate and time,
+but ends at 398720 samples against native's 397600. Native gives the same
+count every run, even nine at once. The likely cause of that one is
+libm (musl in WASM against Apple's), but it is not yet shown.
+
+Until 7 December 2026 the V.34 gap row differed too, and the cause was
+floating-point contraction. clang on arm64 fuses `a*b+c` into one
+multiply-add, even in SpanDSP's unoptimised build, and WebAssembly has no
+such instruction. In that row both sides' input is byte-identical up to
+15.89 s, but the answer's transmit diverges at 15.71 s. Its first DATA
+receiver figures differed: answer distance to grid 0.1412 / 36.9 dB natively
+against 0.1426 / 36.8 dB in WASM, and call 0.1352 against 0.1297. The 140 ms
+gap's §11.6 retrain then amplified that into different ones-lock, baud and
+refit decisions. The makefile now builds SpanDSP and the engine with
+`-ffp-contract=off` (`FP_CFLAGS`). Apple clang still fuses multiply-adds
+inside `#pragma clang optimize off` (optnone) code whatever the flag says.
+So v34rx.c now drops its optimisation regions and is built whole at -O2
+under clang, as under gcc. With that the row ends at WASM's 376960 samples
+(375520 before). The same change moved two v34_duplex_test rows in
+tests/fast.list off their old draws. Neither fault is in the flags, and each
+row now pins a seed that passes with and without contraction. The 3429/28800
+row fails on 1 seed of 32 in either build (seed 17 with FMA, seed 1 without).
+The 2743-baud 26400 pick is a coin flip in both builds, made each way on only
+1-2 of seeds 1-8, at 48, 50 and 52 dB alike. Before 1 KB was imposed on the
 engine-to-DTE side as well, five payload-heavy rows also differed, which
 is how the PTY depth was found. Speed is about half native: 836 against
 414 row-seconds.

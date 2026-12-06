@@ -42,8 +42,18 @@
    ms there on the slowest host that runs calls -- a hole in our RTP that
    made the AudioCodes re-centre its playout and move our echo
    (docs/v90_rasfinder_phase4.md).  Adding a function to a region needs the
-   same --sync replay check. */
-#if defined(__clang__) && defined(__OPTIMIZE__)
+   same --sync replay check.
+
+   Since the makefile builds everything with -ffp-contract=off (FP_CFLAGS),
+   clang builds this whole file at -O2, as gcc already did, and defines
+   V34RX_WHOLE_FILE_OPTIMIZE to drop the regions.  Apple clang 17 ignores
+   -ffp-contract=off in "optimize off" (optnone) code and fuses multiply-adds
+   there anyway (339 fmadd in this object), so the regions were the one place
+   contraction survived.  The 1% difference above was most likely that same
+   contraction, which -O0 and -O2 lowered differently; with it off, every
+   engine_pair_test row in tests/fast.list matches the WebAssembly build
+   (which has no FMA) on 237 of 238 (docs/labs.md). */
+#if defined(__clang__) && defined(__OPTIMIZE__) && !defined(V34RX_WHOLE_FILE_OPTIMIZE)
 #define V34RX_OPTIMIZE_REGIONS
 #pragma clang optimize off
 #endif
