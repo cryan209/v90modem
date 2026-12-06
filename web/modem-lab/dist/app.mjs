@@ -267,3 +267,11 @@ document.querySelectorAll('.mode').forEach(b=>b.addEventListener('click',()=>sel
 $('download').addEventListener('click',()=>{if(!result)return;if(downloadUrl)URL.revokeObjectURL(downloadUrl);downloadUrl=URL.createObjectURL(new Blob([wav(result.left,result.right)],{type:'audio/wav'}));const a=document.createElement('a');a.href=downloadUrl;a.download=`modem-${mode}.wav`;a.click();});
 window.addEventListener('pagehide',()=>{stop();if(reliabilityUrl)URL.revokeObjectURL(reliabilityUrl);context?.close();if(downloadUrl)URL.revokeObjectURL(downloadUrl);if(captureUrl)URL.revokeObjectURL(captureUrl);});
 updateCount();updateStartup();draw(0);
+// Deep links (#v90, #v34, #k56flex, ...) choose a modem; the hash follows the
+// selection, so a URL can be shared. Ctrl/Cmd+Enter dials from anywhere.
+const hashNames={'32':'v32','34':'v34','90':'v90','91':'v91','92':'v92',flex:'k56flex'};
+const modeFromHash=()=>{const h=decodeURIComponent((location.hash??'').slice(1)).toLowerCase();const m=Object.keys(hashNames).find(k=>hashNames[k]===h)??(h==='k56'?'flex':h);return /^[a-z0-9]+$/.test(m)&&document.querySelector(`.mode[data-mode="${m}"]`)?m:null;};
+const followHash=()=>{const m=modeFromHash();if(m&&m!==mode&&!playing&&!reliabilityRunning)select(m);};
+document.querySelectorAll('.mode').forEach(b=>b.addEventListener('click',()=>globalThis.history?.replaceState(null,'','#'+(hashNames[b.dataset.mode]??b.dataset.mode))));
+window.addEventListener('hashchange',followHash);followHash();
+window.addEventListener('keydown',e=>{if(e.key==='Enter'&&(e.ctrlKey||e.metaKey)&&!$('dial').disabled){e.preventDefault();$('dial').click();}});

@@ -18,6 +18,7 @@ Where to start:
   [at_stored_profiles.md](at_stored_profiles.md)); environment variables are
   inventoried and classified in [env_knobs.md](env_knobs.md) (generated, do not edit);
 - tools and make targets: [tools/README.md](../tools/README.md);
+- trying the modem in a browser, no line needed: [labs.md](labs.md) (`make labs`);
 - where captures and fixtures belong: [artifact_storage.md](artifact_storage.md).
 
 ## Application, AT interface and tooling
@@ -33,6 +34,7 @@ Where to start:
 | [carrier_loss.md](carrier_loss.md) | S10 carrier-loss hold in data mode |
 | [multi_line.md](multi_line.md) | `--lines N` multi-line server |
 | [performance.md](performance.md) | Compact callback latency summaries, baseline procedure and optimisation priorities |
+| [labs.md](labs.md) | The interactive pages: Modem Lab, V.90 DIL Lab, live monitor, call export; `make labs` |
 | [gui_mode.md](gui_mode.md) | `--gui`, `--gui-web`, `--gui-loopback` |
 | [browser_modem_demo.md](browser_modem_demo.md) | Browser modem demo |
 | [html_call_export.md](html_call_export.md) | Offline call HTML export |
@@ -105,7 +107,8 @@ Where to start:
 | [v34_fdm.md](v34_fdm.md) | N modems over one wideband channel |
 | [offline_v34_decoder_plan.md](offline_v34_decoder_plan.md), [p3_demod_rrc_frontend_plan.md](p3_demod_rrc_frontend_plan.md) | Offline decoders |
 | [rf_maxpow_c1_transition_analysis.md](rf_maxpow_c1_transition_analysis.md) | A raw-tap transition measurement |
-| [v8_conformance_audit.md](v8_conformance_audit.md), [v8_capture.md](v8_capture.md) | V.8 |
+| [v8_conformance_audit.md](v8_conformance_audit.md) | V.8 conformance |
+| [v8_capture.md](v8_capture.md) | The Eicon DSP's V.8 overlay run standalone (emulator work, now a separate project) |
 | [v8bis_engine_scope.md](v8bis_engine_scope.md), [v8bis_decode_improvement_plan.md](v8bis_decode_improvement_plan.md) | V.8bis |
 | [v56_loopback.md](v56_loopback.md) | V.56 impaired-line loopback harness |
 
@@ -143,7 +146,10 @@ Where to start:
 | [dmodem_interop.md](dmodem_interop.md) | D-Modem's emulated vendor modems (SmartLink, HSF, ESS, Agere, SM56, PCTel, Broadcom, Intel, Courier) against `half_v90modem`: recipe and results |
 | [eicon_downstream_comparison.md](eicon_downstream_comparison.md) | Our downstream against a working digital modem |
 | [eicon_v90_upstream_power.md](eicon_v90_upstream_power.md) | Upstream power probe |
-| `eicon_*_20261008.md`, `eicon_*_20261009.md` | Eicon session records (calls, ISDN, other modes, RTP causality, spec causality, V.34 fax, V90A) |
+| [eicon_live_20261008.md](eicon_live_20261008.md), [eicon_call_batch_20261008.md](eicon_call_batch_20261008.md) | Eicon session records, 8 Oct: live calls and the call batch |
+| [eicon_isdn_20261008.md](eicon_isdn_20261008.md), [eicon_other_modes_20261008.md](eicon_other_modes_20261008.md) | Eicon session records, 8 Oct: ISDN and the non-V.90 modes |
+| [eicon_rtp_causality_20261008.md](eicon_rtp_causality_20261008.md), [eicon_spec_causality_audit_20261008.md](eicon_spec_causality_audit_20261008.md) | Eicon session records, 8 Oct: RTP and spec causality |
+| [eicon_v34_fax_20261008.md](eicon_v34_fax_20261008.md), [eicon_v34_fax_20261009.md](eicon_v34_fax_20261009.md), [eicon_v90a_20261009.md](eicon_v90a_20261009.md) | Eicon session records: V.34 fax (8-9 Oct) and the V.90 analogue role (9 Oct) |
 | [rasfinder_modulation_tests_20261020.md](rasfinder_modulation_tests_20261020.md) | RasFinder modulation matrix on 6311-6313 |
 | [slmodemd_vs_hardware_20261029.md](slmodemd_vs_hardware_20261029.md) | slmodemd and our modem against 7900/7910/6311/6312, same probes |
 | [hsf_usb_daa.md](hsf_usb_daa.md), [hsf_analogue_v90_coupler.md](hsf_analogue_v90_coupler.md) | Conexant HSF USB modem as our analogue side |

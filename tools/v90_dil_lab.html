@@ -1,3 +1,6 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
 <title>V.90 DIL Lab — Ja descriptor in, downstream rate out</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <style>
@@ -255,6 +258,8 @@ p.note code { font-size: 12px; background: var(--surface-2); padding: 0 3px; bor
 
 .footer { margin-top: 26px; padding-top: 14px; border-top: 1px solid var(--rule);
           color: var(--faint); font-size: 12px; }
+header.page .back{display:inline-block;font-size:12px;color:var(--muted);text-decoration:none;margin-bottom:6px}
+header.page .back:hover{color:var(--accent)}
 </style>
 
 <script id="v90-dil-core">
@@ -1275,6 +1280,7 @@ global.V90DIL = {
 
 <div class="wrap">
 <header class="page">
+  <a class="back" href="../web/">← All labs</a>
   <h1>V.90 DIL Lab</h1>
   <div class="tag">Author a Ja descriptor, impair the DS0 it asks for, and watch the downstream rate fall out of what arrives.</div>
   <div class="spec">ITU-T V.90 §8.4.1 · §9.3.2.9 · §5.4.3 · §8.5.2</div>

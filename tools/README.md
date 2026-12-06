@@ -309,6 +309,8 @@ Most of these were written for one investigation. The topic note in `docs/`
 
 ## GUI and browser demo
 
+The browser labs are indexed at [`web/index.html`](../web/index.html); `make labs` serves them.
+
 | Tool | What it does |
 |---|---|
 | [`build_modem_wasm.py`](build_modem_wasm.py) | Build the browser engine from vendored sources, without touching native objects. |
@@ -320,6 +322,8 @@ Most of these were written for one investigation. The topic note in `docs/`
 | [`gui_smoke_test.py`](gui_smoke_test.py) | Real localhost SIP GUI check (requires permission to bind local sockets). |
 | [`gui_spectrum_test.py`](gui_spectrum_test.py) | Check fresh-sample histories, averaging, phase timing and native layout. |
 | [`modem_gui.py`](modem_gui.py) | Local live modem console. |
+| [`modem_gui.html`](modem_gui.html) | The page `modem_gui.py` serves for `--gui-web`; not opened directly. |
+| [`v90_dil_lab.html`](v90_dil_lab.html) | V.90 DIL Lab: author a Ja descriptor and see the downstream rate it yields ([labs](../docs/labs.md)). |
 | [`package_modem_demo.py`](package_modem_demo.py) | Package the browser modem as one offline HTML file, including its WASM. |
 
 ## Test runner and repository upkeep
@@ -355,6 +359,7 @@ readme and topic notes cover the matrix targets (`pcm-matrix`, `v56-sweep`,
 | Target | What it does |
 |---|---|
 | `test-build` | Build the modem and every test binary; run nothing. |
+| `labs` | Serve the browser labs on http://127.0.0.1:8781/web/ (`LABS_PORT` to change); see [docs/labs.md](../docs/labs.md). |
 | `g711-path-test` | Live: does the SIP path carry G.711 byte-exact, and does a law-pinned endpoint refuse the other law? Needs a PBX with an Answer()+Echo() extension (`G711_TEST_ARGS`). |
 | `sip-loop-test` | Two instances over local SIP: ringing, caller ID, S0/ATA, an unanswered dial. Uses UDP 5070/5080, RTP 41000/42000. |
 | `sip-clearmode-test` | Two instances negotiate RFC 4040 CLEARMODE. |

@@ -13,7 +13,7 @@ need it, with vendored SpanDSP and PJSIP for the rest.
 
 **Documentation:** [user guide](docs/usage.md) · [docs index](docs/README.md) ·
 [AT command reference](docs/at_commands.md) · [tools and make targets](tools/README.md) ·
-[environment variables](docs/env_knobs.md)
+[environment variables](docs/env_knobs.md) · [browser labs](docs/labs.md)
 
 ## Quick start
 
@@ -46,16 +46,32 @@ control/data ports, saving settings and troubleshooting. `AT$` lists AT help;
 `./sip_v90_modem --help` lists launch options. Password arguments may be visible
 in shell history and process listings; use a dedicated test account.
 
-To explore without a SIP account or hardware:
+### Try it without a phone line
+
+Two real engines calling each other in your browser, V.21 through V.92, with
+no build needed (the WebAssembly is checked in):
+
+```bash
+make labs
+# then open http://127.0.0.1:8781/web/
+```
+
+The index links the **Modem Lab** (type a message, pick a modem, hear and see
+it cross the wire; `#v90`-style links jump to a modem) and the **V.90 DIL Lab**
+(author a Ja descriptor and see the downstream rate it yields). See
+[docs/labs.md](docs/labs.md).
+
+To watch the native modem itself, with waveforms, constellations and the AT
+console:
 
 ```bash
 ./sip_v90_modem --gui-loopback
 # Browser alternative: ./sip_v90_modem --gui-web --loopback
 ```
 
-Local loopback demonstrates the modem but does not validate a real phone path.
+Loopback demonstrates the modem but does not validate a real phone path.
 
-## Status (1 December 2026)
+## Status (6 December 2026)
 
 Data connections work, but this is an interoperability project, not a
 qualified replacement for every hardware modem. A loopback pass or a CONNECT
@@ -70,15 +86,15 @@ is the vendors' real code, but not their chips on a real line.
 
 | Area | Evidence | Still open |
 |---|---|---|
-| **V.90 digital answerer** (the main goal) | The `v90ras` 10-line dial-in server takes live V.90 calls into data mode from Win95/Cisco FXS modems, Eicon Diva cards (56000 A-law since 23 Nov, 600 s soaks on two controllers with no errors or retrains), a USR Courier (52000/50666 from `AT&F1`, 6/6), the MT5634 and the RasFinder (20/24). Vendor peers live: 14/14 with PPP over Agere, Broadcom, ESS, HSF, PCTel, Intel and SM56 (30 Nov, 705e04e7); Intel 54666 with LAPM, 12/12 | The Agere's first attempt still retrains once (Sd phase; the steer that fixes it breaks Broadcom and Intel); ESS renegotiates its own rate in data; the Intel/Conexant serial modem (stalled after our Jd) has not been retried since October |
+| **V.90 digital answerer** (the main goal) | The `v90ras` 10-line dial-in server takes live V.90 calls into data mode from Win95/Cisco FXS modems, Eicon Diva cards (56000 A-law since 23 Nov, 600 s soaks on two controllers with no errors or retrains), a USR Courier (52000/50666 from `AT&F1`, 6/6), the MT5634 and the RasFinder (20/24). Vendor peers live: 14/14 with PPP over Agere, Broadcom, ESS, HSF, PCTel, Intel and SM56 (30 Nov, 705e04e7); Intel 54666 with LAPM, 12/12; live round 8/8 at V.90 (Agere 4/4) since the Phase 4 equalizer fix (eebdc452, 2 Dec) | The Agere's occasional first-attempt retrain is its own: it does the same against D-Modem's digital modem (15/24 there, 18/24 against us); ESS renegotiates its own rate in data; the Intel/Conexant serial modem (stalled after our Jd) has not been retried since October |
 | **V.90 analogue caller** | Eicon Diva hardware: 56000 down / 31200 up, both laws, LAPM/V.42bis, 26-minute transfers, PPP and HTTP; connects to both Diva cards again since the TopRouter BRI clock fix (bb4e1b79) | Other peers and networks |
-| **V.92** | slmodemd: PCM upstream 36000 / downstream 54666, 5/5 first attempt, 240 s gapless payload (9d69c8cf); Quick Connect in engine tests and against slmodemd. Vendor-peer matrix offline: every row passes (27/27 at its last full run), with PCM upstream against SmartLink, ESS and Broadcom. The Intel acknowledges our CPd but sends no CPu, so we retrain it into V.90 (52000, 3/3, ccd7b329). Live V.92-offer round 8/8 with PPP | A hardware V.92 peer; live vendor peers all settled on V.90 with a V.34 upstream, so live PCM upstream is untested; HSF V.92 fails at our -6 dBm0 INFO0d (falls back to V.34 26400; -12 dBm0 connects); our analogue role does not answer V.92 retrains |
-| **V.34** | Eicon hardware both laws to 31200 (3200 dense path, 7/7 against the 7930); 35-minute soaks; Diva modulation matrix passes V.90/V.34/V.32bis/V.22bis/V.22/V.21 on both cards. Vendor peers live: 12/12 with LAPM and PPP, Agere/Broadcom/Intel at 31200 with no retrain (aee37bb4) | ESS retrains in startup at 3200 baud (28800-31200; 3429 is clean but costs the Broadcom rate); sustained transfers as answerer; V.34 §§11.5-11.7 recovery coverage |
+| **V.92** | slmodemd: PCM upstream 36000 / downstream 54666, 5/5 first attempt, 240 s gapless payload (9d69c8cf); Quick Connect in engine tests and against slmodemd. Vendor-peer matrix offline: every row passes (27/27 at its last full run), with PCM upstream against SmartLink, ESS and Broadcom. The Intel acknowledges our CPd but sends no CPu, so we retrain it into V.90 (52000, 3/3, ccd7b329). Live V.92-offer round 8/8 with PPP. libv90modem (software, 6 Dec): V.92 with LAPM in both roles, both laws and 10/20 ms blocks, 16 KiB exact each way on all eight calls (47897f17) | A hardware V.92 peer; live vendor peers all settled on V.90 with a V.34 upstream, so live PCM upstream is untested; HSF V.92 fails at our -6 dBm0 INFO0d (falls back to V.34 26400; -12 dBm0 connects); our analogue role does not answer V.92 retrains |
+| **V.34** | Eicon hardware both laws to 31200 (3200 dense path, 7/7 against the 7930); all six symbol rates at their Table 8 maxima in both laws on a software bearer (48/48 duplex combinations), and the automatic selector now reaches 2743/26400 and 3000/28800 when Phase 4 TRN qualifies (de766ccd); `--rtp-ptime 10` for a lower-delay bearer; 35-minute soaks; Diva modulation matrix passes V.90/V.34/V.32bis/V.22bis/V.22/V.21 on both cards. Vendor peers live: 12/12 with LAPM and PPP, Agere/Broadcom/Intel at 31200 with no retrain (aee37bb4) | ESS retrains in startup at 3200 baud (28800-31200; 3429 is clean but costs the Broadcom rate); sustained transfers as answerer; V.34 §§11.5-11.7 recovery coverage |
 | **V.32bis, V.22bis, V.21, V.23, Bell 103/212A** | Engine-pair payload, now including inserted 60-500 ms gaps; Diva matrix above; emulated Courier V.32bis/V.22bis both directions, offline and live (Courier V.32bis PPP 4/4); V.21/V.23/Prestel against the CompuSpec M1000 | Broad hardware coverage |
 | **Error control** | V.42/LAPM, V.42bis, V.44; MNP 2-4 on 8 of 9 live calls, and MNP establishment restarts across a retrain (043d9794); LAPM detection judges ODP characters, not spacing, which gave the Intel 537EP LAPM (6bfe0648); MNP5 implemented and reference-checked (4b6a4bb0) | MNP5 against hardware |
 | **Fax** | Eicon pages both ways, both laws, up to 28800 bit/s | 33600 (class 2.1) on hardware |
 | **x2** | Real USR Courier hardware: 5/5 at 50666/31200; client and server live over Asterisk with 10-minute byte-exact soaks | Wider peer coverage |
-| **K56flex** | Client to the Eicon 7910 at 52000/31200 with PPP; the MT5634MU hardware client connects to our server at 44000/46000 with V.42bis | Sustained checked payload |
+| **K56flex** | Client to the Eicon 7910 at 52000/31200 with PPP; the MT5634MU hardware client connects to our server at 44000/46000 with V.42bis. Retrain from data mode, started by either side: against the native HSF client, 8 KiB exact both ways after the retrain at 44000/28800 (3620962d) | Downstream at 48000/52000 degrades after a retrain (the client's probe-clock estimate, 974d8009); sustained checked payload |
 | **V.91, clear channel, V.110/V.120** | V.91 against D-Modem's own V.91 over SIP (52000/62666, LAPM + V.42bis, data exact); retrain, escape to V.34 and transparent-mode refusal against D-Modem too; every V.91 clause checked against our own endpoints, including retrain with rate step-down; V.120 and clear channel through the Eicon 7900 TA | V.91 transparent mode granted by a foreign peer |
 
 Headline result: on 8 October, two unbroken V.90 calls to the Eicon card ran

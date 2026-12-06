@@ -10,11 +10,15 @@ It has no remote service dependency.
 The generated WASM and loader are checked in so no compiler is needed to try it:
 
 ```
-python3 -m http.server 8765 --bind 127.0.0.1 --directory web/modem-lab/dist
+make labs
 ```
 
-Open http://127.0.0.1:8765/. Enter up to 240 UTF-8 bytes, select a mode, and
-press **Dial & send**. The call is generated first, then played
+and open http://127.0.0.1:8781/web/modem-lab/dist/ (the labs index,
+[labs.md](labs.md), links it). Any static server works, for example
+`python3 -m http.server 8765 --bind 127.0.0.1 --directory web/modem-lab/dist`.
+Enter up to 240 UTF-8 bytes, select a mode, and press **Dial & send** (or
+Ctrl/⌘+Enter). The URL fragment selects a mode and follows the selection
+(`#v90`, `#v34`, `#k56flex`, ...; the full list is in [labs.md](labs.md)). The call is generated first, then played
 back with sample-timed events and received text. **Stop** cancels generation
 or playback. Advanced playback and WAV exports put caller left, answerer right.
 FSK exports are mono. Speaker output can be resampled by the browser; it never

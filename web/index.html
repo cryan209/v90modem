@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>v90modem labs</title>
+<style>
+:root{color-scheme:dark;--bg:#101715;--panel:#18211e;--line:#34423a;--cream:#eee9da;--muted:#a5b3a8;--green:#c8ee9a}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--cream);font:16px/1.6 system-ui,-apple-system,sans-serif}
+main{max-width:1000px;margin:auto;padding:40px 28px 60px}
+.eyebrow{font:11px/1.6 ui-monospace,monospace;letter-spacing:1.6px;color:var(--muted);text-transform:uppercase}
+h1{font-size:clamp(30px,4vw,44px);font-weight:500;letter-spacing:-1px;margin:8px 0 6px}
+.lede{color:var(--muted);max-width:640px;margin:0 0 32px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:16px}
+.card{border:1px solid var(--line);border-radius:10px;background:var(--panel);padding:22px;display:flex;flex-direction:column;gap:10px}
+.card h2{font-size:20px;font-weight:500;margin:0}
+.card p{font-size:14px;color:var(--muted);margin:0}
+.card .open{margin-top:auto;display:flex;gap:10px;flex-wrap:wrap;padding-top:8px}
+a.button{display:inline-block;text-decoration:none;border:1px solid var(--green);background:var(--green);color:#17220f;font-weight:600;font-size:13px;border-radius:5px;padding:8px 14px}
+a.button.ghost{background:transparent;color:var(--green)}
+a{color:var(--green)}
+code,pre{font:12.5px/1.5 ui-monospace,monospace}
+pre{background:#111a16;border:1px solid var(--line);border-radius:5px;padding:10px 12px;margin:0;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--cream)}
+.tag{font:10px ui-monospace,monospace;letter-spacing:1px;color:var(--green);border:1px solid var(--line);border-radius:3px;padding:2px 7px;align-self:flex-start}
+footer{max-width:1000px;margin:auto;padding:0 28px 40px;font-size:13px;color:var(--muted)}
+</style>
+</head>
+<body>
+<main>
+<span class="eyebrow">v90modem</span>
+<h1>Labs</h1>
+<p class="lede">Interactive pages for exploring the modem without a phone line. The first two
+run entirely in the browser; the last two are pages the modem itself serves or writes.</p>
+
+<div class="grid">
+
+<section class="card">
+<span class="tag">IN THE BROWSER</span>
+<h2>The Modem Lab</h2>
+<p>Two real modem engines, compiled to WebAssembly, call each other on a virtual line.
+Type a message or pick a file, choose V.21 through V.92, x2 or K56flex, and hear and see
+it cross the wire. Line impairments, a signal inspector and a reliability test are built in.</p>
+<div class="open">
+<a class="button" href="modem-lab/dist/">Open</a>
+<a class="button ghost" href="modem-lab/dist/#v90">V.90</a>
+<a class="button ghost" href="modem-lab/dist/#v34">V.34</a>
+<a class="button ghost" href="modem-lab/dist/#v92">V.92</a>
+</div>
+</section>
+
+<section class="card">
+<span class="tag">IN THE BROWSER</span>
+<h2>V.90 DIL Lab</h2>
+<p>Author a Ja descriptor (V.90 Table 12), impair the DS0 it asks for, and watch the
+downstream rate fall out of what arrives. Presets come from real modems' requests; it can
+also build a training ladder from an audio clip.</p>
+<div class="open">
+<a class="button" href="../tools/v90_dil_lab.html">Open</a>
+</div>
+</section>
+
+<section class="card">
+<span class="tag">NEEDS THE MODEM</span>
+<h2>Live signal monitor</h2>
+<p>Waveforms, constellations, eye diagrams, DS0 bytes and the AT console of a running
+modem. Loopback mode needs no SIP account.</p>
+<pre>make sip_v90_modem
+./sip_v90_modem --gui-web --loopback</pre>
+<p><a href="../docs/gui_mode.md">GUI mode notes</a></p>
+</section>
+
+<section class="card">
+<span class="tag">FROM A RECORDING</span>
+<h2>Call HTML export</h2>
+<p>Turn a recorded call (WAV or a raw G.711 tap) into one self-contained page: a
+chronological decode of every phase, with plots.</p>
+<pre>./vpcm_decode --visualize-html call.html recording.wav</pre>
+<p><a href="../docs/html_call_export.md">Export notes</a></p>
+</section>
+
+</div>
+</main>
+<footer>
+Serve these pages with <code>make labs</code> (the Modem Lab loads JavaScript modules, which
+browsers refuse from <code>file://</code>). For a single offline file, run <code>python3 tools/package_modem_demo.py</code> and open
+<a href="../reference-data/artifacts/modem-lab.html">reference-data/artifacts/modem-lab.html</a>.
+Details: <a href="../docs/labs.md">docs/labs.md</a>.
+</footer>
+</body>
+</html>

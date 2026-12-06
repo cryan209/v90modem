@@ -336,6 +336,14 @@ test-slow: test-build
 expire-artifacts:
 	python3 tools/expire_artifacts.py $(EXPIRE_ARGS)
 
+# Serve the browser labs (web/index.html) on localhost; Ctrl-C stops it.
+# LABS_PORT picks another port.  See docs/labs.md.
+LABS_PORT ?= 8781
+.PHONY: labs
+labs:
+	@echo "Labs: http://127.0.0.1:$(LABS_PORT)/web/   (Ctrl-C to stop)"
+	@python3 -m http.server $(LABS_PORT) --bind 127.0.0.1
+
 # Local preserved analogue capture, deliberately outside make test: reference-data/
 # bulk evidence is gitignored. Missing evidence is a hard error in the verifier.
 V90_LINE_PYTHON ?= python3

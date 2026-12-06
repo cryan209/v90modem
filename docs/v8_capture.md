@@ -1,5 +1,9 @@
 # V.8 overlay running standalone + TX capture attempt
 
+> Eicon DSP emulator work, kept for its findings. The emulator and the
+> `tools/*v8*` harnesses named below moved to the separate `eicon-adsp-emu`
+> project in 3ab0eacf (30 July 2026); they are not in this tree.
+
 ## V.8 extracted and running
 
 Extracted the V.8 bootpage (overlay `0x025f V8.F34`, page 6) to
