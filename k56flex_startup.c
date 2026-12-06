@@ -147,6 +147,10 @@ k56flex_startup_t *k56flex_startup_new_retrain(void *kept_phase2, int verbose)
     /* V.34 11.5.2.2 then 11.2.1.2: the same modem restarts, keeping the
      * INFO0 exchange of the call; silence and Tone A, no INFO0. */
     if (v34_restart(v, 3200, 31200, true) != 0) { free(s); return NULL; }
+    /* v34_restart() clears the K56flex Phase-2 flag; without it the 10 ms of
+     * Tone A after the second reversal (11.2.1.2.5) is cut and L1 starts on
+     * the unreversed tone, which the client never recognises. */
+    v34_set_k56_phase2(v, true);
     v34_start_retrain(v);
     s->phase2 = v;
     s->state = K56S_PHASE2;

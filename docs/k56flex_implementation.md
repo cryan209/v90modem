@@ -4208,3 +4208,41 @@ Next: print the restarted modem's Phase-2 stage timeline against the client's
 delay of 11.2.1.2.5) and find why the L1/L2 rx window and reversal timing
 differ from the first Phase 2. After INFO1a the existing probes/MP path
 should then run unchanged, which has not been reached.
+
+### Root cause and result: the retrain completes to DATA again (6 December 2026)
+
+The "L1/L2 analysis fails" and "second reversal late" findings above were
+one cause, and it was ours: `v34_restart()` clears the K56flex Phase-2 flag
+(`rx.k56_phase2`, `v34rx.c`), and `l1_l2_signal_init()` only keeps the 10 ms
+of Tone A after the second reversal (11.2.1.2.5) when that flag is set.
+On the restarted modem the reversal never reached the wire: the server TX tap
+goes tone, reversal at 34.34 s, then L1 straight from the reversed tone at
+34.45 s, where a freshly created modem reverses back and holds Tone A before
+L1 at 34.47 s. The native client therefore never saw the probing as ours,
+waited 1.4 s, and only caught our post-L2 reversal (it began L1 probing at
+block 2239, not 2154); its INFO1c then carried zero rates for every symbol
+rate except 2400, which is the `no carrier fit` we logged. Our L1/L2 receive
+analysis was not the fault. `k56flex_startup_new_retrain()` now sets the flag
+again after `v34_restart()`.
+
+Result, same rig (44000 down, 28800 up, 3 s -30 dBFS burst at 25 s, hold
+variable set), 100 s call:
+
+- 34.24 s Tone B heard, Phase 2 re-entered; the client's states match the
+  first Phase 2 (`CallWaitL1L2` at block 2153, `Tx_Info` at 2239,
+  `CALL_UPDATE_PARAMS_RECEIVED_IN_INFO1A` at 2260, `Tx_MD`, data at 2954).
+- 36.18 s Phase 2 complete, PCM probes restart; S/S-bar 42.0 s, report
+  44.1 s, MP 47.2 s, MP' 47.3 s, **DATA again at 47.9 s, 28800 up / 44000
+  down**, held to the end of the call. Outage about 13.7 s from the burst.
+- The checked payload (8192 bytes each way) is found intact in both
+  directions, with 300 downstream and 453 upstream extra octets and 292
+  client framing errors from the retrain gap. That payload is sent after the
+  first CONNECT, before the 25 s burst, so **data after the retrain is not yet
+  verified**; the harness needs a second payload sent after the retrain.
+
+Remaining before this is a feature: (1) verify payload and LAPM across the
+retrain (`ME_K56FLEX_QUALITY_HOLD_MS` is still needed to keep the call up;
+the 0.5 s hang-up and carrier-lost paths must hand over to the retrain
+instead of ending the call); (2) the server-initiated retrain and the rate
+after it; (3) the same capture against the MT5634MU and the 7910, which are
+not covered here.
