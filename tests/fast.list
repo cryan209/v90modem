@@ -323,11 +323,14 @@ V34_DUPLEX_LINEAR=1 V34_DUPLEX_PPM=-50 V34_DUPLEX_PAYLOAD=1000000 ./v34_duplex_t
 ./v34_duplex_test 3000 28800 alaw
 # V.34 Table 8 and §11.4: verify the selected symbol rate and the upper
 # MP rate when the individual receiver's TRN estimate qualifies it.
-# KNOWN COIN FLIP: the 2743-baud 26400 pick is made each way on only 1-2 of
-# seeds 1-8, at 48, 50 and 52 dB alike, so it is not SNR-limited; the other
-# draws pick 24000 one or both ways.  Seed 1 picks 26400 both ways with and
-# without FMA contraction; seed 3 only with it (2026-12-07).
-V34_DUPLEX_EXPECT_BAUD=2743 V34_DUPLEX_AUTO_RATE=1 V34_DUPLEX_EXPECT_RATES=26400,26400 V34_DUPLEX_DELAY=1 V34_DUPLEX_NOISE_DB=48 V34_DUPLEX_NOISE_SEED=1 V34_DUPLEX_PAYLOAD=1000000 V34_DUPLEX_BLOCKS=7000 ./v34_duplex_test 2743 26400 alaw
+# The 2743-baud 26400 pick was a coin flip (1-2 of seeds 1-8 both ways, at
+# 48, 50 and 52 dB alike): the live Phase 4 TRN reading off the LMS taps is
+# bimodal per receiver, 35.2-35.4 or 36.1-36.8 dB, either side of the 35.9 it
+# needs.  DATA at the 2743 Table 8 maximum runs on the B1 fit, and the same
+# fit over the TRN tail (v34_rx_phase4_trn_refit()) reads 38.1-38.9 on every
+# direction; 26400 now qualifies on that refit (v34_rx_low_baud_refit_rate()),
+# and seeds 1-8 pick it both ways at 48/50/52 dB, 24/24 error free (2026-12-07).
+V34_DUPLEX_EXPECT_BAUD=2743 V34_DUPLEX_AUTO_RATE=1 V34_DUPLEX_EXPECT_RATES=26400,26400 V34_DUPLEX_DELAY=1 V34_DUPLEX_NOISE_DB=48 V34_DUPLEX_NOISE_SEED=3 V34_DUPLEX_PAYLOAD=1000000 V34_DUPLEX_BLOCKS=7000 ./v34_duplex_test 2743 26400 alaw
 V34_DUPLEX_EXPECT_BAUD=3000 V34_DUPLEX_AUTO_RATE=1 V34_DUPLEX_EXPECT_RATES=28800,26400 V34_DUPLEX_DELAY=7 V34_DUPLEX_PAYLOAD=1000000 V34_DUPLEX_BLOCKS=7000 ./v34_duplex_test 3000 28800 ulaw
 # Maximum-rate B1 conditioning and DATA timing during a clock offset.
 V34_DUPLEX_EXPECT_BAUD=2743 V34_DUPLEX_PPM=20 V34_DUPLEX_EXPECT_RATES=26400,26400 V34_DUPLEX_PAYLOAD=1000000 V34_DUPLEX_BLOCKS=7000 ./v34_duplex_test 2743 26400 alaw
@@ -1280,7 +1283,12 @@ V34_DUPLEX_NOISE_SEED=4 V34_DUPLEX_DELAY=5 V34_DUPLEX_AUTO_RATE=1 V34_DUPLEX_NOI
 V34_DUPLEX_NOISE_SEED=2 V34_DUPLEX_DELAY=10 V34_DUPLEX_AUTO_RATE=1 V34_DUPLEX_NOISE_DB=10 V34_DUPLEX_EXPECT_RATES=2400,2400 ./v34_duplex_test 2400 21600 alaw
 V34_DUPLEX_NOISE_SEED=7 V34_DUPLEX_DELAY=3 V34_DUPLEX_AUTO_RATE=1 V34_DUPLEX_NOISE_DB=10 V34_DUPLEX_EXPECT_RATES=2400,2400 ./v34_duplex_test 2400 21600 alaw
 V34_DUPLEX_AUTO_RATE=1 V34_DUPLEX_NOISE_DB=15 V34_DUPLEX_EXPECT_RATES=9600,9600 ./v34_duplex_test 3000 28800 ulaw
-V34_DUPLEX_AUTO_RATE=1 V34_DUPLEX_NOISE_DB=44 V34_DUPLEX_EXPECT_RATES=24000,24000 ./v34_duplex_test 2743 26400 ulaw
+# 2743 at 44 dB asked 24000 on the live TRN reading (35.5/34.7 dB); on the
+# TRN refit it asks 26400 both ways, which carried one million bits each way
+# error free in both laws.  At 37 dB the refit (35.8-36.4 dB in the
+# calibration, with errors at 36.42) must not reach 26400.
+V34_DUPLEX_AUTO_RATE=1 V34_DUPLEX_NOISE_DB=44 V34_DUPLEX_EXPECT_RATES=26400,26400 ./v34_duplex_test 2743 26400 ulaw
+V34_DUPLEX_AUTO_RATE=1 V34_DUPLEX_NOISE_DB=37 V34_DUPLEX_EXPECT_MAX_RATES=24000,24000 ./v34_duplex_test 2743 26400 ulaw
 V34_DUPLEX_AUTO_RATE=1 V34_DUPLEX_NOISE_DB=14 V34_DUPLEX_EXPECT_MAX_RATES=9600,9600 ./v34_duplex_test 2743 26400 alaw
 sh -c 'ME_MODE=v90 ./v90_engine_replay reference-data/artifacts/win95-7801-info1a-bit33-20261109/live-rx.g711 ulaw --fast --sync --sip-answer 2>&1 | grep -q "valid INFO1a U_INFO=78 MD=0 upstream_code=4 downstream_code=6"'
 sh -c 'ME_MODE=v90 ./v90_engine_replay reference-data/artifacts/multitech-7801-info1a-tone-a-false-20261109/live-rx.g711 ulaw --fast --sync --sip-answer > "$TMPDIR/i1af.log" 2>&1; grep -q "INFO1a rejected: V.34 selection with a2c baud 0, c2a baud 0, pre-emphasis 10, projected rate 0" "$TMPDIR/i1af.log" && ! grep -q "INFO1a: c2a (our TX) baud=0" "$TMPDIR/i1af.log"'

@@ -871,6 +871,7 @@ void v34_rx_tune_equalizer(v34_rx_state_t *s, const complexf_t *z, const complex
 bool v34_rx_phase4_trn_refit_enabled(const v34_rx_state_t *s);
 double v34_rx_phase4_trn_refit(const v34_rx_state_t *s, complexf_t *coeff);
 int v34_rx_refit_training_rate(int baud_rate, float snr_db);
+int v34_rx_low_baud_refit_rate(int baud_rate, float snr_db);
 static void create_godard_coeffs(ted_t *coeffs, float carrier, float baud_rate, float alpha);
 static int set_tx_trellis_mode(v34_state_t *s, int trellis_size);
 static int set_rx_trellis_mode(v34_state_t *s, int trellis_size);
@@ -3562,6 +3563,30 @@ static const struct
                 {7200, 12.9f}},
 };
 
+/* V.34 Table 8/11.4: the rate the B1-style TRN refit
+   (v34_rx_phase4_trn_refit()) supports at a lower symbol rate, 0 where no
+   refit calibration exists.  Only the Table 8 maximum is here, because only
+   there does DATA run on the B1 fit (v34_rx_b1_batch_eq_enabled()).
+   2743/26400: forced rate in v34_duplex_test, one million PRBS bits each
+   way, both laws, delays 0/7/23, injected noise 32-44 dB, 120 directions.
+   Errors at refit readings up to 35.75 dB and once at 36.42 (82 bits);
+   all 56 directions above 36.42 were clean.
+   The threshold is 0.1 dB above the highest failure, plus the same
+   V34_TRN_RATE_MARGIN_DB the live table asks.  Empirical, not ITU values.
+   Kept apart from v34_rx_refit_training_rate(), which the engine's B1
+   check also reads. */
+int v34_rx_low_baud_refit_rate(int baud_rate, float snr_db)
+{
+    if (!isfinite(snr_db))
+        return 0;
+    /*endif*/
+    if (baud_rate == V34_BAUD_RATE_2743  &&  snr_db >= 36.5f + V34_TRN_RATE_MARGIN_DB)
+        return 26400;
+    /*endif*/
+    return 0;
+}
+/*- End of function --------------------------------------------------------*/
+
 SPAN_DECLARE(int) v34_rx_training_rate(v34_state_t *s, float snr_db)
 {
     int n;
@@ -3808,6 +3833,26 @@ int v34_phase4_trn_measured_rate_n(v34_state_t *st, float *snr_db)
                  "Rx - Phase 4 TRN SNR: live %.1f dB (%d bps), B1-style refit %.1f dB (%d bps)\n",
                  snr, rate_n*2400, refit, refit_n*2400);
         if (refit_n > rate_n  &&  refit_n >= 11)
+            rate_n = refit_n;
+        /*endif*/
+    }
+    else if (s->duplex  &&  !s->v90_mode  &&  s->baud_rate == V34_BAUD_RATE_2743)
+    {
+        /* At the 2743 Table 8 maximum DATA also runs on the B1 fit
+           (v34_rx_b1_batch_eq_enabled()), so the same argument holds for
+           that one rung; below it DATA keeps the TRN taps and the live
+           reading stands.  The live LMS reading is bimodal here: at 48 dB
+           injected it read 35.2-35.4 or 36.1-36.8 dB per receiver,
+           straddling the 35.9 dB the live table asks for 26400, while the
+           refit read 38.1-38.9 and forced 26400 decoded error free on
+           every one of those directions.  See v34_rx_low_baud_refit_rate(). */
+        double refit = v34_rx_phase4_trn_refit(s, NULL);
+        int refit_n = (refit > 0.0)  ?  v34_rx_low_baud_refit_rate(s->baud_rate, (float) refit)/2400  :  0;
+
+        V34_RX_LOG(&st->logging, SPAN_LOG_FLOW,
+                 "Rx - Phase 4 TRN SNR: live %.1f dB (%d bps), B1-style refit %.1f dB (%d bps)\n",
+                 snr, rate_n*2400, refit, refit_n*2400);
+        if (refit_n > rate_n)
             rate_n = refit_n;
         /*endif*/
     }

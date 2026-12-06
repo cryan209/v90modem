@@ -1963,3 +1963,40 @@ The original and revised receivers passed 4/9 and 3/9 respectively
 at the 2743 ceiling. Failed calls started below the Table 8 maxima
 and followed a B1-triggered rate renegotiation. HSF calls at the
 2743 ceiling sometimes negotiated 2400 after a startup restart.
+
+## 2743/26400 qualified on the TRN refit, not the live taps (2026-12-07)
+
+The automatic 2743-baud row at 48 dB injected (`V34_DUPLEX_DELAY=1`, A-law)
+picked 26400 both ways on only 1-2 of `V34_DUPLEX_NOISE_SEED` 1-8, at 48, 50
+and 52 dB alike, with or without FMA contraction. It was ours, and it was the
+measurement, not the line:
+
+- The live Phase 4 TRN reading (the 127-tap LMS taps, last 512 symbols) is
+  **bimodal per receiver**: 35.2-35.4 dB or 36.1-36.8 dB, either side of the
+  35.9 dB the live table asks for 26400 (35.4 + 0.5 margin). The mode holds
+  over the whole TRN plateau, not just the window. The low mode has a less
+  dominant main tap (|main|^2 over tap energy 0.91-0.93 against 0.94-0.96),
+  and its extra noise is not linear ISI: regressing the TRN error on the
+  surrounding 12 decisions and their conjugates removes under 0.1 dB.
+- DATA at the 2743 Table 8 maximum runs on the B1 least-squares fit
+  (`v34_rx_b1_batch_eq_enabled()`). Forced to 26400, seeds 1-4 read 38.1-38.4
+  dB in DATA and 37.6-38.6 in B1 whichever TRN mode they were in, error free.
+- `v34_rx_phase4_trn_refit()` (the 3429 refit) over the same TRN ring reads
+  38.1-38.9 dB on all 16 directions of seeds 1-8.
+
+So 26400 at 2743 now also qualifies on the refit (`v34_rx_low_baud_refit_rate()`,
+used only for the MP offer, not the engine's B1 check). Calibration: forced
+2743/26400, 1M PRBS bits each way, both laws, delays 0/7/23, 32-44 dB, 120
+directions. Errors at refit readings up to 35.75 dB and once at 36.42 (82
+bits, live 34.7); all 56 directions above 36.42 were clean. Threshold 36.5
+plus the 0.5 dB live-table margin, so 37.0 dB.
+
+| check | result |
+|---|---|
+| seeds 1-8 x 48/50/52 dB, delay 1, A-law | 24/24 pick 26400 both ways, 0 errors |
+| holdout: seed 9, delays 1/11, both laws, 37-45 dB | 40/40 directions error free, 26400 in 27 |
+| 44 dB, delay 0, both laws (was 24000) | 26400 both ways, 1M bits, 0 errors |
+
+The 2400, 2800 and 3000 maxima (21600, 26400, 28800) also run on the B1 fit
+and presumably have the same live-tap penalty; they keep the live table until
+their refit is calibrated.

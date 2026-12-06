@@ -788,6 +788,24 @@ static int run_case(int baud, int bps, bool alaw)
             printf("Auto MP rates: answer-to-caller=%d caller-to-answer=%d\n", a2c*2400, c2a*2400);
     }
     /* INFO1a selects the symbol rates independently of the MP bit rates. */
+    /* The reading the engine's B1 rate check (v34_b1_rate_check_locked())
+       grades the negotiated rate on; printed so its thresholds can be
+       calibrated against the bit errors above.  Before the rate checks, so a
+       run that fails one still shows the readings the rates came from. */
+    {
+        float b1_snr[2] = {-99.0f, -99.0f};
+
+        (void) v34_get_b1_snr_db(call_modem, &b1_snr[0]);
+        (void) v34_get_b1_snr_db(answer_modem, &b1_snr[1]);
+        printf("  B1 SNR: caller %.1f dB, answer %.1f dB\n", b1_snr[0], b1_snr[1]);
+        {
+            float trn_snr[2] = {-99.0f, -99.0f};
+
+            (void) v34_get_mp_trn_snr_db(call_modem, &trn_snr[0]);
+            (void) v34_get_mp_trn_snr_db(answer_modem, &trn_snr[1]);
+            printf("  TRN SNR: caller %.1f dB, answer %.1f dB\n", trn_snr[0], trn_snr[1]);
+        }
+    }
     if (getenv("V34_DUPLEX_EXPECT_BAUD")) {
         static const int rates[] = { 2400, 2743, 2800, 3000, 3200, 3429 };
         int want = atoi(getenv("V34_DUPLEX_EXPECT_BAUD"));
@@ -860,23 +878,6 @@ static int run_case(int baud, int bps, bool alaw)
            caller.tx_bits, answer.tx_bits, caller.skipped_bits, answer.skipped_bits,
            caller.peak_sample, answer.peak_sample,
            caller.clipped_samples, answer.clipped_samples);
-    /* The reading the engine's B1 rate check (v34_b1_rate_check_locked())
-       grades the negotiated rate on; printed so its thresholds can be
-       calibrated against the bit errors above. */
-    {
-        float b1_snr[2] = {-99.0f, -99.0f};
-
-        (void) v34_get_b1_snr_db(call_modem, &b1_snr[0]);
-        (void) v34_get_b1_snr_db(answer_modem, &b1_snr[1]);
-        printf("  B1 SNR: caller %.1f dB, answer %.1f dB\n", b1_snr[0], b1_snr[1]);
-        {
-            float trn_snr[2] = {-99.0f, -99.0f};
-
-            (void) v34_get_mp_trn_snr_db(call_modem, &trn_snr[0]);
-            (void) v34_get_mp_trn_snr_db(answer_modem, &trn_snr[1]);
-            printf("  TRN SNR: caller %.1f dB, answer %.1f dB\n", trn_snr[0], trn_snr[1]);
-        }
-    }
     printf("  stages: caller rx=%d tx=%d event=%d; answer rx=%d tx=%d event=%d\n",
            v34_get_rx_stage(call_modem), v34_get_tx_stage(call_modem),
            v34_get_rx_event(call_modem),
