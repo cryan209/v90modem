@@ -2032,9 +2032,33 @@ refit reading with bit errors, plus 0.5 dB (V.34 Table 8, 11.4):
 
 One more 2400 direction (A-law, delay 0, 44 dB, forced 21600) never trained:
 the caller's own Phase 4 TRN read 3.4 dB, so acquisition failed before any
-rate was chosen. It repeats on a rerun; forced 19200 on the same line trains
-and is clean. That is an acquisition fault, not a rate threshold, and is left
-open.
+rate was chosen. Fixed the same day, see the next section.
+
+### Phase 4 TRN starting 45 degrees off the grid (2026-12-07)
+
+That failure needs noise seed 1 and the high carrier: on this flat channel
+the caller's L1/L2 probe picks 1800 Hz for 2400 baud by a ripple of 0.03
+against 0.04, a legal Table 2 choice, and Phase 3 on 1800 Hz is fine (PP
+residual 0.082, TRN 95% ones). Forcing each carrier over noise seeds 1-8 x
+delays 0/1/3/5/7/11 x both laws at 44 dB: low carrier 96/96, high 95/96, the
+one being this case. So not a broken carrier, a sporadic Phase 4 one.
+
+The caller's Phase 4 TRN dump shows it. TRN's points are at 45 + 90k degrees
+(10.1.3.8) and the slicer's boundaries are on the axes. Phase 4 conditioning
+restarts the carrier phase from 0, so the constellation arrives at an arbitrary
+rotation. The passing runs rotate onto the diagonals on their own (4th-power
+angle 3.9 -> 38.7 degrees by symbol 256). The failing caller sat within 2
+degrees of the axes, which is where every decision is a coin flip and the
+decision-directed carrier loop has zero mean error. DD-LMS from symbol 256
+then took the 4th-power coherence from 0.76 to 0.05 and the main tap from 0.85
+to 0.66.
+
+The receiver already keeps a 4th-power EMA of the TRN outputs (the DD trust
+gate). Before the first DD update the equalizer taps are now rotated by its
+angle onto the diagonals, once per TRN segment. The failing caller is turned
+42.6 degrees and trains (TRN 34.6 dB, no errors); passing runs are turned
+0.5-6.4 degrees. The same 2 x 96 sweep: 96/96 trained and error free on each
+carrier.
 
 | check | 2400/21600 | 2800/26400 |
 |---|---|---|

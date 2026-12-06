@@ -2231,6 +2231,7 @@ void v34_rx_phase4_trn_hyp_reset(v34_rx_state_t *s)
     s->phase4_trn_current_order = -1;
     s->phase4_trn_current_domain = -1;
     s->phase4_trn_dd_latched = false;
+    s->phase4_trn_derotated = false;
     s->phase4_trn_recent_scramble = 0;
     s->phase4_trn_recent_window_bits = 0;
     s->phase4_trn_recent_window_ones = 0;
@@ -12423,7 +12424,55 @@ static void process_primary_symbol(v34_rx_state_t *s, const complexf_t *sym)
                        |z| spread 0.015 and B1 at 1.000 (32 dB)
                        (rf-tower-v34b-1).  V34_P4_TRN_DD_START is the TRN
                        symbol it starts at. */
-                    v34_rx_tune_equalizer(s, sym, &eq_target);
+                    if (!s->phase4_trn_derotated)
+                    {
+                        /* V.34 10.1.3.8: TRN's 4-point symbols sit at
+                           45 + 90k degrees, and the slicer the DD-LMS and
+                           the carrier loop train on has its boundaries on
+                           the axes.  The Phase 4 conditioning restarts the
+                           carrier phase from 0, so the constellation
+                           arrives here at an arbitrary rotation; near 45
+                           degrees off every decision is a coin flip and
+                           the decision-directed carrier loop has zero mean
+                           error, its unstable equilibrium.  Measured at
+                           2400/21600 A-law, delay 0, 44 dB, noise seed 1
+                           (caller, high carrier): the 4th-power angle sat
+                           within 2 degrees of the axes for the first 384
+                           TRN symbols, DD-LMS from symbol 256 took the
+                           coherence 0.76 -> 0.05 and the main tap 0.85 ->
+                           0.66, TRN read 3.4 dB and the call never trained
+                           (1 of 96 seed/delay cases at 44 dB; the passing
+                           runs rotate onto the diagonals by themselves).
+                           The 4th-power EMA above already measures the
+                           rotation modulo 90 degrees: turn the taps onto
+                           the diagonals once, before the first DD update. */
+                        float a4 = atan2f(s->phase4_trn_coh_im, s->phase4_trn_coh_re);
+                        float d = (float) M_PI - a4;
+                        float c;
+                        float sn;
+
+                        d -= 2.0f*(float) M_PI*rintf(d/(2.0f*(float) M_PI));
+                        d *= 0.25f;
+                        c = cosf(d);
+                        sn = sinf(d);
+                        for (int k = 0;  k < V34_EQUALIZER_PRE_LEN + 1 + V34_EQUALIZER_POST_LEN;  k++)
+                        {
+                            complexf_t t = s->eq_coeff[k];
+
+                            s->eq_coeff[k].re = t.re*c - t.im*sn;
+                            s->eq_coeff[k].im = t.re*sn + t.im*c;
+                        }
+                        /*endfor*/
+                        s->phase4_trn_derotated = true;
+                        V34_RX_LOG(s->logging, SPAN_LOG_FLOW,
+                                 "Rx - Phase 4 TRN: rotating the equalizer %.1f degrees onto the 4-point grid before DD training\n",
+                                 (double) (d*(float) (180.0/M_PI)));
+                    }
+                    else
+                    {
+                        v34_rx_tune_equalizer(s, sym, &eq_target);
+                    }
+                    /*endif*/
                 }
                 else if (s->stage == V34_RX_STAGE_PHASE3_WAIT_S
                          &&  s->v90_mode  &&  !s->v90_v34_fallback)

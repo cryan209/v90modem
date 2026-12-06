@@ -2241,6 +2241,9 @@ typedef struct
     /*! Decision-directed TRN training has run on coherent decisions in this
         segment (v34_p4_trn_coh_latch()); it keeps the taps to the end. */
     bool phase4_trn_dd_latched;
+    /*! The equalizer has been rotated onto the 4th-power TRN phase before
+        decision-directed TRN training began in this segment. */
+    bool phase4_trn_derotated;
     int phase4_cma_bauds;
     int phase4_cma_settled;
     /* V.90 9.6.1.1.1: a rate renegotiation's CP conditioning starts from a

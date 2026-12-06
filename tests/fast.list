@@ -337,6 +337,11 @@ V34_DUPLEX_EXPECT_BAUD=2743 V34_DUPLEX_AUTO_RATE=1 V34_DUPLEX_EXPECT_RATES=26400
 V34_DUPLEX_EXPECT_BAUD=2400 V34_DUPLEX_AUTO_RATE=1 V34_DUPLEX_EXPECT_RATES=21600,21600 V34_DUPLEX_DELAY=1 V34_DUPLEX_NOISE_DB=48 V34_DUPLEX_NOISE_SEED=3 V34_DUPLEX_PAYLOAD=1000000 V34_DUPLEX_BLOCKS=8000 ./v34_duplex_test 2400 21600 alaw
 V34_DUPLEX_EXPECT_BAUD=2800 V34_DUPLEX_AUTO_RATE=1 V34_DUPLEX_EXPECT_RATES=26400,26400 V34_DUPLEX_DELAY=1 V34_DUPLEX_NOISE_DB=48 V34_DUPLEX_NOISE_SEED=3 V34_DUPLEX_PAYLOAD=1000000 V34_DUPLEX_BLOCKS=8000 ./v34_duplex_test 2800 26400 alaw
 V34_DUPLEX_EXPECT_BAUD=2800 V34_DUPLEX_AUTO_RATE=1 V34_DUPLEX_NOISE_DB=34 V34_DUPLEX_EXPECT_MAX_RATES=24000,24000 ./v34_duplex_test 2800 26400 ulaw
+# V.34 10.1.3.8: this caller's Phase 4 TRN arrived 42.6 degrees off the
+# 4-point grid (2400 baud on the 1800 Hz carrier its probe chose), DD-LMS
+# trained on boundary decisions and the call never trained.  The taps are now
+# rotated onto the 4th-power phase before DD training (2026-12-07).
+V34_DUPLEX_NOISE_SEED=1 V34_DUPLEX_DELAY=0 V34_DUPLEX_NOISE_DB=44 ./v34_duplex_test 2400 21600 alaw
 # 3000/28800 qualifies on the same refit.  This clean-bearer row asked
 # 28800/26400 on the live readings (35.6/34.4 dB); on the refit it asks 28800
 # both ways, a million bits each way error free.  At 35 dB injected the refit
