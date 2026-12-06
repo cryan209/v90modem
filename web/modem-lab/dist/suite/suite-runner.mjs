@@ -152,7 +152,10 @@ async function preparePeer(name, rowEnv, args) {
   return { name, peer, toModem, toDte, lines, expectedEnv: sideEnv(args, name) };
 }
 
-// Run one row. Returns {passed, code, output, seconds}.
+// Run one row. Returns {passed, code, output, seconds}.  Debugging hooks in
+// options: tap(side, framesIn, frameOut) sees every frame a peer takes and
+// sends, and peerLog(side, line) every line of its stderr, for comparing a
+// row against native's (docs/labs.md).
 export async function runRow(row, options = {}) {
   const { base = import.meta.url, onLine } = options;
   await load(base);
@@ -186,7 +189,7 @@ export async function runRow(row, options = {}) {
         driverFS.write(stream, bytes, 0, bytes.length);
         driverFS.close(stream);
       };
-      peer.log = line => { log.push(line + '\n'); logBytes += line.length; if (logBytes > 65536) flushLog(); };
+      peer.log = line => { options.peerLog?.(spec.name, line); log.push(line + '\n'); logBytes += line.length; if (logBytes > 65536) flushLog(); };
       const argv = ['./v90_engine_peer', spec.ptyPath];
       if (spec.call) argv.push('--call');
       if (spec.alaw) argv.push('--alaw');
@@ -220,7 +223,9 @@ export async function runRow(row, options = {}) {
             } else peer.HEAPU8.set(body, rx);
             if (peer._peer_frame(n, rx, rx8, rx16, tx, tx8)) throw new Error(spec.name + ': malformed frame');
             const at = spec.linear ? tx8 : tx;
-            out.push(peer.HEAPU8.slice(at, at + (spec.linear ? 2 * n : n)));
+            const sent = peer.HEAPU8.slice(at, at + (spec.linear ? 2 * n : n));
+            options.tap?.(spec.name, body, sent);
+            out.push(sent);
           }
           return a.length;
         },
