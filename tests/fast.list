@@ -331,7 +331,12 @@ V34_DUPLEX_LINEAR=1 V34_DUPLEX_PPM=-50 V34_DUPLEX_PAYLOAD=1000000 ./v34_duplex_t
 # direction; 26400 now qualifies on that refit (v34_rx_low_baud_refit_rate()),
 # and seeds 1-8 pick it both ways at 48/50/52 dB, 24/24 error free (2026-12-07).
 V34_DUPLEX_EXPECT_BAUD=2743 V34_DUPLEX_AUTO_RATE=1 V34_DUPLEX_EXPECT_RATES=26400,26400 V34_DUPLEX_DELAY=1 V34_DUPLEX_NOISE_DB=48 V34_DUPLEX_NOISE_SEED=3 V34_DUPLEX_PAYLOAD=1000000 V34_DUPLEX_BLOCKS=7000 ./v34_duplex_test 2743 26400 alaw
-V34_DUPLEX_EXPECT_BAUD=3000 V34_DUPLEX_AUTO_RATE=1 V34_DUPLEX_EXPECT_RATES=28800,26400 V34_DUPLEX_DELAY=7 V34_DUPLEX_PAYLOAD=1000000 V34_DUPLEX_BLOCKS=7000 ./v34_duplex_test 3000 28800 ulaw
+# 3000/28800 qualifies on the same refit.  This clean-bearer row asked
+# 28800/26400 on the live readings (35.6/34.4 dB); on the refit it asks 28800
+# both ways, a million bits each way error free.  At 35 dB injected the refit
+# reads 34.5-34.8, under the 35.7 it needs (errors up to 35.14).
+V34_DUPLEX_EXPECT_BAUD=3000 V34_DUPLEX_AUTO_RATE=1 V34_DUPLEX_EXPECT_RATES=28800,28800 V34_DUPLEX_DELAY=7 V34_DUPLEX_PAYLOAD=1000000 V34_DUPLEX_BLOCKS=7000 ./v34_duplex_test 3000 28800 ulaw
+V34_DUPLEX_EXPECT_BAUD=3000 V34_DUPLEX_AUTO_RATE=1 V34_DUPLEX_NOISE_DB=35 V34_DUPLEX_EXPECT_MAX_RATES=26400,26400 ./v34_duplex_test 3000 28800 ulaw
 # Maximum-rate B1 conditioning and DATA timing during a clock offset.
 V34_DUPLEX_EXPECT_BAUD=2743 V34_DUPLEX_PPM=20 V34_DUPLEX_EXPECT_RATES=26400,26400 V34_DUPLEX_PAYLOAD=1000000 V34_DUPLEX_BLOCKS=7000 ./v34_duplex_test 2743 26400 alaw
 V34_DUPLEX_EXPECT_BAUD=3000 V34_DUPLEX_PPM=-20 V34_DUPLEX_EXPECT_RATES=28800,28800 V34_DUPLEX_PAYLOAD=1000000 V34_DUPLEX_BLOCKS=7000 ./v34_duplex_test 3000 28800 ulaw
@@ -1245,8 +1250,9 @@ V34_TEST_RENEG_NO_TRN=answer V34_DUPLEX_DELAY=5 V34_DUPLEX_RENEG=4000 ./v34_dupl
 ./engine_pair_test --seconds 60 --hold-seconds 10 --expect V34 --both-env ME_MODE=v34 --answer-env ME_V34_BAUD=3200 --answer-env ME_V34_RETRAIN_AFTER_MS=1 --payload-printable RR --payload-reps 300 --answer-log 'startup retrain: trying 3000 baud after 3200/3200 baud' --answer-log 'V.34 negotiated echo policy: TX=3000' --answer-nolog 'V.34 negotiated echo policy: TX=3429'
 # V.34 11.5 and V.42 7.2.1: the first B1 fails after optional V.14 fallback.
 # Retry LAPM at 3000 baud and deliver the payload after a single CONNECT.
-# The recovered caller receives at the 28800 bit/s Table 8 maximum.
-./engine_pair_test --seconds 65 --hold-seconds 10 --expect V34 --both-env ME_MODE=v34 --both-env ME_V34_BAUD=3200 --call-env ME_V34_B1_TX_HOLD_MS=0 --both-env ME_V42_T400_MS=1500 --answer-env ME_V34_TEST_BAD_FIRST_B1=1 --answer-log 'no error-control peer (V.42 detection' --answer-log 'B1: did not correlate at 3200 baud' --call-log 're-running detection on the recovered link (28800 bps)' --answer-log 're-running detection on the recovered link (26400 bps)' --both-log 'V.42 LAPM connected' --answer-expect 31200 --call-expect 28800 --payload-first
+# Both ends of the recovered link receive at the 28800 bit/s Table 8 maximum
+# (the answerer took 26400 on the live TRN reading before the 3000 refit row).
+./engine_pair_test --seconds 65 --hold-seconds 10 --expect V34 --both-env ME_MODE=v34 --both-env ME_V34_BAUD=3200 --call-env ME_V34_B1_TX_HOLD_MS=0 --both-env ME_V42_T400_MS=1500 --answer-env ME_V34_TEST_BAD_FIRST_B1=1 --answer-log 'no error-control peer (V.42 detection' --answer-log 'B1: did not correlate at 3200 baud' --call-log 're-running detection on the recovered link (28800 bps)' --answer-log 're-running detection on the recovered link (28800 bps)' --both-log 'V.42 LAPM connected' --answer-expect 31200 --call-expect 28800 --payload-first
 # V.34 11.4 receive-rate choice from the Phase-4 TRN SNR at 2400-3000 baud,
 # calibrated 2026-11-09 against one million PRBS bits per forced rate.  At
 # 35 dB injected noise 2400 baud asks 19200 (the old (SNR+13)/6 formula asked

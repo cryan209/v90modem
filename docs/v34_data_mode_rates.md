@@ -1997,6 +1997,25 @@ plus the 0.5 dB live-table margin, so 37.0 dB.
 | holdout: seed 9, delays 1/11, both laws, 37-45 dB | 40/40 directions error free, 26400 in 27 |
 | 44 dB, delay 0, both laws (was 24000) | 26400 both ways, 1M bits, 0 errors |
 
-The 2400, 2800 and 3000 maxima (21600, 26400, 28800) also run on the B1 fit
-and presumably have the same live-tap penalty; they keep the live table until
+The 2400 and 2800 maxima (21600, 26400) also run on the B1 fit and
+presumably have the same live-tap penalty; they keep the live table until
 their refit is calibrated.
+
+### 3000/28800 on the same refit (2026-12-07)
+
+Same method: forced 3000/28800, 1M PRBS bits each way, both laws, delays
+0/7/23, 34-46 dB injected (35.5 included), 144 directions. 31 directions had
+errors (10-1231 bits), at refit readings up to 35.14 dB; all 99 above that were
+clean. Threshold 35.2 + 0.5 margin = 35.7 dB. The refit reads 2-3 dB above the
+live reading on the same TRN (48 dB: live 34.8-35.6, so the live table's 35.6
+almost never qualified 28800).
+
+| check | result |
+|---|---|
+| seeds 1-8 x 48 dB, delay 1, A-law | 8/8 pick 28800 both ways, 0 errors |
+| holdout: seed 9, delays 1/11, both laws, 35-45 dB | 48/48 directions error free, 28800 in 34 |
+| fast-tier clean row, delay 7, mu-law (was 28800/26400) | 28800 both ways, 1M bits, 0 errors |
+
+Below the refit threshold the live table still decides, and at 35-37 dB it
+reads 31.7-33.3 dB live, which is 24000: the step from 28800 goes straight
+to 24000 with no 26400 between, because only the top rung has a refit row.
