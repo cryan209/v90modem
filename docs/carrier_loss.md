@@ -280,15 +280,11 @@ payload is still in flight) or read from the code:
 
 - **V.21 / Bell 103 / V.23** (`v21_put_bit`): originally hung up on the
   first CARRIER_DOWN in data. Now fixed; see the FSK results below.
-- **V.32bis** (`v32bis.c` over `v17rx.c`): the engine ignores the status, but
-  `v17_rx()` calls `v17_rx_restart()` on any carrier drop, which throws away
-  the trained receiver and waits for a fresh training sequence the peer
-  never sends. Measured: a 30 ms gap into the answerer and the call never
-  delivers again, ending at V.42 N400 (T401 retries exhausted). It is a
-  hang-up on the first drop with a delay added, and S10 is not applied. A
-  fix needs the same hold in `v17rx.c` (or in `v32bis.c` around it), with
-  care for the clause 7 retrain watch, which must still see a real retrain
-  tone.
+- **V.32bis** (`v32bis.c` over `v17rx.c`): originally a 30 ms gap
+  restarted the receiver into a training sequence the peer never sent;
+  the call later ended at V.42 N400. The short carrier hold and clause 7
+  retrain on signal return fixed recovery (see [the V.32bis notes](v32bis_compliance_plan.md));
+  the S10 timer for sustained silence is now covered separately below.
 - **V.34** (`v34rx.c`): never reports CARRIER_DOWN. Measured: a 30 ms gap
   passes, and a 3 s gap is recovered by the engine's §11 retrain ("V.34
   retrain complete; resuming the existing data link"). It never hangs up on
@@ -330,3 +326,18 @@ gap produced NO CARRIER at 0.50 s on V.21 with S10=5 (previously immediate)
 and at 1.40 s on V.23 with the default. V.21 with S10=255 stayed connected
 through a two-second idle gap. None of these tests claims that unprotected
 characters transmitted during silence can be recovered.
+
+## S10 on V.32bis
+
+The engine applies the shared V.250 §6.3.12 digital-idle detector to V.32bis
+in data mode, outside clause 7 retrain. It watches bearer samples before
+receive filtering and does not use the underlying V.17 carrier reports
+as circuit 109 transitions (V.32bis §3.1). This detects continuous digital
+silence, not loss of demodulation on a noisy but active line. Short-gap
+hold and retrain-on-return behavior are unchanged.
+
+In loopback at 14400 bit/s, a two-second mute previously produced no
+`NO CARRIER` with `S10=5`. It now reports `NO CARRIER` at 500 ms on A-law
+with `S10=5` and 1.4 s on µ-law with the default. With `S10=255`, both
+ends retrain after the two-second A-law mute and deliver the full LAPM
+payload byte-exact. These are software tests, not live SIP or modem interop.

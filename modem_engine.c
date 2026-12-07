@@ -18917,7 +18917,7 @@ static bool me_fax_tx_g711(uint8_t *codewords, int count)
     return true;
 }
 
-/* V.250 6.3.12 (S10) on the V.34 and V.90 data path.  The V.22bis path hangs
+/* V.250 6.3.12 (S10) on the V.32bis, V.34 and V.PCM data paths.  The V.22bis path hangs
  * up after S10 of absent line signal; here a call that has reached data and
  * then receives digital silence for S10 (1.4 s by default) lost its far end:
  * the peer hung up or its carrier left.  2026-11-11: slmodemd sent ATH, no
@@ -18938,6 +18938,12 @@ static bool line_signal_absent_check(const int16_t *amp, int len)
     bool expired = false;
 
     pthread_mutex_lock(&g_state_mtx);
+    bool v32bis = g_mod == ME_MOD_V32BIS;
+    /* V.32bis §3.1: the V.17 power-detector events aren't circuit 109
+     * transitions. Watch continuous bearer idle without treating a short
+     * dropout or a §7 retrain as disconnect. */
+    bool established = v32bis ? g_v32bis_trained && !g_v32bis_in_retrain
+                               : g_v34_data_entry_ms != 0;
     for (int i = 0; i < len; i++) {
         if (abs(amp[i]) > idle_limit) {
             g_line_absent_samples = 0;
@@ -18945,20 +18951,22 @@ static bool line_signal_absent_check(const int16_t *amp, int len)
             /* The silence counts only if it began in ME_DATA: a peer's
                retrain has silent intervals of its own (see above). */
             if (g_line_absent_samples == 0)
-                g_line_absent_from_data = (g_state == ME_DATA);
+                g_line_absent_from_data = (g_state == ME_DATA && established);
             g_line_absent_samples++;
         }
     }
     int64_t run = g_line_absent_samples;
     if (s10 >= 1 && s10 <= 254 && run >= (int64_t) s10 * 800
-        && g_line_absent_from_data && g_v34_data_entry_ms != 0
+        && g_line_absent_from_data && established
         && (g_state == ME_TRAINING || g_state == ME_DATA)
         && !me_data_hold_locked()) {
-        ME_LOG("[ME] V.34/V.90: no line signal for %lld ms after data mode "
-               "(S10=%d), hanging up\n", (long long) (run / 8), s10);
-        trace_phase("V34/V90 line signal absent for S10 -> hangup");
+        const char *path = v32bis ? "V.32bis" : "V.34/V.90";
+        ME_LOG("[ME] %s: no line signal for %lld ms after data mode "
+               "(S10=%d), hanging up\n", path, (long long) (run / 8), s10);
+        trace_phase("%s line signal absent for S10 -> hangup", path);
         g_hangup_cause = "Carrier lost (S10)";
-        v34_reneg_clear_locked();
+        if (!v32bis)
+            v34_reneg_clear_locked();
         g_state = ME_HANGUP;
         g_line_absent_samples = 0;
         expired = true;
@@ -19154,8 +19162,8 @@ void me_rx_audio(const int16_t *amp, int len)
         return;
     }
 
-    /* V.250 6.3.12 applies before routing to either PCM or V.34 RX. */
-    if ((mod == ME_MOD_V34 || mod == ME_MOD_V90)
+    /* V.250 6.3.12 applies before routing to the individual receivers. */
+    if ((mod == ME_MOD_V34 || mod == ME_MOD_V90 || mod == ME_MOD_V32BIS)
         && (state == ME_TRAINING || state == ME_DATA)
         && line_signal_absent_check(amp, len))
         return;

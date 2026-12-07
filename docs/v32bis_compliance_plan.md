@@ -1139,6 +1139,10 @@ The emulated Courier's dd4 tap itself goes silent for more than 60 ms inside
 its own renegotiation. We now retrain from our side at 19.3 s instead of
 waiting for its retrain at 22.3 s. Eye 0.159, no reception loss.
 
+Long bearer silence in data now also honors the DTE's S10 timer
+(V.250 §6.3.12), without changing the V.17 carrier hold or clause 7
+retrain logic. See [carrier-loss timing and tests](carrier_loss.md#s10-on-v32bis).
+
 ## Reference vs SpanDSP
 
 The Python reference layer follows the ITU-T Recommendation by default.
