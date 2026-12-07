@@ -431,6 +431,13 @@ static void lf_t200_start(clear_channel_t *cc)
     cc->lf_t200_at = cc->tx_octets + LF_T200_OCTETS;
 }
 
+static void lf_release_done(clear_channel_t *cc, cc_v120_release_t why)
+{
+    cc->lf_t200_on = false;
+    cc->lf_state = CC_LF_RELEASED;
+    cc->lf_release = why;
+}
+
 /* Q.922 5.6.3 / Q.921 5.6.3.2: N(R) acknowledges everything before it,
  * if it is in range. */
 static bool lf_ack_upto(clear_channel_t *cc, int nr)
@@ -541,7 +548,8 @@ static bool lf_send_i(clear_channel_t *cc)
 
 static void lf_timers(clear_channel_t *cc)
 {
-    if (!cc->lf_t200_on || cc->tx_octets < cc->lf_t200_at)
+    /* Release T200 is handled where DISC can actually be queued. */
+    if (cc->lf_state == CC_LF_RELEASE || !cc->lf_t200_on || cc->tx_octets < cc->lf_t200_at)
         return;
     cc->lf_t200_on = false;
     if (cc->lf_state == CC_LF_SETUP) {
@@ -574,14 +582,29 @@ static void v120_ack_poll(clear_channel_t *cc)
         return;
     if (cc->lf_pend_dm) {
         cc->lf_pend_dm = false;
-        lf_send_u(cc, true, 0x0F, cc->lf_pend_f);
+        lf_send_u(cc, true, 0x0F, cc->lf_pend_dm_f);
         return;
     }
     if (cc->lf_pend_ua) {
         cc->lf_pend_ua = false;
-        lf_send_u(cc, true, 0x63, cc->lf_pend_f);
+        lf_send_u(cc, true, 0x63, cc->lf_pend_ua_f);
         return;
     }
+    /* Q.922 5.5.3 / Q.921 5.5.3: DISC(P=1), then T200 and up to N200
+     * retransmissions. Do not start another I-frame or SABME on release. */
+    if (cc->lf_state == CC_LF_RELEASE) {
+        if (!cc->lf_t200_on || cc->tx_octets >= cc->lf_t200_at) {
+            if (cc->lf_t200_on && cc->lf_retries++ >= LF_N200) {
+                lf_release_done(cc, CC_V120_RELEASE_TIMEOUT);
+            } else {
+                lf_send_u(cc, false, 0x43, true);
+                lf_t200_start(cc);
+            }
+        }
+        return;
+    }
+    if (cc->lf_state == CC_LF_RELEASED)
+        return;
     if (cc->lf_pend_xid) {                  /* 4.2.3: respond and stay in state */
         cc->lf_pend_xid = false;
         if (cc->lf_xid_resp_len)
@@ -657,6 +680,37 @@ static void lf_rx(clear_channel_t *cc, const uint8_t *pkt, int len)
     bool cmd = (pkt[0] & 0x02) == 0;
     uint8_t ctl = pkt[2];
 
+    if (cc->lf_state == CC_LF_RELEASE || cc->lf_state == CC_LF_RELEASED) {
+        if (len != 3)
+            return;
+        if (cmd && (ctl & ~0x10) == 0x43) {
+            bool p = (ctl & 0x10) != 0;
+
+            if (cc->lf_state == CC_LF_RELEASED) {
+                /* 5.5.4: once released, answer a repeated DISC with DM.
+                 * If the original UA hasn't gone out yet, keep that reply. */
+                if (!cc->lf_pend_ua) {
+                    cc->lf_pend_dm = true;
+                    cc->lf_pend_dm_f = p;
+                }
+            } else {
+                cc->lf_pend_ua = true;
+                cc->lf_pend_ua_f = p;
+                if (!cc->lf_t200_on)
+                    lf_release_done(cc, CC_V120_RELEASE_LOCAL);
+                /* Otherwise both DISC commands are in flight: send UA,
+                 * but still await our own confirmation (5.5.5.1). */
+            }
+        } else if (cc->lf_state == CC_LF_RELEASE) {
+            if (!cmd && cc->lf_t200_on && (ctl == 0x73 || ctl == 0x1F))
+                lf_release_done(cc, CC_V120_RELEASE_LOCAL); /* UA/DM with F=1 */
+            else if (cmd && (ctl & ~0x10) == 0x6F) {
+                cc->lf_pend_dm = true;           /* 5.5.5.2: SABME vs DISC */
+                cc->lf_pend_dm_f = (ctl & 0x10) != 0;
+            }
+        }
+        return;
+    }
     if ((ctl & 0x01) == 0) {                       /* I frame */
         int ns, nr;
         bool p;
@@ -665,7 +719,7 @@ static void lf_rx(clear_channel_t *cc, const uint8_t *pkt, int len)
             cc->rx_unsupported++;
             if (cc->lf_state != CC_LF_UP) {         /* Q.922: DM when no link */
                 cc->lf_pend_dm = true;
-                cc->lf_pend_f = (pkt[3] & 1) != 0;
+                cc->lf_pend_dm_f = len >= 4 && (pkt[3] & 1) != 0;
             }
             return;
         }
@@ -752,12 +806,12 @@ static void lf_rx(clear_channel_t *cc, const uint8_t *pkt, int len)
     case 0x6F:                                     /* SABME */
         if (!cc->v120_ack) {                       /* Q.922: refuse with DM */
             cc->lf_pend_dm = true;
-            cc->lf_pend_f = (ctl & 0x10) != 0;
+            cc->lf_pend_dm_f = (ctl & 0x10) != 0;
             cc->rx_unsupported++;
             return;
         }
         cc->lf_pend_ua = true;
-        cc->lf_pend_f = (ctl & 0x10) != 0;
+        cc->lf_pend_ua_f = (ctl & 0x10) != 0;
         if (cc->lf_state == CC_LF_UP)
             cc->lf_resets++;
         if (cc->lf_state != CC_LF_SETUP) {         /* collision: wait for UA */
@@ -779,11 +833,16 @@ static void lf_rx(clear_channel_t *cc, const uint8_t *pkt, int len)
         }
         break;
     case 0x43:                                     /* DISC */
-        cc->lf_pend_ua = true;
-        cc->lf_pend_f = (ctl & 0x10) != 0;
+        if (!cmd || len != 3)
+            return;
         if (cc->lf_state == CC_LF_UP) {
-            cc->lf_state = CC_LF_DOWN;
-            cc->lf_resets++;
+            cc->lf_pend_dm = false;
+            cc->lf_pend_ua = true;
+            cc->lf_pend_ua_f = (ctl & 0x10) != 0;
+            lf_release_done(cc, CC_V120_RELEASE_REMOTE);
+        } else {
+            cc->lf_pend_dm = true;                 /* 5.5.4: no established link */
+            cc->lf_pend_dm_f = (ctl & 0x10) != 0;
         }
         break;
     case 0xAF:                                     /* XID (4.2.2, 4.2.3, Annex C) */
@@ -831,9 +890,9 @@ static void v120_load_frame(clear_channel_t *cc)
         v120_ack_poll(cc);
         return;
     }
-    if (cc->lf_pend_dm) {                  /* refuse a SABME (Q.922 5.5) */
+    if (cc->lf_pend_dm) {                  /* refuse a SABME or DISC (Q.922 5.5) */
         cc->lf_pend_dm = false;
-        lf_send_u(cc, true, 0x0F, cc->lf_pend_f);
+        lf_send_u(cc, true, 0x0F, cc->lf_pend_dm_f);
         return;
     }
     /* 3.2.4.1: the peer's RR = 0 asserts flow control; no user data until
@@ -963,9 +1022,10 @@ static void v120_frame(void *user_data, const uint8_t *pkt, int len, int ok)
         return;
     }
     /* UI (P/F either way) carries the V.120 header directly; everything
-     * else is Q.922 acknowledged operation (4.2) or XID (4.2.2, optional
-     * link verification, not implemented). */
-    if ((pkt[2] & ~0x10) == 0x03) {
+     * else is Q.922 acknowledged operation (4.2) or XID (4.2.2).
+     * Once release starts, don't deliver any more UI or I data. */
+    if ((pkt[2] & ~0x10) == 0x03 && cc->lf_state != CC_LF_RELEASE
+        && cc->lf_state != CC_LF_RELEASED) {
         if (len < 4) {
             cc->rx_bad_frames++;
             return;
@@ -1786,6 +1846,24 @@ void cc_v120_set_verify(clear_channel_t *cc, bool on)
 {
     cc->vf_enable = on;
     cc->vf_state = 0;
+}
+
+bool cc_v120_disconnect(clear_channel_t *cc)
+{
+    if (cc->mode != CC_V120 || cc->lf_state != CC_LF_UP)
+        return false;
+    cc->lf_state = CC_LF_RELEASE;
+    cc->lf_t200_on = false;
+    cc->lf_retries = 0;
+    return true;
+}
+
+cc_v120_release_t cc_v120_finished(const clear_channel_t *cc)
+{
+    if (cc->mode == CC_V120 && cc->lf_state == CC_LF_RELEASED
+        && !cc->lf_pend_ua && !cc->lf_pend_dm && !cc->tx_frame_queued)
+        return cc->lf_release;
+    return CC_V120_RELEASE_NONE;
 }
 
 void cc_v120_set_rx_room(clear_channel_t *cc, cc_room_fn room)

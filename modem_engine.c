@@ -17150,6 +17150,14 @@ void me_hangup(void)
         pthread_mutex_unlock(&g_state_mtx);
         return;
     }
+    /* V.120 acknowledged mode uses Q.922 5.5.3 release before we tear
+     * down the SIP bearer. UI, unestablished links and a second ATH don't wait. */
+    if (g_cc_active && g_mod == ME_MOD_CLEAR && g_state == ME_DATA
+        && cc_v120_disconnect(&g_cc)) {
+        ME_LOG("[ME] V.120: disconnect requested (DISC, Q.922 5.5.3)\n");
+        pthread_mutex_unlock(&g_state_mtx);
+        return;
+    }
     /* V.110 7.1.4.1: the DTE's disconnect turns our S OFF with D = 0, and
      * the bearer goes once the far end acknowledges (7.1.4.3) or T2
      * expires -- me_v110_progress_locked() sets ME_HANGUP then.  Only from
@@ -17304,6 +17312,30 @@ static int me_v110_progress_locked(void)
         g_state = ME_HANGUP;
     }
     return connect;
+}
+
+/* Check after RX and before TX so a completed UA has already been
+ * returned to the bearer on a preceding TX callback. Checking on TX
+ * also bounds a local release when the far end sends no more media. */
+static void me_v120_release_progress_locked(void)
+{
+    switch (cc_v120_finished(&g_cc)) {
+    case CC_V120_RELEASE_LOCAL:
+        ME_LOG("[ME] V.120: DISC acknowledged\n");
+        g_hangup_cause = "Local (V.120 disconnect)";
+        break;
+    case CC_V120_RELEASE_REMOTE:
+        ME_LOG("[ME] V.120: peer DISC answered with UA\n");
+        g_hangup_cause = "Remote (V.120 disconnect)";
+        break;
+    case CC_V120_RELEASE_TIMEOUT:
+        ME_LOG("[ME] V.120: DISC unanswered after N200 retries\n");
+        g_hangup_cause = "Local (V.120 disconnect, no response)";
+        break;
+    default:
+        return;
+    }
+    g_state = ME_HANGUP;
 }
 
 /* AT+MS=CLEAR, V120 or V110: straight to data on the DS0, no V.8 (as an
@@ -24735,6 +24767,8 @@ static void me_rx_g711_impl(const uint8_t *codewords, int count)
         cc_rx(&g_cc, codewords, count);
         if (g_cc.mode == CC_V110)
             connect = me_v110_progress_locked();
+        else if (g_cc.mode == CC_V120)
+            me_v120_release_progress_locked();
         pthread_mutex_unlock(&g_state_mtx);
         if (connect > 0)
             di_on_connected(connect);
@@ -25245,6 +25279,8 @@ static int me_tx_g711_impl(uint8_t *codewords, int count)
 
     pthread_mutex_lock(&g_state_mtx);
     if (g_cc_active && g_mod == ME_MOD_CLEAR && g_state == ME_DATA) {
+        if (g_cc.mode == CC_V120)
+            me_v120_release_progress_locked();
         {
             int bms = g_cc_tx_break_ms;
 

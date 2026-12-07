@@ -1134,7 +1134,7 @@ static void test_v120_peer_busy(void)
     hdlc_tx_flags(peer, 2);
     put_frame(peer, line, 0, sizeof(line), "\x0A\x01\x73", 3); /* UA F=1 */
     cc_rx(&cc, line, sizeof(line));
-    e->src = "AB";
+    e->src = (const uint8_t *)"AB";
     e->src_len = 1;
     v120_spy_pump(&cc, spy, 2);
     check(seen[1] == 1, "first I-frame (N(S)=0) sent once");
@@ -1183,6 +1183,83 @@ static void test_v120_peer_busy(void)
     free(e);
 }
 
+static void test_v120_release(void)
+{
+    end_t *ea = calloc(1, sizeof(*ea)), *eb = calloc(1, sizeof(*eb));
+    clear_channel_t a, b;
+    hdlc_rx_state_t *ab = hdlc_rx_init(NULL, false, true, 1, ack_spy_frame, NULL);
+    hdlc_rx_state_t *ba = hdlc_rx_init(NULL, false, true, 1, ack_spy_frame, NULL);
+    hdlc_tx_state_t *peer = hdlc_tx_init(NULL, false, 2, false, NULL, NULL);
+    uint8_t line[160];
+
+    printf("V.120 release (Q.922 5.5.3 / Q.921 5.5.3):\n");
+    for (int collision = 0; collision < 2; collision++) {
+        cc_init_v120(&a, false, true, end_pull, end_push, ea);
+        cc_init_v120(&b, false, false, end_pull, end_push, eb);
+        cc_v120_set_ack(&a, true);
+        cc_v120_set_ack(&b, true);
+        ack_run(&a, &b, 10, 0, 0, 0, 0, NULL);
+        memset(ack_ctl_seen, 0, sizeof(ack_ctl_seen));
+        hdlc_rx_restart(ab);
+        hdlc_rx_restart(ba);
+        ack_spy_ba = ba;
+        ack_run(&a, &b, 2, 0, 0, 0, 0, ab); /* align spies on idle flags */
+        check(cc_v120_disconnect(&a), "established link accepts DISC request");
+        if (collision) {
+            check(cc_v120_disconnect(&b), "both sides request release");
+            ack_run(&a, &b, 10, 0, 0, 0, 0, ab);
+            check(cc_v120_finished(&a) == CC_V120_RELEASE_LOCAL
+                  && cc_v120_finished(&b) == CC_V120_RELEASE_LOCAL
+                  && ack_ctl_seen[0x53] == 2 && ack_ctl_seen[0x73] == 2,
+                  "crossed DISC commands both receive UA, then finish");
+        } else {
+            /* Drop the first UA on the line, then keep the bearer alive
+             * so the released side can answer the retransmission with DM. */
+            ack_run(&a, &b, 10, 0, 0, 0, 10, ab);
+            check(cc_v120_finished(&a) == CC_V120_RELEASE_NONE
+                  && cc_v120_finished(&b) == CC_V120_RELEASE_REMOTE
+                  && ack_ctl_seen[0x53] == 1 && ack_ctl_seen[0x73] == 1,
+                  "peer clocks out UA before release; origin waits when UA is lost");
+            ack_run(&a, &b, 80, 0, 0, 0, 0, ab);
+            check(cc_v120_finished(&a) == CC_V120_RELEASE_LOCAL
+                  && ack_ctl_seen[0x53] == 2 && ack_ctl_seen[0x1F] == 1,
+                  "T200 repeats DISC; DM with F=1 confirms release");
+        }
+        check(ack_ctl_seen[0x7F] == 0, "released link did not send a new SABME");
+        ack_spy_ba = NULL;
+        cc_release(&a);
+        cc_release(&b);
+    }
+
+    cc_init_v120(&a, false, true, end_pull, end_push, ea);
+    cc_v120_set_ack(&a, true);
+    v120_spy_pump(&a, ab, 1);
+    hdlc_tx_flags(peer, 2);
+    put_frame(peer, line, 0, sizeof(line), "\x0A\x01\x73", 3);
+    cc_rx(&a, line, sizeof(line));
+    check(cc_v120_disconnect(&a), "start release against a non-confirming peer");
+    memset(ack_ctl_seen, 0, sizeof(ack_ctl_seen));
+    ea->src = (const uint8_t *)"X";
+    ea->src_len = 1;
+    v120_spy_pump(&a, ab, 2);
+    put_frame(peer, line, 0, sizeof(line), "\x0A\x01\x63", 3); /* UA F=0 */
+    cc_rx(&a, line, sizeof(line));
+    put_frame(peer, line, 0, sizeof(line), "\x08\x01\x03\x83" "Y", 5);
+    cc_rx(&a, line, sizeof(line));
+    check(cc_v120_finished(&a) == CC_V120_RELEASE_NONE && !ea->dst_len,
+          "UA without F=1 and incoming UI data are ignored during release");
+    v120_spy_pump(&a, ab, 310);
+    check(cc_v120_finished(&a) == CC_V120_RELEASE_TIMEOUT && ack_ctl_seen[0x53] == 4
+          && !ea->src_pos && ack_ctl_seen[0x7F] == 0,
+          "unanswered DISC gets exactly three retries, then releases without sending data");
+    cc_release(&a);
+    hdlc_tx_free(peer);
+    hdlc_rx_free(ab);
+    hdlc_rx_free(ba);
+    free(ea);
+    free(eb);
+}
+
 static void v120_seq_spy(void *user, const uint8_t *pkt, int len, int ok)
 {
     unsigned *count = user;
@@ -1208,7 +1285,7 @@ static void test_v120_replay_ack(void)
     hdlc_tx_flags(peer, 2);
     put_frame(peer, line, 0, sizeof(line), "\x0A\x01\x73", 3); /* UA F=1 */
     cc_rx(&cc, line, sizeof(line));
-    e->src = "X";
+    e->src = (const uint8_t *)"X";
     e->src_len = 1;
     for (int i = 0; i <= 128; i++) {
         e->src_pos = 0;
@@ -2377,6 +2454,7 @@ int main(void)
     test_v110_sync();
     test_v120_ack();
     test_v120_peer_busy();
+    test_v120_release();
     test_v120_replay_ack();
     test_v120_rx_flow(false);
     test_v120_rx_flow(true);

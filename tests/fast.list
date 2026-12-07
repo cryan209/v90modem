@@ -916,6 +916,10 @@ sh -c './engine_pair_test --both-env ME_V90_UPSTREAM_3429=0 --expect V90 --call-
 # \B (Hayes/Courier break) through the PTY: sent by the caller, seen by the answerer's ATI11.
 ./engine_pair_test --expect CLEAR --expect-connect 64000 --both-at "AT+MS=V120" --call-after 'AT\B2' --answer-after "ATI11" --answer-expect "received 1"
 ./engine_pair_test --expect CLEAR --expect-connect 64000 --both-at "AT+MS=V120" --both-env ME_V120_ACK=1 --call-after 'AT\B2' --answer-after "ATI11" --answer-expect "received 1"
+# Q.922 5.5.3: ATH releases an established acknowledged link before SIP
+# teardown. The remote DTE alone gets NO CARRIER.
+./engine_pair_test --expect-connect 64000 --both-at AT+MS=V120 --both-env ME_V120_ACK=1 --call-after ATH --after-hold-seconds 3 --call-log 'V.120: DISC acknowledged' --answer-log 'V.120: peer DISC answered with UA' --answer-expect 'CONNECT 64000|NO CARRIER' --call-expect 'CONNECT 64000|OK' --call-absent 'NO CARRIER' --seconds 20
+./engine_pair_test --alaw --delay-frames 2 --expect-connect 64000 --both-at AT+MS=V120 --both-env ME_V120_ACK=1 --both-env ME_V120_COMPRESS=1 --answer-after ATH --after-hold-seconds 3 --answer-log 'V.120: DISC acknowledged' --call-log 'V.120: peer DISC answered with UA' --call-expect 'CONNECT 64000|NO CARRIER' --answer-expect 'CONNECT 64000|OK' --answer-absent 'NO CARRIER' --seconds 20
 ./engine_pair_test --expect CLEAR --expect-connect 9600 --both-at "AT+MS=V110,0,0,9600" --call-after 'AT\B2' --answer-after "ATI11" --answer-expect "received 1"
 ./engine_pair_test --expect CLEAR --expect-connect 64000 --both-at "AT+MS=CLEAR" --call-after 'AT\B2' --call-expect "ERROR"
 ./engine_pair_test --expect CLEAR --expect-connect 64000 --both-at "AT+MS=V120" --call-env ME_V120_ACK=1

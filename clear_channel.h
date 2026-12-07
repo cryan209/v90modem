@@ -140,8 +140,16 @@ typedef enum {
     CC_LF_UI = 0,            /* UI frames (also the fallback if SABME fails) */
     CC_LF_DOWN,              /* acknowledged mode wanted, SABME not sent yet */
     CC_LF_SETUP,             /* SABME sent, awaiting UA */
-    CC_LF_UP                 /* multiple-frame mode established */
+    CC_LF_UP,                /* multiple-frame mode established */
+    CC_LF_RELEASE,           /* local DISC pending or awaiting UA/DM */
+    CC_LF_RELEASED           /* no further data; finish sending any reply */
 } cc_lf_state_t;
+typedef enum {
+    CC_V120_RELEASE_NONE = 0,
+    CC_V120_RELEASE_LOCAL,
+    CC_V120_RELEASE_REMOTE,
+    CC_V120_RELEASE_TIMEOUT
+} cc_v120_release_t;
 #define CC_V120_TM20_OCTETS 20000u  /* 2.5 s: Q.922 App. III XID value */
 #define CC_V120_NM20 3
 #define CC_LF_K 15           /* window k; a power of two minus one fits mod 128 */
@@ -181,12 +189,14 @@ typedef struct {
     /* V.120 acknowledged mode (Q.922 mod 128) */
     bool v120_ack;
     cc_lf_state_t lf_state;
+    cc_v120_release_t lf_release;
     int lf_vs, lf_va, lf_vnew, lf_vr, lf_retries;
     bool lf_peer_busy, lf_rej_sent, lf_timer_rec, lf_enquire;
     bool lf_rx_busy, lf_pend_status;
     int lf_rx_need;              /* reserve for the frame refused while busy */
     uint64_t lf_rx_holds;
-    bool lf_pend_ack, lf_pend_ua, lf_pend_dm, lf_pend_f, lf_pend_rr_f, lf_pend_rej, lf_pend_rej_f;
+    bool lf_pend_ua, lf_pend_ua_f, lf_pend_dm, lf_pend_dm_f;
+    bool lf_pend_ack, lf_pend_rr_f, lf_pend_rej, lf_pend_rej_f;
     bool lf_t200_on;
     uint64_t lf_t200_at;
     uint8_t lf_win[16][1 + CC_V120_MAX_DATA];
@@ -308,6 +318,11 @@ void cc_send_break(clear_channel_t *cc, int ms);
  * T200 1.5 s, N200 3) instead of UI frames.  Call right after cc_init_v120().
  * A peer that refuses (DM) or never answers SABME gets UI frames. */
 void cc_v120_set_ack(clear_channel_t *cc, bool ack);
+/* Q.922 5.5.3: request DISC in established acknowledged mode; false in
+ * UI, before establishment, or if already releasing. Keep the bearer up
+ * until cc_v120_finished() reports the release and its reply has gone out. */
+bool cc_v120_disconnect(clear_channel_t *cc);
+cc_v120_release_t cc_v120_finished(const clear_channel_t *cc);
 /* V.120 4.2.2: in UI-only mode send an XID command first and hold the data
  * until the XID response (TM20 2.5 s, NM20 3; then data starts anyway, as
  * 4.2.2 allows).  An XID command is answered whether or not this is on. */

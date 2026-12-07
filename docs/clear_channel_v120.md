@@ -82,8 +82,9 @@ what is still open (V120-5, break -- since done at the framing level, see below)
   collision answers UA and waits for the peer's), I-frames carrying the same
   H octet and data as UI, RR/RNR/REJ, an RR enquiry (P=1) on T200 followed
   by go-back-N, re-establishment when N200 runs out or an N(R) is invalid,
-  DISC answered with UA. Per Q.922 §5.6.5 / Q.921 §5.6.5, RNR keeps T200
-  running even when it acknowledges the entire transmit window. An RNR
+  and acknowledged-mode release described below. Per Q.922 §5.6.5 /
+  Q.921 §5.6.5, RNR keeps T200 running even when it acknowledges the entire
+  transmit window. An RNR
   final answers the poll without releasing the hold or consuming the
   next poll's retry budget. A non-final acknowledgement cannot stop an
   outstanding enquiry. `clear_channel_test` verifies on the wire that
@@ -125,6 +126,17 @@ what is still open (V120-5, break -- since done at the framing level, see below)
   produced one hold and transferred 64 KiB byte-exact in each direction,
   in µ-law without compression and in A-law with Annex C. The wire tests
   also lose the first RNR and recover through subsequent T200 polls.
+  **Release (Q.922 §5.5.3 / Q.921 §§5.5.3–5.5.5):** `ATH` on an
+  established acknowledged link sends DISC with P=1, stops accepting user
+  data, and waits for UA or DM with F=1 before releasing the SIP bearer.
+  T200 repeats DISC up to three times; a silent peer clears after about
+  6 s of transmitted media. A peer DISC gets a UA with F matching P before
+  our engine clears the bearer. Crossed DISC commands each get a UA.
+  The harness verifies local `OK` and remote `NO CARRIER` with either
+  originator, and the wire tests cover a lost UA, a DM confirmation and
+  the retry limit. UI or unestablished links still hang up immediately.
+  This tests the link and engine, not live SIP teardown. Q.931 logical-link
+  release signalling is not part of this SIP bearer profile.
   Still not implemented: FRMR and the V.42-style "mode collision" handling
   of 4.2.3.
 - **Break (audit V120-5).** Both directions exist at the framing level:
