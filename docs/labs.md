@@ -118,7 +118,10 @@ and transmit, as `v90_engine_replay --sync` does. Where the CP worker cannot
 start, the capture still runs and that call serves the posted request
 itself, at the same frame boundary. Live calls are unchanged: no media
 callback syncs, and a native process always has the thread. The gap row now
-ends at 396320 samples in both builds.
+ends at 396320 samples in both builds. The Modem Lab's own engine
+(`web/modem-lab/wasm/browser_peer.c`) syncs the same way each frame, so a
+V.90 call in the lab now runs the strict CP receiver too; its CPt is
+recovered CRC-clean.
 
 Until 7 December 2026 the V.34 gap row differed too, and the cause was
 floating-point contraction. clang on arm64 fuses `a*b+c` into one

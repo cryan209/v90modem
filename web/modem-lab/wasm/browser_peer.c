@@ -55,7 +55,12 @@ EMSCRIPTEN_KEEPALIVE int browser_init(int mode, int calling, int startup, int ce
     return 0;
 }
 EMSCRIPTEN_KEEPALIVE int browser_step(void) {
-    me_pump_dte(); me_rx_g711(input, 160); me_tx_g711(output, 160);
+    /* No threads here: me_replay_wait_workers() runs the strict V.90 CP
+       receiver itself at these frame boundaries, as engine_pair_test's peer
+       does, instead of leaving it off (docs/labs.md). */
+    me_pump_dte();
+    me_rx_g711(input, 160); me_replay_wait_workers();
+    me_tx_g711(output, 160); me_replay_wait_workers();
     return me_get_state();
 }
 EMSCRIPTEN_KEEPALIVE uint8_t *browser_input(void) { return input; }
