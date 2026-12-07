@@ -2122,6 +2122,9 @@ static pthread_mutex_t g_v90_cp_live_mtx;
 static pthread_cond_t  g_v90_cp_live_cond;
 static pthread_t       g_v90_cp_live_thread;
 static bool            g_v90_cp_live_thread_started = false;
+/* No worker thread could start (WebAssembly): the capture still runs, and
+ * me_replay_wait_workers() serves a posted request itself between frames. */
+static bool            g_v90_cp_live_inline = false;
 /* Set by me_replay_wait_workers(): an offline --sync replay. */
 static bool            g_me_replay_sync = false;
 static bool            g_v90_cp_live_shutdown = false;
@@ -7465,7 +7468,8 @@ static void v90_cp_live_capture_append(const int16_t *samples, int count,
 {
     int available;
 
-    if (!samples || count <= 0 || !g_v90_cp_live_thread_started)
+    if (!samples || count <= 0
+        || !(g_v90_cp_live_thread_started || g_v90_cp_live_inline))
         return;
     pthread_mutex_lock(&g_v90_cp_live_mtx);
     if (!training && !g_v90_cp_live_reneg) {
@@ -9831,10 +9835,14 @@ static void v90_live_cp_bit(void *user_data, int bit)
     }
 }
 
-static void *v90_cp_live_worker(void *user_data)
+/* One posted request: snapshot the capture, run the strict batch CP search
+ * on it and act on the result.  Called with no lock held, by the worker
+ * thread, or between frames by me_replay_wait_workers() when there is no
+ * thread (g_v90_cp_live_inline: WebAssembly).  Returns at once if nothing is
+ * posted. */
+static void v90_cp_live_process_request(void)
 {
-    (void)user_data;
-    for (;;) {
+    {
         int16_t *snapshot;
         int sample_count;
         int phase4_hint;
@@ -9850,11 +9858,9 @@ static void *v90_cp_live_worker(void *user_data)
         bool accepted = false;
 
         pthread_mutex_lock(&g_v90_cp_live_mtx);
-        while (!g_v90_cp_live_pending && !g_v90_cp_live_shutdown)
-            pthread_cond_wait(&g_v90_cp_live_cond, &g_v90_cp_live_mtx);
-        if (g_v90_cp_live_shutdown) {
+        if (!g_v90_cp_live_pending || g_v90_cp_live_shutdown) {
             pthread_mutex_unlock(&g_v90_cp_live_mtx);
-            break;
+            return;
         }
         sample_count = g_v90_cp_live_sample_count;
         phase4_hint = g_v90_cp_live_phase4_hint;
@@ -10104,6 +10110,22 @@ static void *v90_cp_live_worker(void *user_data)
         }
         pthread_mutex_unlock(&g_v90_cp_live_mtx);
     }
+}
+
+static void *v90_cp_live_worker(void *user_data)
+{
+    (void)user_data;
+    for (;;) {
+        pthread_mutex_lock(&g_v90_cp_live_mtx);
+        while (!g_v90_cp_live_pending && !g_v90_cp_live_shutdown)
+            pthread_cond_wait(&g_v90_cp_live_cond, &g_v90_cp_live_mtx);
+        if (g_v90_cp_live_shutdown) {
+            pthread_mutex_unlock(&g_v90_cp_live_mtx);
+            break;
+        }
+        pthread_mutex_unlock(&g_v90_cp_live_mtx);
+        v90_cp_live_process_request();
+    }
     return NULL;
 }
 
@@ -10121,8 +10143,13 @@ static void v90_cp_live_worker_start(void)
                        NULL) == 0) {
         g_v90_cp_live_thread_started = true;
     } else {
+        /* Without a thread the strict batch CP receiver used to be off
+           altogether.  A caller that syncs between frames
+           (me_replay_wait_workers()) now runs it there instead. */
+        g_v90_cp_live_inline = true;
         fprintf(stderr,
-                "[ME] WARNING: unable to start strict V.90 CP worker\n");
+                "[ME] WARNING: unable to start strict V.90 CP worker; "
+                "serving it between frames when synced\n");
     }
 }
 
@@ -10136,6 +10163,7 @@ static void v90_cp_live_worker_stop(void)
         pthread_join(g_v90_cp_live_thread, NULL);
         g_v90_cp_live_thread_started = false;
     }
+    g_v90_cp_live_inline = false;
     pthread_cond_destroy(&g_v90_cp_live_cond);
     pthread_mutex_destroy(&g_v90_cp_live_mtx);
 }
@@ -11254,7 +11282,7 @@ static void cleanup_v34_v90_training_locked(void)
     g_v34_fallback_to_v22bis_pending = false;
     g_v34_fallback_status = 0;
     v90_dil_capture_reset();
-    if (g_v90_cp_live_thread_started)
+    if (g_v90_cp_live_thread_started || g_v90_cp_live_inline)
         v90_cp_live_capture_reset_locked();
     g_notch.active = false;
     g_last_rx_stage = 0;
@@ -11765,7 +11793,7 @@ static bool restart_v90_phase2_locked(const char *reason)
     /* A Phase-4 retrain arrives with the strict batch CP receiver armed and
        mid-capture; its Phase-4 hint and counters belong to the failed
        attempt. */
-    if (g_v90_cp_live_thread_started)
+    if (g_v90_cp_live_thread_started || g_v90_cp_live_inline)
         v90_cp_live_capture_reset_locked();
 
     /* v34_restart preserves the selected V.90 mode, but reapply the mode and
@@ -18199,6 +18227,8 @@ void me_replay_wait_workers(void)
     for (;;) {
         bool busy = false;
 
+        if (g_v90_cp_live_inline)
+            v90_cp_live_process_request();
         if (g_v90_cp_live_thread_started) {
             pthread_mutex_lock(&g_v90_cp_live_mtx);
             if (g_v90_cp_live_pending)

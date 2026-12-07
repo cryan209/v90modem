@@ -99,23 +99,26 @@ same step.
 
 **Agreement with native** (7 December 2026, arm64 Mac): 238/238 pass in
 Node and in the browser. Comparing every row's CONNECT, timing and
-`closed loop:` lines with native, 237/238 are identical. The exception is
-the V.90 `--gap-ms 140 --gap-insert --hold-seconds 30` row with
-`ME_V90_UPSTREAM_3429=0`. It passes and CONNECTs at the same rate and time,
-but ends at 398720 samples against native's 397600. Native gives the same
-count every run, even nine at once. Rebuilt after 783e5507 (the V.34 Phase 4
-TRN derotation), the result is unchanged: 238/238 pass and 237/238 agree.
-In that pass one native run of the V.90 3429-baud upstream row ended at
-127680 samples. The next 17 native runs, 14 of them at once, all ended at
-WASM's 128800. That one is not arithmetic. The
-strict V.90 CP receiver runs on a worker thread (`v90_cp_live_worker` in
-modem_engine.c), and WASM has no threads. When the thread does not start,
-`v90_cp_live_capture_append()` returns at once, so the browser build never
-runs that decoder at all. A native peer with only that `pthread_create`
-disabled ends at WASM's 398720; with only the Ja scan worker disabled it
-stays at 397600. The native suite does not call `me_replay_wait_workers()`,
-so its CP worker also races the media loop. That is the likely source of the
-one-off native 127680 below.
+`closed loop:` lines with native, 238/238 are identical.
+
+The last row to differ was the V.90 `--gap-ms 140 --gap-insert
+--hold-seconds 30` row with `ME_V90_UPSTREAM_3429=0`: WASM ended at 398720
+samples against native's 397600. That was not arithmetic. The strict V.90
+CP receiver runs on a worker thread (`v90_cp_live_worker` in modem_engine.c),
+and WASM has no threads. When the thread did not start,
+`v90_cp_live_capture_append()` returned at once, so the browser build never
+ran that decoder at all. A native peer with only that `pthread_create`
+disabled ended at WASM's 398720; with only the Ja scan worker disabled it
+stayed at 397600. The native peer also never synced the worker, so it raced
+the media loop. One native run of the V.90 3429-baud upstream row ended at
+127680 samples where 17 others ended at 128800.
+
+Now `v90_engine_peer` calls `me_replay_wait_workers()` after each receive
+and transmit, as `v90_engine_replay --sync` does. Where the CP worker cannot
+start, the capture still runs and that call serves the posted request
+itself, at the same frame boundary. Live calls are unchanged: no media
+callback syncs, and a native process always has the thread. The gap row now
+ends at 396320 samples in both builds.
 
 Until 7 December 2026 the V.34 gap row differed too, and the cause was
 floating-point contraction. clang on arm64 fuses `a*b+c` into one
@@ -137,8 +140,9 @@ row fails on 1 seed of 32 in either build (seed 17 with FMA, seed 1 without).
 The 2743-baud 26400 pick is a coin flip in both builds, made each way on only
 1-2 of seeds 1-8, at 48, 50 and 52 dB alike. Before 1 KB was imposed on the
 engine-to-DTE side as well, five payload-heavy rows also differed, which
-is how the PTY depth was found. Speed is about half native: 836 against
-414 row-seconds.
+is how the PTY depth was found. The browser build now runs the strict CP
+decoder too, so a full Node run takes about 200 s with 6 workers (136 s
+before).
 
 ## V.90 DIL Lab
 

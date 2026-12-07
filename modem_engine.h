@@ -195,9 +195,11 @@ void me_flush_diagnostic_captures(void);
 void me_flush_g711_taps(void);
 /* Mark this --lines worker's line busy/idle in ME_LINE_BUSY_DIR (if set). */
 void me_line_busy_mark(int line, bool busy);
-/* Offline replays only: block until the V.90 CP and Ja worker threads have
- * nothing posted or running, so their results land at the same media frame
- * on every run (v90_engine_replay --sync). */
+/* Offline runs only (v90_engine_replay --sync, v90_engine_peer): block until
+ * the V.90 CP and Ja worker threads have nothing posted or running, so their
+ * results land at the same media frame on every run.  Where the CP worker
+ * could not start (WebAssembly) it serves the posted request itself.  Never
+ * from a live media callback. */
 void me_replay_wait_workers(void);
 /* Offline replays only: cancel the echo of the RECORDED transmit tap
  * (live-tx.g711, one codeword per transmit octet from call start) instead of

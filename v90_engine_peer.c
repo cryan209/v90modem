@@ -98,6 +98,11 @@ int peer_frame(int n, const uint8_t *rx, const int16_t *rx8_in, const int16_t *r
   for(int i=0;i<n;i++)rx8[i]=law==ME_LAW_ALAW ? alaw_to_linear(rx[i]) : ulaw_to_linear(rx[i]);
   me_rx_audio(rx8,n);
  } else me_rx_g711(rx,n);
+ /* The V.90 CP and Ja workers' results land at a fixed frame boundary, as
+    in v90_engine_replay --sync, so a run is repeatable and the WebAssembly
+    build (no threads: the work is done right here) runs the same receiver
+    at the same point. */
+ me_replay_wait_workers();
  /* Diagnostic source injection through the normal byte ring. This does
   * not synthesize CONNECT or lift any protocol qualification gate. */
  if(source_path && count>=source_at && source_pos<source_len){
@@ -119,6 +124,7 @@ int peer_frame(int n, const uint8_t *rx, const int16_t *rx8_in, const int16_t *r
    (void)me_tx_g711(tx,n); /* diagnostic writers drain at shutdown */
   }
  }
+ me_replay_wait_workers();
  count+=n;
  /* Offline control only: batch barriers keep even cheap, unpaced simulated
     bearers lossless without reinstating a disk wait after every frame.
