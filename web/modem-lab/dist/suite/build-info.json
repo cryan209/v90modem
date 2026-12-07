@@ -239,7 +239,7 @@
     "spandsp-master/src/v29tx.c": "97ce8ecd3fc059a7a8ce01cdfc81c609501bc8b3758031555310cda933295c89",
     "spandsp-master/src/v32bis.c": "a84197cf5fb19f87d0a30c2b4a9f85016015909c3e6add17d06be11aa6cf45ae",
     "spandsp-master/src/v34_logging.c": "8c5d88bb02586601cea5598e758bb984846bbc5b8aae00c8d5f6f57cee56d869",
-    "spandsp-master/src/v34rx.c": "c357bd51cba6b99fd3ae212d1724ed4eceae180ae699096face6b89275301ab2",
+    "spandsp-master/src/v34rx.c": "c5cfa4b565d0e031a155984db9270258917345ae2445ae76ab79021ccb7f8b4b",
     "spandsp-master/src/v34rx_data.c": "d96e711760f59d503c18e50d952a2e41457acbbfb226be86b6f51f91acb0418e",
     "spandsp-master/src/v34rx_phase3.c": "276b10309d3d0fd2b43a3b584bad491e35a8c6ecd85029045dc18f84389f07f2",
     "spandsp-master/src/v34rx_phase4_trn.c": "c794fec7d62ae38ceaa7d745d2bd1cc16a66b4f7fa3eff78d97d1ee54cefe344",
@@ -256,5 +256,5 @@
     "fdm_bank.c": "87c1c0ae205bf998f72ff3908a09d51bcadbac6ae4107b27f887fbdf4fc109c0",
     "web/modem-lab/suite/suite_driver.c": "b86972e55eb1ba04b5ca9362cbfb8adc06c9b8028401b156188f607b5112e0f1"
   },
-  "headers_sha256": "ccd0e9da10da8f66b3196a9ef51f482d07465ab5deff6c4d68cf07a5f987fba7"
+  "headers_sha256": "d7732ae9c727a0c2d940bb7842fa312669c90ba37263b9cc2a0805af89027750"
 }

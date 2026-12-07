@@ -103,7 +103,11 @@ Node and in the browser. Comparing every row's CONNECT, timing and
 the V.90 `--gap-ms 140 --gap-insert --hold-seconds 30` row with
 `ME_V90_UPSTREAM_3429=0`. It passes and CONNECTs at the same rate and time,
 but ends at 398720 samples against native's 397600. Native gives the same
-count every run, even nine at once. The likely cause of that one is
+count every run, even nine at once. Rebuilt after 783e5507 (the V.34 Phase 4
+TRN derotation), the result is unchanged: 238/238 pass and 237/238 agree.
+In that pass one native run of the V.90 3429-baud upstream row ended at
+127680 samples. The next 17 native runs, 14 of them at once, all ended at
+WASM's 128800. The likely cause of that one is
 libm (musl in WASM against Apple's), but it is not yet shown.
 
 Until 7 December 2026 the V.34 gap row differed too, and the cause was
