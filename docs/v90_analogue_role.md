@@ -1710,16 +1710,33 @@ V.34 data.
 
 Still open, all found on the noisy runs:
 
-- **Our L1/L2 probe reads INFO1d as noise on a retrain.** At 11 dB the
-  analogue's retrain probe measured noise 21876 against tone gains near 5200
-  (SNR −12 dB at every symbol rate). So `prepare_info1a()` found no pair, and
-  the requested V.34 went out as Table 10. Per-block dumps showed the last two
-  L2 blocks at 1200 Hz reading 95866 and 591251, against about 8000 in the
-  other empty bins. That is the digital modem's INFO1d (1200 Hz DPSK) arriving
-  before the analysis stopped. Neither "L2 ended" (1200 Hz against half the
-  mean occupied tone) nor the empty-bin skip (mean of 900/1200/1800 Hz above
-  4x L1's) caught it. The probe also feeds every V.34 INFO1a and every
-  INFO1c/INFO1d, so it is not changed here.
+- **Fixed, same day: our L1/L2 probe read INFO1d as noise on a retrain.** At
+  11 dB the analogue's retrain probe measured noise 21876 against tone gains
+  near 5200 (SNR −12 dB at every symbol rate), so `prepare_info1a()` found no
+  pair and a requested V.34 went out as Table 10. The last two L2 blocks read
+  95866 and 591251 in the 1200 Hz bin, against about 8000 in the other empty
+  bins: the digital modem's INFO1d (1200 Hz DPSK) had arrived before the
+  analysis stopped. `perform_l1_l2_analysis()` has a guard for exactly this
+  (skip a block whose empty bins sit 12 dB above L1's, end L2 when the 1200 Hz
+  bin rises), but it ran only for the plain V.34 answer modem. The V.90
+  analogue modem holds the same place (silence or Tone A at 2400 Hz while it
+  receives the probe, then INFO1d on 1200 Hz, §9.2.2.1.8), so the guard now
+  covers it.
+
+  Turned on as it was, the guard ended L2 after 0 blocks on this line ("1200
+  Hz at 1.67 of the probe tones"). Its end test compared the 1200 Hz bin only
+  with the probe tones, and at this noise an empty bin is already that large.
+  The end test now also requires the bin to stand 12 dB (4x) above L1's
+  empty-bin median, the same floor the skip test uses. INFO1d's onset read
+  12-74x that median and noise blocks at most 3x. This applies to the plain
+  V.34 answerer too, and a noisy line no longer ends its L2 on noise.
+
+  After the fix, the same retrain skips block 19 ("12.7 dB above L1's"), ends
+  L2 after 11 blocks and reads noise 9238. The next retrain's Table 11 INFO1a
+  is built from a real measurement (3200/3200, projected 24000). One retrain
+  at 11 dB still grades every rate unusable at −4.4 dB. That is the probe's
+  own score (the weakest tone in the band against per-bin noise), not
+  contamination, and it falls back to Table 10 as before.
 - **V.34 data with no error control at 13 dB.** At 10 dB the digital side
   entered V.90 data alone at 16.7 s: it decoded our B1, but its B1d never
   decoded here. Its V.42 detection then found no peer and it settled on V.14,

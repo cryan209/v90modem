@@ -133,7 +133,7 @@
     "spandsp-master/src/v29rx.c": "2dc9988a98e0484e95d7fb50f2b1fadadce36c8f3a961a14100964559919af02",
     "spandsp-master/src/v29tx.c": "97ce8ecd3fc059a7a8ce01cdfc81c609501bc8b3758031555310cda933295c89",
     "spandsp-master/src/v32bis.c": "a84197cf5fb19f87d0a30c2b4a9f85016015909c3e6add17d06be11aa6cf45ae",
-    "spandsp-master/src/v34rx.c": "13f3836d4022d314f94d75f206cdc904f05548b7e35711f75fe74cfa27d4811d",
+    "spandsp-master/src/v34rx.c": "4a11a5d548864410fc8d11dbaf2b17bd63a69f5ff78f8e3d2a9f418204b5c8d8",
     "spandsp-master/src/v34rx_data.c": "d96e711760f59d503c18e50d952a2e41457acbbfb226be86b6f51f91acb0418e",
     "spandsp-master/src/v34rx_phase3.c": "276b10309d3d0fd2b43a3b584bad491e35a8c6ecd85029045dc18f84389f07f2",
     "spandsp-master/src/v34rx_phase4_trn.c": "c794fec7d62ae38ceaa7d745d2bd1cc16a66b4f7fa3eff78d97d1ee54cefe344",
@@ -147,5 +147,5 @@
     "web/modem-lab/wasm/browser_peer.c": "7eb5faf1f188cb110299903cbaaea7d2462b500d002d0ee999bdf37fd57923ad",
     "web/modem-lab/wasm/line_model.c": "d195b8fa94ea2853d12768443a1fd6e8d935895849f568ee286b6763dfdf2958"
   },
-  "headers_sha256": "62c2e38e1c103a3fb714dd61f8a1909185a3229d7e3f0de8e967debd9c4b7442"
+  "headers_sha256": "dd47779a938fd8722fc0d3c1bb7ed64d7dedca271136714272050f1c774c6394"
 }

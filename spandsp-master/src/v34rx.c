@@ -8299,12 +8299,22 @@ static int perform_l1_l2_analysis(v34_rx_state_t *s)
 
     slow_dft(s->dft_buffer, LINE_PROBE_SAMPLES);
     phase_1050 = atan2f(s->dft_buffer[21].im, s->dft_buffer[21].re);
-    if (!s->calling_party  &&  !s->v90_mode)
+    if ((!s->calling_party  &&  !s->v90_mode)  ||  (s->calling_party  &&  s->v90_mode))
     {
-        /* The V.34 answer modem only: it transmits nothing at 900, 1200 or
-           1800 Hz while it receives the call modem's probe (silence or Tone A,
-           11.2.1.2.6-8).  The call modem transmits Tone B (1200 Hz) through
-           the answer modem's L2 (11.2.1.1.5), and its own echo fills the bin.
+        /* The V.34 answer modem, and the V.90 analogue modem, which holds the
+           same place in Phase 2: it transmits nothing at 900, 1200 or 1800 Hz
+           while it receives the probe (silence or Tone A at 2400 Hz, V.34
+           11.2.1.2.6-8, V.90 9.2.2.1.8), and the far end's next signal is
+           INFO1c/INFO1d on the 1200 Hz CC carrier.  The call modem transmits
+           Tone B (1200 Hz) through the answer modem's L2 (11.2.1.1.5), and its
+           own echo fills the bin.
+
+           V.90 analogue role, measured at --loop-noise-to-call 11 on a 9.5.2
+           retrain: with this guard off, the last two L2 blocks carried
+           INFO1d's onset (1200 Hz bin 95866 and 591251 against ~8000 in the
+           other empty bins), the noise estimate read 21876 against tone gains
+           near 5200, every symbol rate came out unusable (-12 dB), and a
+           requested Table 11 INFO1a fell back to Table 10.
 
            Each block's empty bins (900, 1200, 1800 Hz) are compared with the
            median of the L1 blocks'.  A block more than 12 dB above that is
@@ -8392,7 +8402,15 @@ static int perform_l1_l2_analysis(v34_rx_state_t *s)
             /*endfor*/
             empty_1200 = sqrtf(s->dft_buffer[24].re*s->dft_buffer[24].re
                              + s->dft_buffer[24].im*s->dft_buffer[24].im);
-            if (n_occupied > 0  &&  empty_1200 > 0.5f*occupied/n_occupied)
+            /* The 1200 Hz bin must also stand 12 dB above L1's empty-bin
+               median.  On a noisy line an empty bin is already near a probe
+               tone, and the ratio test alone ended L2 on noise: V.90
+               analogue retrain at --loop-noise-to-call 11, "L2 ended after
+               0 blocks (1200 Hz at 1.67 of the probe tones)", no L2 measured,
+               every symbol rate unusable.  INFO1d's onset read 12-74x that
+               median; noise blocks at most 3x. */
+            if (n_occupied > 0  &&  empty_1200 > 0.5f*occupied/n_occupied
+                &&  (s->l1_l2_empty_floor <= 0.0f  ||  empty_1200 > 4.0f*s->l1_l2_empty_floor))
             {
                 s->l1_l2_probe_ended = 1;
                 V34_RX_LOG(s->logging, SPAN_LOG_FLOW,
