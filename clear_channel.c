@@ -438,11 +438,15 @@ static bool lf_ack_upto(clear_channel_t *cc, int nr)
         return false;                       /* invalid N(R) */
     if (acked) {
         cc->lf_va = nr;
-        cc->lf_retries = 0;
-        if (cc->lf_va == cc->lf_vnew)
-            cc->lf_t200_on = false;
-        else
-            lf_t200_start(cc);
+        /* An acknowledgement without F=1 does not answer an enquiry.
+         * While polling, leave its timer and retry count alone. */
+        if (!cc->lf_timer_rec) {
+            cc->lf_retries = 0;
+            if (cc->lf_va == cc->lf_vnew && !cc->lf_peer_busy)
+                cc->lf_t200_on = false;
+            else
+                lf_t200_start(cc);
+        }
     }
     return true;
 }
@@ -644,6 +648,7 @@ static void lf_rx(clear_channel_t *cc, const uint8_t *pkt, int len)
             cc->lf_resets++;
             return;
         }
+        bool was_busy = cc->lf_peer_busy;
         switch (ctl & 0x0C) {
         case 0x00: cc->lf_peer_busy = false; break;   /* RR */
         case 0x04: cc->lf_peer_busy = true;  break;   /* RNR */
@@ -654,11 +659,22 @@ static void lf_rx(clear_channel_t *cc, const uint8_t *pkt, int len)
             cc->lf_pend_rr_f = true;
         if (!cmd && pf && cc->lf_timer_rec) {      /* answer to our enquiry */
             cc->lf_timer_rec = false;
-            if (cc->lf_va != cc->lf_vnew) {
-                cc->lf_vs = cc->lf_va;             /* nothing heard: resend */
+            cc->lf_enquire = false;
+            cc->lf_retries = 0;
+            cc->lf_vs = cc->lf_va;
+            if (cc->lf_va != cc->lf_vnew)
                 cc->lf_rewinds++;
+            if (cc->lf_peer_busy || cc->lf_va != cc->lf_vnew)
                 lf_t200_start(cc);
-            }
+            else
+                cc->lf_t200_on = false;
+        } else if (!cc->lf_timer_rec) {
+            /* Q.922 5.6.5 (Q.921 5.6.5): poll a busy receiver even
+             * if its RNR acknowledged the entire transmit window. */
+            if (cc->lf_peer_busy)
+                lf_t200_start(cc);
+            else if (was_busy && cc->lf_va == cc->lf_vnew)
+                cc->lf_t200_on = false;
         }
         return;
     }

@@ -1090,6 +1090,99 @@ static void test_v120_rx_variants(void)
     free(e);
 }
 
+/* Q.922 5.6.5 / Q.921 5.6.5: poll a busy peer even after its RNR
+ * acknowledged all outstanding data. Simulate a peer on the wire, not a
+ * second copy of our acknowledged-mode state machine. */
+static void v120_busy_spy(void *user, const uint8_t *pkt, int len, int ok)
+{
+    unsigned *seen = user;
+
+    if (!ok || len < 4)
+        return;
+    if (pkt[0] == 0x08 && pkt[1] == 0x01 && pkt[2] == 0x01 && pkt[3] == 1)
+        seen[0]++;  /* RR command with P=1 */
+    if (len == 6 && !memcmp(pkt, "\x08\x01\x00\x00\x83" "A", 6))
+        seen[1]++;
+    if (len == 6 && !memcmp(pkt, "\x08\x01\x02\x00\x83" "B", 6))
+        seen[2]++;
+}
+
+static void v120_busy_pump(clear_channel_t *cc, hdlc_rx_state_t *spy, int blocks)
+{
+    uint8_t out[160];
+
+    for (int t = 0; t < blocks; t++) {
+        cc_tx(cc, out, sizeof(out));
+        for (int i = 0; i < (int)sizeof(out); i++)
+            hdlc_rx_put_byte(spy, out[i]);
+    }
+}
+
+static void test_v120_peer_busy(void)
+{
+    end_t *e = calloc(1, sizeof(*e));
+    clear_channel_t cc;
+    unsigned seen[3] = {0};
+    hdlc_tx_state_t *peer = hdlc_tx_init(NULL, false, 2, false, NULL, NULL);
+    hdlc_rx_state_t *spy = hdlc_rx_init(NULL, false, true, 1, v120_busy_spy, seen);
+    uint8_t line[160];
+
+    printf("V.120 acknowledged peer busy (Q.922 5.6.5):\n");
+    cc_init_v120(&cc, false, true, end_pull, end_push, e);
+    cc_v120_set_ack(&cc, true);
+    v120_busy_pump(&cc, spy, 1);       /* SABME */
+    hdlc_tx_flags(peer, 2);
+    put_frame(peer, line, 0, sizeof(line), "\x0A\x01\x73", 3); /* UA F=1 */
+    cc_rx(&cc, line, sizeof(line));
+    e->src = "AB";
+    e->src_len = 1;
+    v120_busy_pump(&cc, spy, 2);
+    check(seen[1] == 1, "first I-frame (N(S)=0) sent once");
+
+    put_frame(peer, line, 0, sizeof(line), "\x0A\x01\x05\x02", 4); /* RNR N(R)=1 */
+    cc_rx(&cc, line, sizeof(line));
+    e->src_len = 2;
+    check(cc.lf_peer_busy && cc.lf_va == cc.lf_vnew, "RNR acknowledged the whole window");
+    for (int enquiry = 0; enquiry < 5; enquiry++) {
+        v120_busy_pump(&cc, spy, 76); /* T200 (1.5 s), then clock out the poll */
+        if (seen[0] != (unsigned)enquiry + 1) {
+            check(false, "each T200 expiry polls the busy peer with RR P=1");
+            break;
+        }
+        /* No unsolicited RR: the peer answers each enquiry, first busy,
+         * then ready. More than N200 answers must not cause a reset. */
+        put_frame(peer, line, 0, sizeof(line),
+                  enquiry == 4 ? "\x0A\x01\x01\x03" : "\x0A\x01\x05\x03", 4);
+        cc_rx(&cc, line, sizeof(line));
+        if (enquiry < 4)
+            check(cc.lf_peer_busy && !cc.lf_timer_rec && e->src_pos == 1,
+                  "RNR F=1 completes enquiry but still holds user data");
+    }
+    v120_busy_pump(&cc, spy, 2);
+    check(seen[0] == 5 && seen[1] == 1 && seen[2] == 1 && cc.lf_resets == 0,
+          "RR F=1 resumes with the next I-frame, no replay or link reset");
+
+    /* B is outstanding when the next enquiry starts. A non-final RR can
+     * acknowledge B, but must not stop the timer for the missing final. */
+    put_frame(peer, line, 0, sizeof(line), "\x0A\x01\x05\x02", 4);
+    cc_rx(&cc, line, sizeof(line));
+    v120_busy_pump(&cc, spy, 76);
+    put_frame(peer, line, 0, sizeof(line), "\x0A\x01\x01\x04", 4); /* RR N(R)=2 F=0 */
+    cc_rx(&cc, line, sizeof(line));
+    check(cc.lf_va == 2 && cc.lf_timer_rec, "non-final RR acknowledges data but not the enquiry");
+    v120_busy_pump(&cc, spy, 76);
+    check(seen[0] == 7 && seen[2] == 1, "T200 retries the unanswered poll, not the acknowledged I-frame");
+    put_frame(peer, line, 0, sizeof(line), "\x0A\x01\x01\x05", 4); /* RR N(R)=2 F=1 */
+    cc_rx(&cc, line, sizeof(line));
+    v120_busy_pump(&cc, spy, 76);
+    check(seen[0] == 7 && !cc.lf_timer_rec && !cc.lf_t200_on && cc.lf_resets == 0,
+          "final RR stops polling when the peer is ready and the window is empty");
+    hdlc_tx_free(peer);
+    hdlc_rx_free(spy);
+    cc_release(&cc);
+    free(e);
+}
+
 /* 3.2.4.1: a CS with RR = 0 stops our user data; RR = 1 resumes it. */
 static int rr_frames, rr_data;
 
@@ -2149,6 +2242,7 @@ int main(void)
     test_v110_flow();
     test_v110_sync();
     test_v120_ack();
+    test_v120_peer_busy();
     test_break();
     test_v120_verify();
     test_v120_compress();

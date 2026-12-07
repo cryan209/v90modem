@@ -82,7 +82,14 @@ what is still open (V120-5, break -- since done at the framing level, see below)
   collision answers UA and waits for the peer's), I-frames carrying the same
   H octet and data as UI, RR/RNR/REJ, an RR enquiry (P=1) on T200 followed
   by go-back-N, re-establishment when N200 runs out or an N(R) is invalid,
-  DISC answered with UA. **Policy, not in the Recommendation:** a caller
+  DISC answered with UA. Per Q.922 §5.6.5 / Q.921 §5.6.5, RNR keeps T200
+  running even when it acknowledges the entire transmit window. An RNR
+  final answers the poll without releasing the hold or consuming the
+  next poll's retry budget. A non-final acknowledgement cannot stop an
+  outstanding enquiry. `clear_channel_test` verifies on the wire that
+  transmission resumes after four busy replies and a ready reply, with
+  no duplicate I-frame or link reset.
+  **Policy, not in the Recommendation:** a caller
   whose SABME is answered DM (an UI-only peer, as this one is by default) or
   not at all (N200 SABMEs, ~6 s) falls back to UI frames, so mixed pairs
   work and nothing is lost; the cost against a silent peer is that delay.
