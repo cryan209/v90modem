@@ -71,7 +71,9 @@
  * path's packetisation and playout do; the bare pair has almost none.
  *
  * --loop-noise-db X adds the browser lab's analogue-loop noise (-X dBm0
- * Gaussian, requantised to G.711) to both directions of a byte-exact line.
+ * Gaussian, requantised to G.711) to both directions of a byte-exact line;
+ * --loop-noise-to-call X / --loop-noise-to-answer X to one direction only, as
+ * the lab's Terminals line does for a single analogue loop.
  *
  * --hold-seconds N keeps the call in data mode N seconds longer after the
  * payload, before any --X-after command.
@@ -198,7 +200,7 @@ static int fdm_open(int alaw, int slot, int fs, int taps, int bank_slots,
    2500 x 10^(-X/20) added to each direction's expanded G.711 and requantised,
    as the codec at each end of an analogue loop does.  Same generator (an LCG,
    twelve uniforms), seeded per direction. */
-static double g_loop_noise_rms;
+static double g_loop_noise_rms[2];   /* [k]: noise into side k */
 static uint32_t g_loop_state[2] = { 1234u ^ 0x1b873593u, 1234u ^ 0x5bd1e995u };
 
 static double loop_gaussian(int k)
@@ -218,10 +220,10 @@ static size_t bearer(int k, const uint8_t *from, uint8_t *to)
     float x[2*FRAME + 4];
     int nw, n;
 
-    if (!g_fdm.on && g_loop_noise_rms > 0.0) {
+    if (!g_fdm.on && g_loop_noise_rms[k] > 0.0) {
         for (int i = 0; i < FRAME; i++) {
             double v = (g_fdm.alaw ? alaw_to_linear(from[i]) : ulaw_to_linear(from[i]))
-                     + g_loop_noise_rms*loop_gaussian(k);
+                     + g_loop_noise_rms[k]*loop_gaussian(k);
             int16_t q = (int16_t) (v > 32767.0 ? 32767 : v < -32768.0 ? -32768 : lrint(v));
 
             to[i] = g_fdm.alaw ? linear_to_alaw(q) : linear_to_ulaw(q);
@@ -620,8 +622,16 @@ int main(int argc, char **argv)
             if (strcmp(argv[i], "--delay-to-call"))
                 g_delay_frames[1] = n;
             i++;
-        } else if (!strcmp(argv[i], "--loop-noise-db") && i + 1 < argc) {
-            g_loop_noise_rms = 2500.0*pow(10.0, -atof(argv[++i])/20.0);
+        } else if ((!strcmp(argv[i], "--loop-noise-db")
+                    || !strcmp(argv[i], "--loop-noise-to-call")
+                    || !strcmp(argv[i], "--loop-noise-to-answer")) && i + 1 < argc) {
+            double rms = 2500.0*pow(10.0, -atof(argv[i + 1])/20.0);
+
+            if (strcmp(argv[i], "--loop-noise-to-answer"))
+                g_loop_noise_rms[0] = rms;
+            if (strcmp(argv[i], "--loop-noise-to-call"))
+                g_loop_noise_rms[1] = rms;
+            i++;
         } else if (!strcmp(argv[i], "--payload-first")) {
             payload_first = 1;
         } else if (!strcmp(argv[i], "--gap-ms") && i + 1 < argc) {

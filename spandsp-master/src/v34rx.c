@@ -6179,8 +6179,20 @@ static void put_info_bit(v34_rx_state_t *s, int bit, int time_offset)
            receiver existed (34 of 240 engine_pair lines, 2026-11-28).  Tone A
            is all zeros on the INFO demodulator; count them only outside a
            frame (an INFO0a may carry 20 zero bits of its own) and only on a
-           real carrier.  Plain duplex call modem only: V.90 has its own. */
-        if (s->calling_party  &&  s->duplex  &&  !s->v90_mode  &&  !s->info0_received)
+           real carrier.
+           The V.90 analogue modem has the same rule, 9.2.2.2.1: "If ... the
+           analogue modem detects Tone B before correctly receiving INFO0d
+           ... the analogue modem shall repeatedly send INFO0a" (the digital
+           modem then repeats INFO0d, 9.2.1.2.1).  It used to be excluded, and
+           only a CRC-failed frame (INFO0_BAD) could trigger the repeat; an
+           INFO0d whose sync word was missed altogether left the analogue
+           modem in Tone A for the 60 s training timeout and a V.22bis call.
+           That is every originated V.90 call on a loop noisier than about
+           -44 dBm0, where me_v90_prepare_info0a_preroll() finds no quiet
+           post-JM gap and this receiver starts after INFO0d's sync (Modem
+           Lab Terminals at -41 and -36 dBm0, 2026-12-07: CONNECT 2400 at
+           69 s; now 31200/56000 at 17 s). */
+        if (s->calling_party  &&  s->duplex  &&  !s->info0_received)
         {
             if (bit  ||  s->bit_count > 0  ||  !s->signal_present  ||  !tone_a_carrier_present(s))
             {
@@ -6189,7 +6201,8 @@ static void put_info_bit(v34_rx_state_t *s, int bit, int time_offset)
             else if (++s->tone_a_pre_info0_run >= 20)
             {
                 V34_RX_LOG(s->logging, SPAN_LOG_FLOW,
-                         "Rx - Tone A before INFO0a (11.2.2.1.1)\n");
+                         s->v90_mode  ?  "Rx - Tone B before INFO0d (V.90 9.2.2.2.1)\n"
+                                      :  "Rx - Tone A before INFO0a (11.2.2.1.1)\n");
                 s->tone_a_pre_info0_run = 0;
                 if (s->received_event == V34_EVENT_NONE
                     ||  s->received_event == V34_EVENT_INFO0_BAD)

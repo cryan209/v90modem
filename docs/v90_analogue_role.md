@@ -1491,3 +1491,64 @@ analogue modem conditions its receiver for Tone B and proceeds per
 repeated reversal is accepted. A real analogue modem that follows
 §9.2.2.2.2 recovers the same way; the digital side's 120 ms check still
 costs it those 2 s. `tests/fast.list` covers 1 and 4 drops.
+
+## INFO0d missed outright on a noisy loop: §9.2.2.2.1's Tone B rule, 7 December 2026
+
+On the Modem Lab Terminals line, a V.90 call whose analogue caller sat on a
+loop at −41 or −36 dBm0 noise (`noiseDb` 25 or 20) reached data mode after
+69 s, at `CONNECT 2400` both ways, while the same call at −46 dBm0 connected
+31200/56000 in 17 s. `engine_pair_test --loop-noise-to-call 25` reproduces
+it natively, so it was not the WASM build.
+
+The analogue side never left `rx=INFO0`. The digital side had sent its one
+INFO0d and moved to Tone B. Then the 60 s training timeout fired, and the
+engine's V.90 timeout path goes to V.22bis (`V90 timeout -> fallback
+V22BIS`), not to V.34.
+
+Two things combined:
+
+- `me_v90_prepare_info0a_preroll()` replays the V.8 history from the
+  post-JM gap into the Phase 2 receiver, so that the peer's INFO0 is not cut.
+  It counts a 40-sample block as quiet only below rms 100, an absolute floor
+  of about −44 dBm0. Loop noise at −46 dBm0 passes (95 ms replayed). At −41
+  dBm0 no block is quiet: "no post-JM gap … INFO0 pre-roll skipped". The
+  receiver then starts after INFO0d's sync word. The bits it demodulated
+  begin `0011111111110101…`, while the clean run's stream still holds the
+  `01110010` sync before that.
+- V.90 §9.2.2.2.1 says: "If … the analogue modem detects Tone B before
+  correctly receiving INFO0d … the analogue modem shall repeatedly send
+  INFO0a". The digital side then repeats INFO0d (§9.2.1.2.1). Our INFO0-stage
+  detector for that tone (the zeros-outside-a-frame run that serves V.34
+  §11.2.2.1.1) excluded `v90_mode`. So only a CRC-failed frame (`INFO0_BAD`)
+  could start the repeat, and a frame with no sync never fails a CRC.
+
+The fix enables that detector for the V.90 analogue modem too, which logs
+`Tone B before INFO0d (V.90 9.2.2.2.1)`. FIRST_A's existing
+`TONE_SEEN && !info0_received` branch sends INFO0a again, and the digital
+side answers with an acknowledged INFO0d 220 ms later. Measured in the lab:
+
+| loop noise | before | after |
+|---|---|---|
+| −46 dBm0 (`noiseDb` 30) | 31200/56000 at 16.8 s | same |
+| −41 dBm0 (25) | `CONNECT 2400` at 69 s | 31200/56000 at 17.4 s, data both ways |
+| −36 dBm0 (20) | `CONNECT 2400` at 69 s | 31200/56000 at 17.4 s, data both ways |
+| −31 dBm0 (15) | not measured | 31200/56000 at 17.4 s, data both ways |
+
+`web/modem-lab/test-terminals.mjs` call 5 covers the −41 dBm0 case.
+
+Still open:
+
+- **Native µ-law-requantised noise fails in Phase 4.** With
+  `--loop-noise-to-call` between 25 and 28 dB, Phase 2 now completes, but
+  the analogue Phase 4 receiver stays in TRN2d and never finds the digital
+  side's MP (§9.4.2 deadline). Its CPt was drn 21. Every §9.5.2 retrain
+  then reuses the same 3200/31200 profile with no step-down, until the 60 s
+  timeout sends the call to V.22bis. The lab adds its noise to the linear
+  waveform after the D/A, as a real loop does. The native bearer
+  requantises the noisy samples to G.711 before the analogue receiver sees
+  them, so the two models differ there. No native full-call row exists yet
+  for this reason.
+- The pre-roll quiet floor is absolute. A gap test relative to the JM level
+  would replay INFO0d on noisy loops too, and save the ~220 ms the
+  §9.2.2.2.1 recovery costs.
+- A V.90 training timeout falls back to V.22bis, skipping V.34.

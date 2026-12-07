@@ -5,7 +5,7 @@ locally; none fetches anything from the network.
 
 | Lab | What it is | How to open |
 |---|---|---|
-| **The Modem Lab** | Two real engines (WebAssembly) call each other on a virtual line: V.21 to V.92, x2 and K56flex. Its Terminals panel gives you both modems' AT command ports; its Test suite panel runs `fast.list`'s 238 engine-pair rows | `make labs`, then the link it prints |
+| **The Modem Lab** | Two real engines (WebAssembly) call each other on a virtual line: V.21 to V.92, x2 and K56flex. Its Terminals panel gives you both modems' AT command ports; its Test suite panel runs `fast.list`'s 239 engine-pair rows | `make labs`, then the link it prints |
 | **V.90 DIL Lab** | Author a Ja descriptor, impair the DS0, see the downstream rate (V.90 §8.4.1, §9.3.2.9) | `make labs`, or open [`tools/v90_dil_lab.html`](../tools/v90_dil_lab.html) directly |
 | **Live signal monitor** | Waveforms, constellations, eye, DS0 bytes and AT console of a running modem | `./sip_v90_modem --gui-web --loopback` ([GUI mode](gui_mode.md)) |
 | **Call HTML export** | One self-contained page decoding a recorded call | `./vpcm_decode --visualize-html call.html recording.wav` ([export](html_call_export.md)) |
@@ -107,11 +107,14 @@ two engines: a V.34 call answered with `ATA` and hung up from the far end,
 a V.90 call auto-answered by `ATS0=1` (`CONNECT 31200` / `CONNECT 56000`),
 and an unanswered call. A fourth pair calls in V.34 with both loops at
 −46 dBm0 noise and 80 ms of delay: `CONNECT 28800` on the caller and `26400` on
-the answerer, with data both ways.
+the answerer, with data both ways. A fifth calls in V.90 with the analogue
+caller's loop at −41 dBm0 noise: `CONNECT 31200` / `CONNECT 56000` in about
+17 s (it used to be `CONNECT 2400` at 69 s; see
+[v90_analogue_role.md](v90_analogue_role.md), "INFO0d missed outright").
 
 ## Test suite in the browser (prototype)
 
-The Modem Lab's **Test suite** panel runs the 238 `engine_pair_test` rows
+The Modem Lab's **Test suite** panel runs the 239 `engine_pair_test` rows
 of [`tests/fast.list`](../tests/fast.list) in WebAssembly: two complete
 engines, configured with AT commands over their DTE ports, call each other and
 are graded by the same C driver as natively. Filter the rows, pick a worker

@@ -48,3 +48,24 @@ for (let i = 0; i < 500 && !(/left to right/.test(noisy.right) && /right to left
 assert.match(noisy.right, /left to right over noise/); assert.match(noisy.left, /right to left over noise/);
 console.log('PASS: V.34 at −46 dBm0 noise, 80 ms: CONNECT 28800 / 26400, data both ways');
 pair2.close();
+// Call 5: V.90, the analogue caller (left) on a loop at −41 dBm0 noise
+// (noiseDb 25).  Its Phase 2 receiver starts after the single INFO0d's sync
+// (no quiet post-JM gap to replay), so it must detect Tone B before INFO0d and
+// repeat INFO0a (V.90 9.2.2.2.1).  It used to sit in Tone A until the 60 s
+// training timeout and CONNECT 2400 (V.22bis) at 69 s.
+const v90 = { left: '', right: '' };
+const pair3 = await createTerminalPair({
+  env: { left: ['ME_V90_ROLE=analogue'], right: [] }, line: { left: { noiseDb: 25 } },
+  onOutput: (s, b) => { v90[s] += new TextDecoder().decode(b); } });
+const type3 = (s, t) => pair3.write(s, new TextEncoder().encode(t));
+type3('left', 'AT+MS=V90\r'); type3('right', 'AT+MS=V90\rATS0=1\r'); pair3.tick(10);
+type3('left', 'ATD5\r');
+const start3 = pair3.seconds;
+for (let i = 0; i < 4000 && !(/CONNECT/.test(v90.left) && /CONNECT/.test(v90.right)); i++) pair3.tick(1);
+assert.ok(pair3.seconds - start3 < 25, `V.90 on a −41 dBm0 loop took ${pair3.seconds - start3} s`);
+assert.match(v90.left, /CONNECT 31200/); assert.match(v90.right, /CONNECT 56000/);
+type3('left', 'left over the noisy loop\r'); type3('right', 'right over the noisy loop\r');
+for (let i = 0; i < 500 && !(/left over the noisy loop/.test(v90.right) && /right over the noisy loop/.test(v90.left)); i++) pair3.tick(1);
+assert.match(v90.right, /left over the noisy loop/); assert.match(v90.left, /right over the noisy loop/);
+console.log(`PASS: V.90 analogue caller at −41 dBm0 noise: CONNECT 31200 / 56000 in ${(pair3.seconds - start3).toFixed(1)} s, data both ways`);
+pair3.close();
