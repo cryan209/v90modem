@@ -29,11 +29,26 @@ int openpty(int *amaster, int *aslave, char *name,
 }
 
 /* modem_engine.c calls the lab's analogue-line hook in every __EMSCRIPTEN__
- * build.  The suite's bearer is the native one, so this one leaves the
- * samples alone. */
+ * build, on the waveform after the network D/A (the DS0 codewords are
+ * already consumed byte-exact).  The suite's bearer is the native one, so the
+ * line stays off unless the Terminals panel configures it for a side on an
+ * analogue loop (terminal-pair.mjs); then it is the lab's line_model.c. */
 #include <stdint.h>
+#include "../wasm/line_model.h"
+
+static int suite_line_on;
+
+EMSCRIPTEN_KEEPALIVE int suite_line_config(double noise_db, double loss_db, double ppm, unsigned seed)
+{
+    int r = line_model_config(noise_db, loss_db, ppm, seed, 128);
+
+    if (r == 0)
+        suite_line_on = noise_db != 0 || loss_db != 0 || ppm != 0;
+    return r;
+}
+
 void browser_receive_line(int16_t *samples, int count)
 {
-    (void) samples;
-    (void) count;
+    if (suite_line_on)
+        line_model_apply(samples, count, 1);
 }

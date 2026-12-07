@@ -32,7 +32,7 @@ def main():
     v34rx v34rx_data v34rx_phase3 v34rx_phase4_trn v34tx v34_logging v42 v42bis v8
     vector_float vector_int'''.split()
     sources = [ROOT / s for s in engine] + [ROOT / 'spandsp-master/src' / (s+'.c') for s in names]
-    sources += [WEB / 'wasm/browser_peer.c']
+    sources += [WEB / 'wasm/browser_peer.c', WEB / 'wasm/line_model.c']
     flags = ['-O0', '-g0', '-I'+str(WEB/'wasm'), '-I'+str(ROOT), '-I'+str(ROOT/'spandsp-master/src'),
              '-I'+str(ROOT/'port'), '-include', str(WEB/'wasm/config.h'),
              '-Wno-unused-command-line-argument']

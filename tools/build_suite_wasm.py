@@ -7,7 +7,8 @@ Two modules, written to web/modem-lab/dist/suite/:
                           web/modem-lab/suite/suite_driver.c
   suite-peer.mjs/.wasm    the whole engine (SRCS less sip_modem.c), all of
                           SpanDSP, v90_engine_peer.c without main(), and
-                          web/modem-lab/suite/suite_peer.c
+                          web/modem-lab/suite/suite_peer.c (with the lab's
+                          analogue line, web/modem-lab/wasm/line_model.c)
 
 web/modem-lab/suite/suite-runner.mjs joins them; docs/labs.md says what it
 can and cannot run.  Objects are cached under reference-data/artifacts/
@@ -45,7 +46,7 @@ def main():
     db = subprocess.run(['make', '-pn'], cwd=ROOT, capture_output=True, text=True).stdout
     engine = [s for s in re.search(r'^SRCS :?= (.+)$', db, re.M)[1].split() if s != 'sip_modem.c']
     spandsp = [p for p in sorted((ROOT/'spandsp-master/src').glob('*.c')) if not p.name.startswith('make_')]
-    peer_sources = [ROOT/s for s in engine] + spandsp + [ROOT/'v90_engine_peer.c', SUITE/'suite_peer.c']
+    peer_sources = [ROOT/s for s in engine] + spandsp + [ROOT/'v90_engine_peer.c', SUITE/'suite_peer.c', ROOT/'web/modem-lab/wasm/line_model.c']
     driver_sources = [ROOT/'engine_pair_test.c', ROOT/'fdm_bank.c', SUITE/'suite_driver.c']
     flags = ['-O0', '-g0', '-I'+str(SUITE), '-I'+str(ROOT), '-I'+str(ROOT/'spandsp-master/src'),
              '-I'+str(ROOT/'port'), *['-I'+p for p in HOST_INCLUDES],
@@ -78,7 +79,7 @@ def main():
               '-sENVIRONMENT=web,worker,node']
     peer = subprocess.run([EMCC, *peer_objects, *common, '-sEXPORT_NAME=createSuitePeer',
                            '-sERROR_ON_UNDEFINED_SYMBOLS=0', '-sWARN_ON_UNDEFINED_SYMBOLS=1',
-                           '-sEXPORTED_FUNCTIONS=["_peer_setup","_peer_frame","_peer_finish","_peer_is_linear","_peer_events","_peer_ring","_peer_connected","_peer_disconnected","_di_reader_step","_malloc","_free"]',
+                           '-sEXPORTED_FUNCTIONS=["_peer_setup","_peer_frame","_peer_finish","_peer_is_linear","_peer_events","_peer_ring","_peer_connected","_peer_disconnected","_suite_line_config","_di_reader_step","_malloc","_free"]',
                            '-sEXPORTED_RUNTIME_METHODS=["FS","ENV","HEAPU8","HEAP16","stringToUTF8","lengthBytesUTF8"]',
                            '-o', str(OUT/'suite-peer.mjs')], capture_output=True, text=True)
     undefined = sorted(set(re.findall(r'undefined symbol: (\w+)', peer.stderr)))

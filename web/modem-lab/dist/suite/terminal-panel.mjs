@@ -35,8 +35,28 @@ function lineText(line) {
 
 function setPowered(on) {
   $('termStart').disabled = on; $('termStop').disabled = !on;
-  for (const id of ['termLeftRole', 'termRightRole', 'termLaw']) $(id).disabled = on;
+  for (const id of ['termLeftRole', 'termRightRole', 'termLaw', 'termDelay']) $(id).disabled = on;
+  syncLineControls(on);
   for (const b of document.querySelectorAll('#terminalPanel .term-quick button')) b.disabled = !on;
+}
+
+const role = side => $(side === 'left' ? 'termLeftRole' : 'termRightRole').value;
+const loopIds = side => ['Noise', 'Loss', 'Clock'].map(k => `term${side === 'left' ? 'Left' : 'Right'}${k}`);
+
+// A digital (server) modem is on the DS0: its loop settings do not apply.
+function syncLineControls(powered) {
+  for (const side of SIDES)
+    for (const id of loopIds(side)) $(id).disabled = powered || role(side) !== 'analogue';
+}
+
+function lineSettings() {
+  const line = { delayMs: Number($('termDelay').value) };
+  for (const side of SIDES) {
+    if (role(side) !== 'analogue') continue;
+    const [noiseDb, lossDb, ppm] = loopIds(side).map(id => Number($(id).value));
+    if (noiseDb || lossDb || ppm) line[side] = { noiseDb, lossDb, ppm };
+  }
+  return line;
 }
 
 function start() {
@@ -46,7 +66,6 @@ function start() {
   $('termLog').textContent = '';
   $('termStatus').textContent = 'Loading two engines…';
   worker = new Worker(new URL('./terminal-worker.mjs', import.meta.url), { type: 'module' });
-  const role = side => $(side === 'left' ? 'termLeftRole' : 'termRightRole').value;
   // The V.90/V.92 analogue (client) role; the default engine is the digital
   // (server) side.  Other modulations ignore it.
   const env = Object.fromEntries(SIDES.map(s => [s, role(s) === 'analogue' ? ['ME_V90_ROLE=analogue'] : []]));
@@ -62,7 +81,7 @@ function start() {
     } else if (data.type === 'error') { $('termStatus').textContent = 'Could not start: ' + data.message; setPowered(false); }
   };
   worker.onerror = e => { $('termStatus').textContent = 'Worker error: ' + e.message; setPowered(false); };
-  worker.postMessage({ type: 'start', law: $('termLaw').value, env });
+  worker.postMessage({ type: 'start', law: $('termLaw').value, env, line: lineSettings() });
 }
 
 function stop() {
@@ -112,6 +131,7 @@ function init() {
     });
   }
   $('termLogBox').addEventListener('toggle', () => { if ($('termLogBox').open) { $('termLog').textContent = logText; $('termLog').scrollTop = $('termLog').scrollHeight; } });
+  for (const id of ['termLeftRole', 'termRightRole']) $(id).addEventListener('change', () => syncLineControls(false));
   $('termStart').addEventListener('click', start);
   $('termStop').addEventListener('click', stop);
   setPowered(false);

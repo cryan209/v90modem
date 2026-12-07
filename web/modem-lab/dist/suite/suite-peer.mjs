@@ -6141,6 +6141,7 @@ var _peer_ring = Module['_peer_ring'] = makeInvalidEarlyAccess('_peer_ring');
 var _peer_connected = Module['_peer_connected'] = makeInvalidEarlyAccess('_peer_connected');
 var _peer_disconnected = Module['_peer_disconnected'] = makeInvalidEarlyAccess('_peer_disconnected');
 var _peer_finish = Module['_peer_finish'] = makeInvalidEarlyAccess('_peer_finish');
+var _suite_line_config = Module['_suite_line_config'] = makeInvalidEarlyAccess('_suite_line_config');
 var _emscripten_stack_get_end = makeInvalidEarlyAccess('_emscripten_stack_get_end');
 var _emscripten_stack_get_base = makeInvalidEarlyAccess('_emscripten_stack_get_base');
 var _htons = makeInvalidEarlyAccess('_htons');
@@ -6168,6 +6169,7 @@ function assignWasmExports(wasmExports) {
   _peer_connected = Module['_peer_connected'] = createExportWrapper('peer_connected', 0);
   _peer_disconnected = Module['_peer_disconnected'] = createExportWrapper('peer_disconnected', 1);
   _peer_finish = Module['_peer_finish'] = createExportWrapper('peer_finish', 0);
+  _suite_line_config = Module['_suite_line_config'] = createExportWrapper('suite_line_config', 4);
   _emscripten_stack_get_end = wasmExports['emscripten_stack_get_end'];
   _emscripten_stack_get_base = wasmExports['emscripten_stack_get_base'];
   _htons = createExportWrapper('htons', 1);

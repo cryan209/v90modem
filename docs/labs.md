@@ -68,21 +68,46 @@ them and does what sip_modem.c does over SIP:
   caller is told there was no answer (SIP 480; the engine reports
   `NO CARRIER`). Dialling a side that is already in a call is busy (486).
 - `ATA` while ringing, or `ATS0=n` beforehand, connects both sides; from
-  then on 160-octet G.711 frames cross each way with one frame of delay, on
-  a clean digital line.
+  then on 160-octet G.711 frames cross each way with one frame of delay.
 - `ATH` (after `+++`) or a call the engine ends itself (`ME_HANGUP`)
   disconnects the other side, which prints `NO CARRIER`.
 
 Each side is either the V.90/V.92 analogue client (`ME_V90_ROLE=analogue`)
 or the digital server, chosen before power-on; other modulations ignore the
-role. A worker runs the line in real time, because the AT interpreter's
+role.
+
+**The line.** It is clean unless you set it otherwise before power-on:
+
+- *One-way delay* (0 to 200 ms, both directions) holds whole 20 ms frames
+  back; the codewords are untouched.
+- *Noise, loss and clock* belong to an analogue side's own loop. They act on
+  what that modem receives, after the network's D/A, through
+  `web/modem-lab/wasm/line_model.c`: the same model the rest of the lab uses,
+  now shared by both WASM builds. Each side has its own seed. A digital
+  (server) side is on the DS0, which stays byte-exact, so its loop
+  controls are disabled. V.34 and the other analogue-only modulations ignore
+  the role, so set both sides to analogue to impair both loops.
+
+Measured with fixed seeds, analogue left calling digital right in V.90:
+noise at −66 dBm0 with 6 dB loss and 40 ms, −56 dBm0 at +30 ppm, or
+−46 dBm0 all connect at 31200 / 56000 with data both ways. At −41 and
+−36 dBm0 the call reaches data only after 69 s, at 2400 both ways, rather
+than falling back to V.34. V.34 between two analogue sides: −56 dBm0 gives
+33600 both ways, −46 dBm0 gives 28800 both ways, and ±50 ppm with 100 ms
+gives 31200 both ways. (Noise levels as in
+[browser_modem_demo.md](browser_modem_demo.md): the model's setting 30 is
+−46 dBm0.)
+
+A worker runs the line in real time, because the AT interpreter's
 guard times (`+++`, 1 s each side) are wall-clock. Data mode does not echo
 locally, as a real modem does not. The engine logs are under **Engine
 logs**. The panel needs the suite build, so the single-file lab leaves it
 out. `node web/modem-lab/test-terminals.mjs` scripts three calls on the same
 two engines: a V.34 call answered with `ATA` and hung up from the far end,
 a V.90 call auto-answered by `ATS0=1` (`CONNECT 31200` / `CONNECT 56000`),
-and an unanswered call.
+and an unanswered call. A fourth pair calls in V.34 with both loops at
+−46 dBm0 noise and 80 ms of delay: `CONNECT 28800` on the caller and `26400` on
+the answerer, with data both ways.
 
 ## Test suite in the browser (prototype)
 

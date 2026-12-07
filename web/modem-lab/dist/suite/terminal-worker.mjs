@@ -27,7 +27,7 @@ self.onmessage = async ({ data }) => {
     stop();
     try {
       pair = await createTerminalPair({
-        law: data.law, env: data.env,
+        law: data.law, env: data.env, line: data.line,
         onOutput: (side, bytes) => self.postMessage({ type: 'output', side, bytes }, [bytes.buffer]),
         onLog: (side, line) => logs.push([side, line]),
         onLine: line => self.postMessage({ type: 'line', line }),

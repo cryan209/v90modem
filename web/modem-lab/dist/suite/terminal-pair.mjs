@@ -8,6 +8,14 @@
 //   ATA while ringing -> both connected; 160-octet G.711 frames each way
 //   ATH / NO CARRIER  -> the other side disconnected
 //
+// The line is a clean DS0 unless options.line says otherwise:
+//   line.delayMs       one-way propagation delay, both directions, in whole
+//                      frames (the codewords stay byte-exact)
+//   line.left/right    {noiseDb, lossDb, ppm} for a side on an analogue loop:
+//                      the lab's line_model.c on that modem's receive
+//                      waveform, after the network D/A.  Leave it out for a
+//                      side on the DS0 (a V.90/V.92 digital server).
+//
 // Nothing is synthesised for the DTE: every result code, CONNECT line and
 // data byte comes out of the engines.  Time is frames: tick(n) advances the
 // line n x 20 ms, so the caller chooses real time (the lab) or as fast as
@@ -24,7 +32,7 @@ export const SIDES = ['left', 'right'];
 
 export async function createTerminalPair(options = {}) {
   const { base = new URL('./suite-runner.mjs', import.meta.url).href, law = 'ulaw',
-          env = {}, onOutput = () => {}, onLog = () => {}, onLine = () => {} } = options;
+          env = {}, line: lineOptions = {}, onOutput = () => {}, onLog = () => {}, onLine = () => {} } = options;
   await load(base);
   const sides = {};
   for (const name of SIDES) {
@@ -38,10 +46,18 @@ export async function createTerminalPair(options = {}) {
     const argvPtr = peer._malloc(4 * ptrs.length);
     new Uint32Array(peer.HEAPU8.buffer, argvPtr, ptrs.length).set(ptrs);
     if (peer._peer_setup(ptrs.length, argvPtr) !== 0) throw new Error(`${name}: peer setup failed`);
+    const analogue = lineOptions[name];
+    if (analogue) {
+      const seed = name === 'left' ? 1234 : 4321;
+      if (peer._suite_line_config(analogue.noiseDb || 0, analogue.lossDb || 0, analogue.ppm || 0, seed) !== 0)
+        throw new Error(`${name}: line settings out of range`);
+    }
     const buf = { rx: peer._malloc(4096), rx8: peer._malloc(2048), rx16: peer._malloc(4096), tx: peer._malloc(4096), tx8: peer._malloc(2048) };
-    sides[name] = { ...prepared, buf, pending: [], last: new Uint8Array(FRAME).fill(SILENCE[law]) };
+    sides[name] = { ...prepared, buf, pending: [], sent: [] };
   }
   const other = name => name === 'left' ? 'right' : 'left';
+  const delayFrames = Math.max(0, Math.round((lineOptions.delayMs || 0) / MS_PER_FRAME));
+  const silence = new Uint8Array(FRAME).fill(SILENCE[law]);
 
   // The line: idle, ringing (caller -> callee) or up.
   let line = { state: 'idle' }, frames = 0;
@@ -65,7 +81,7 @@ export async function createTerminalPair(options = {}) {
       else s.peer._peer_disconnected(486);   // the other end is busy
     }
     if (ev & EV_ANSWER && line.state === 'ringing' && line.callee === side) {
-      for (const n of SIDES) { sides[n].last.fill(SILENCE[law]); sides[n].peer._peer_connected(); }
+      for (const n of SIDES) { sides[n].sent = []; sides[n].peer._peer_connected(); }
       setLine({ state: 'up', caller: line.caller, since: frames });
     }
     if (ev & EV_HANGUP) {
@@ -81,15 +97,18 @@ export async function createTerminalPair(options = {}) {
   function events() { for (const n of SIDES) { const ev = sides[n].peer._peer_events(); if (ev) handle(n, ev); } }
 
   function frame() {
-    // One 20 ms frame each way; each side hears what the other sent last frame.
+    // One 20 ms frame each way; each side hears what the other sent
+    // 1 + delayFrames frames ago.
     const sent = {};
     for (const n of SIDES) {
-      const s = sides[n], b = s.buf, heard = sides[other(n)].last;
+      const queue = sides[other(n)].sent;
+      const heard = queue.length > delayFrames ? queue.shift() : silence;
+      const s = sides[n], b = s.buf;
       s.peer.HEAPU8.set(heard, b.rx);
       if (s.peer._peer_frame(FRAME, b.rx, b.rx8, b.rx16, b.tx, b.tx8)) throw new Error(`${n}: frame rejected`);
       sent[n] = s.peer.HEAPU8.slice(b.tx, b.tx + FRAME);
     }
-    for (const n of SIDES) sides[n].last = sent[n];
+    for (const n of SIDES) sides[n].sent.push(sent[n]);
   }
 
   return {

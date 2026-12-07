@@ -144,7 +144,8 @@
     "spandsp-master/src/v8.c": "669e86d614379e955145456d71f0f6683fa5aa251a0cb0daf86dcfdf13d413e7",
     "spandsp-master/src/vector_float.c": "ef7b0399f3d253873bd4dbb7911010e6633591ea45586b8c1ccac6ab8c5d980a",
     "spandsp-master/src/vector_int.c": "3a104273edbc446d3fc9a6b21e91588feebc0b71086527eccf3cc888f0769c40",
-    "web/modem-lab/wasm/browser_peer.c": "db729468f9cdde6afc38ef78cffc39f10ff983ee04fe4b5334786cdf9eaaecc4"
+    "web/modem-lab/wasm/browser_peer.c": "7eb5faf1f188cb110299903cbaaea7d2462b500d002d0ee999bdf37fd57923ad",
+    "web/modem-lab/wasm/line_model.c": "d195b8fa94ea2853d12768443a1fd6e8d935895849f568ee286b6763dfdf2958"
   },
-  "headers_sha256": "1bac81f1475886038f6d056d282cb588c651ffefd71960d9944121ba2121eb5b"
+  "headers_sha256": "d0908d5990666b2bdb0e373c071e6167e2f23738de57871c93456fb2b6792812"
 }
