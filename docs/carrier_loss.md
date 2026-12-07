@@ -278,9 +278,8 @@ previous recordings; the negotiated rate on genuine CONNECTs is unchanged.
 Measured with `engine_pair_test --gap-ms` (V.42 LAPM, `AT+DS=0` so the
 payload is still in flight) or read from the code:
 
-- **V.21 / Bell 103 / V.23** (`v21_put_bit`): hang up on the first
-  CARRIER_DOWN in data. Same fault as V.22bis had, but there is no trained
-  state to keep, so the fix is only the engine's S10 timer. Read from code.
+- **V.21 / Bell 103 / V.23** (`v21_put_bit`): originally hung up on the
+  first CARRIER_DOWN in data. Now fixed; see the FSK results below.
 - **V.32bis** (`v32bis.c` over `v17rx.c`): the engine ignores the status, but
   `v17_rx()` calls `v17_rx_restart()` on any carrier drop, which throws away
   the trained receiver and waits for a fresh training sequence the peer
@@ -315,3 +314,19 @@ Engine-pair tests mute the digital modem during payload transfer. The
 analogue DTE reports NO CARRIER at 1.4 s of silence in V.90 and V.92 µ-law,
 and at 500 ms with S10=5 in V.92 A-law. With S10=255, the A-law pair rides
 out a two-second dropout and delivers 32 KiB byte-exact each way over LAPM.
+
+## S10 on V.21, Bell 103 and V.23 FSK
+
+The shared FSK engine now holds the call after a receive-carrier drop
+(V.250 §6.3.12), discards any cut serial character, and lets SpanDSP
+reacquire without restarting TX or error control. The countdown starts
+at the end of the audio block that reported loss; the FSK status callback
+does not give the sample offset within that block. Carrier return cancels
+the countdown. S10=255 disables the timeout.
+
+Engine pairs transferred byte-exact payload after a 140 ms idle-mark gap on
+V.21 and Bell 103, and after separate gaps in both V.23 channels. A sustained
+gap produced NO CARRIER at 0.50 s on V.21 with S10=5 (previously immediate)
+and at 1.40 s on V.23 with the default. V.21 with S10=255 stayed connected
+through a two-second idle gap. None of these tests claims that unprotected
+characters transmitted during silence can be recovered.

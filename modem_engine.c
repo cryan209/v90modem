@@ -1441,6 +1441,8 @@ static void tone_qual_feed(me_tone_qual_t *q, const int16_t *amp, int len, bool 
 #define V21_QUALIFY_MS     400
 static bool  g_v21_fsk_up;       /* SpanDSP has reported carrier */
 static me_tone_qual_t g_v21_qual;
+static long g_fsk_hold_limit = -1; /* S10 in received samples, or -1 */
+static uint64_t g_fsk_carrier_lost_at;
 
 /* Bell 212A gates.  The caller watches for the answerer's 2225 Hz tone and
  * reports CONNECT only once it has gone: a 212A answerer stops it to send
@@ -1464,6 +1466,8 @@ static void v21_release(void)
 {
     if (g_v21_tx) { fsk_tx_free(g_v21_tx); g_v21_tx = NULL; }
     if (g_v21_rx) { fsk_rx_free(g_v21_rx); g_v21_rx = NULL; }
+    g_fsk_hold_limit = -1;
+    g_fsk_carrier_lost_at = 0;
 }
 
 static bool v22bis_status_is_v8_fsk(int bit)
@@ -13612,14 +13616,49 @@ static int v21_get_bit(void *user)
 static void v21_put_bit(void *user, int bit)
 {
     (void)user;
-    if (bit == SIG_STATUS_CARRIER_UP)
+    if (bit == SIG_STATUS_CARRIER_UP) {
         g_v21_fsk_up = true;
-    else if (bit == SIG_STATUS_CARRIER_DOWN && g_state == ME_DATA)
-        me_hangup();
-    else if (bit == SIG_STATUS_CARRIER_DOWN)
+        if (g_fsk_hold_limit >= 0) {
+            ME_LOG("[ME] FSK carrier back after %llu ms; call continues (V.250 6.3.12)\n",
+                   (unsigned long long)((g_rx_audio_samples - g_fsk_carrier_lost_at) / 8));
+            g_fsk_hold_limit = -1;
+        }
+    } else if (bit == SIG_STATUS_CARRIER_DOWN) {
         g_v21_fsk_up = false;
-    else if (bit >= 0 && g_state == ME_DATA)
+        if (g_state == ME_DATA) {
+            int s10 = di_carrier_loss_delay();
+
+            /* V.250 6.3.12: hold the call while the receive carrier is
+             * absent. SpanDSP's async receiver reacquires on its own; drop
+             * any partial character, but leave TX and error control alone. */
+            /* fsk_rx() reports status but not the offset in this block.
+             * Start at its end rather than charging unseen pre-drop time. */
+            g_fsk_carrier_lost_at = g_rx_audio_samples;
+            g_fsk_hold_limit = s10 >= 255 ? LONG_MAX : (long)s10 * 800;
+            ds_rx_put_bit(&g_data_stack, SIG_STATUS_CARRIER_DOWN);
+            ME_LOG("[ME] FSK carrier lost in data; holding for S10=%d\n", s10);
+        }
+    } else if (bit >= 0 && g_state == ME_DATA) {
         ds_rx_put_bit(&g_data_stack, bit);
+    }
+}
+
+static void fsk_carrier_hold_tick(void)
+{
+    if (g_fsk_hold_limit < 0 || g_fsk_hold_limit == LONG_MAX)
+        return;
+    uint64_t elapsed = g_rx_audio_samples - g_fsk_carrier_lost_at;
+    if (elapsed < (uint64_t)g_fsk_hold_limit)
+        return;
+    g_fsk_hold_limit = -1;
+    ME_LOG("[ME] FSK carrier absent for %llu ms (S10), hanging up\n",
+           (unsigned long long)(elapsed / 8));
+    pthread_mutex_lock(&g_state_mtx);
+    if (g_state == ME_DATA && g_v21_rx) {
+        g_hangup_cause = "Carrier lost (S10)";
+        g_state = ME_HANGUP;
+    }
+    pthread_mutex_unlock(&g_state_mtx);
 }
 
 /* On the mark alone: V.21 8.2.1.1 and V.23 8.3.1.1 define circuit 109's
@@ -13679,10 +13718,13 @@ static void v21_qualify_rx(const int16_t *amp, int len)
     }
     /* V.23 8.3.2 Table 3 gives circuit 109 the same 300-700 ms during call
        establishment.  CONNECT carries the rate the DTE receives at. */
-    if (g_v21_qual.run_ms >= V21_QUALIFY_MS && g_state == ME_TRAINING)
+    if (g_v21_qual.run_ms >= V21_QUALIFY_MS && g_state == ME_TRAINING) {
         on_training_complete(g_v21_mod, g_v21_mod == ME_MOD_V23 ? g_v23_rx_rate : 300,
                              g_v21_mod == ME_MOD_BELL103 ? "Bell 103"
                              : g_v21_mod == ME_MOD_V23 ? "V.23" : "V.21");
+        g_v34_data_entry_ms = trace_now_ms();
+        g_v34_data_entry_samples = g_rx_audio_samples;
+    }
 }
 
 
@@ -20597,6 +20639,7 @@ skip_8k_codewords:
             v32bis_engine_rx(amp, len);
         } else if (g_v21_rx) {
             fsk_rx(g_v21_rx, amp, len);
+            fsk_carrier_hold_tick();
             v21_qualify_rx(amp, len);
         } else if (g_b212 && !g_v22bis) {
             b212_rx_gate(amp, len);     /* Bell 212A caller, awaiting the tone */

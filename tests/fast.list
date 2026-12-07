@@ -1105,6 +1105,14 @@ python3 tools/pcm_ber_regression.py
 # answerer falls back to Bell 103 for a 103 caller.
 ./engine_pair_test --seconds 15 --expect-no-connect --both-env ME_DATA_FRAMING=v14 --call-at AT+MS=B212,0,1200,1200 --answer-at AT+MS=B103,0,300,300
 ./engine_pair_test --payload-first --expect B103 --expect-connect 300 --both-env ME_DATA_FRAMING=v14 --both-env VPCM_ME_VERBOSE=1 --call-at AT+MS=B103,0,300,300 --answer-at AT+MS=B212 --answer-log "falling back to Bell 103" --answer-after ATI6 --answer-expect "Modulation         B103"
+# V.250 6.3.12: idle-mark dropouts before the payload must not clear FSK
+# calls. S10 expiry is measured separately while the payload is in flight.
+./engine_pair_test --expect V21 --both-env ME_DATA_FRAMING=v14 --both-at AT+MS=V21,0 --answer-env ME_TX_DISRUPT_AFTER_MS=100 --answer-env ME_TX_DISRUPT_MS=140 --payload-first --payload-lines 2 --call-log 'FSK carrier back after' --call-absent 'NO CARRIER' --seconds 15
+./engine_pair_test --alaw --expect B103 --both-env ME_DATA_FRAMING=v14 --both-at AT+MS=B103,0 --answer-env ME_TX_DISRUPT_AFTER_MS=100 --answer-env ME_TX_DISRUPT_MS=140 --payload-first --payload-lines 2 --call-log 'FSK carrier back after' --call-absent 'NO CARRIER' --seconds 15
+./engine_pair_test --alaw --expect V23 --both-env ME_DATA_FRAMING=v14 --both-at AT+MS=V23C,0 --answer-env ME_TX_DISRUPT_AFTER_MS=100 --call-env ME_TX_DISRUPT_AFTER_MS=520 --both-env ME_TX_DISRUPT_MS=140 --payload-first --payload-lines 2 --both-log 'FSK carrier back after' --both-absent 'NO CARRIER' --seconds 32
+./engine_pair_test --expect V21 --both-env ME_DATA_FRAMING=v14 --both-at AT+MS=V21,0,300,300 --answer-at ATS10=5 --payload-lines 2 --gap-ms 2000 --gap-after-ms 500 --gap-hangup-s 0.50 0.62 --expect-hangup --answer-expect 'CONNECT 300|NO CARRIER' --answer-log 'FSK carrier absent for 500 ms (S10)' --seconds 12
+./engine_pair_test --alaw --expect V23 --both-env ME_DATA_FRAMING=v14 --both-at AT+MS=V23C,0 --payload-lines 2 --gap-ms 2200 --gap-after-ms 500 --gap-hangup-s 1.39 1.48 --expect-hangup --answer-expect 'CONNECT 75|NO CARRIER' --answer-log 'FSK carrier absent for 1400 ms (S10)' --seconds 15
+./engine_pair_test --expect V21 --both-env ME_DATA_FRAMING=v14 --both-at AT+MS=V21,0,300,300 --call-at ATS10=255 --answer-env ME_TX_DISRUPT_AFTER_MS=5000 --answer-env ME_TX_DISRUPT_MS=2000 --payload-first --payload-lines 2 --call-log 'FSK carrier back after' --call-absent 'NO CARRIER' --hold-seconds 5 --seconds 18
 # V.23 mode 2 + 75 bit/s backward channel (V.250 "V23C").  Default: the
 # answerer sends 1200; +MS receive bounds reverse it.  Short payload: 75 bit/s.
 ./engine_pair_test --payload-first --seconds 40 --expect V23 --both-env ME_DATA_FRAMING=v14 --payload-lines 2 --both-at AT+MS=V23C,0 --both-after ATI6 --call-expect "Rate               TX 75  RX 1200" --answer-expect "Rate               TX 1200  RX 75"
