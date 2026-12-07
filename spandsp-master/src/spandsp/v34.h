@@ -1076,6 +1076,11 @@ SPAN_DECLARE(void) v34_set_v92_pcm_upstream_capability(v34_state_t *s,
     bit 40 (Table 7) and offer INFO1d's 3429 row.  Analogue role: select 3429
     in INFO1a (Table 10 bits 34:36 = 5) when INFO0d bit 40 and INFO1d's row
     both allow it.  Defaults to off; v34_restart() clears it. */
+/*! V.90 §9.2.2.1.9, analogue role: when enabled, the next INFO1a chooses V.34
+    (Table 11) and this modem then runs V.34 Phase 3/4 as the answer modem. */
+SPAN_DECLARE(void) v34_set_v90_analogue_v34(v34_state_t *s, int enable);
+/*! True once a Table 11 INFO1a has gone out and the V.34 answer role is live. */
+SPAN_DECLARE(bool) v34_v90_analogue_v34_selected(v34_state_t *s);
 SPAN_DECLARE(void) v34_set_v90_upstream_3429(v34_state_t *s, int enable);
 
 #if defined(__cplusplus)

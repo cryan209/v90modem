@@ -4767,6 +4767,34 @@ static v90_dil_desc_t g_v90a_dil;
 static bool     g_v90a_dil_valid = false;
 
 /*
+ * V.90 §9.2.2.1.9: every Phase 2 the analogue modem runs, retrains included,
+ * ends with its INFO1a, whose bits 37:39 choose V.90 (Table 10) or V.34
+ * (Table 11).  V.90 has no step-down in its retrain clauses (§9.4.2 sends a
+ * Phase 4 failure back to Phase 2 via §9.5.2.1), so when PCM keeps failing the
+ * spec's own way out is to choose V.34 there; the digital modem follows as
+ * the V.34 call modem (§9.2.1.1.8).
+ *
+ * ME_V90A_CHOOSE_V34=1 makes the first INFO1a choose V.34 (for testing).
+ * ME_V90A_V34_AFTER_FAILURES=N chooses it after N §9.4.2 Phase 4 failures in
+ * one call (default 2; 0 never).  docs/v90_analogue_role.md.
+ */
+static unsigned g_v90a_phase4_failures = 0;
+static bool     g_v90a_v34_forced_by_timeout = false;
+/* This call is running V.34 because OUR INFO1a chose it.  Retrains go back
+ * through V.90 Phase 2 (§9.2.2.1.9), so the V.34 retrain path routes here. */
+static bool     g_v90a_v34_active = false;
+
+static bool me_v90a_choose_v34(void)
+{
+    int after;
+
+    if (parse_env_int("ME_V90A_CHOOSE_V34", 0) != 0 || g_v90a_v34_forced_by_timeout)
+        return true;
+    after = parse_env_int("ME_V90A_V34_AFTER_FAILURES", 2);
+    return after > 0 && g_v90a_phase4_failures >= (unsigned) after;
+}
+
+/*
  * U_INFO for our INFO1a (Table 10 bits 25:31): the Ucode the digital modem
  * will train on.  §8.2.3.2 requires it to be greater than 66; Phase 2 clamps
  * it further when INFO0d's maximum transmit power cannot carry the point.
@@ -7824,6 +7852,7 @@ static bool retrain_on_loss_due(int cap);
 static int g_v90_abandon_retrains = 0;
 static void v34_reneg_clear_locked(void);
 static bool restart_v34_phase2_locked(const char *reason);
+static bool restart_v90_analogue_phase2_locked(const char *reason);
 static bool restart_v90_phase2_locked(const char *reason);
 static int me_v34_reneg_enabled(void);
 static void v34_reneg_begin_locked(void);
@@ -11185,6 +11214,9 @@ static void cleanup_v34_v90_training_locked(void)
     g_v90_phase3_first_samples = 0;
     g_v90_dil_capture_start_logged = false;
     g_v90_phase2_restarts = 0;
+    g_v90a_phase4_failures = 0;
+    g_v90a_v34_forced_by_timeout = false;
+    g_v90a_v34_active = false;
     /* Per call, not per process: this server runs many calls in one. */
     vpcm_analogue_peer_reset(&g_v90a_peer);
     g_loss_retrains = 0;
@@ -11376,6 +11408,10 @@ static bool restart_v34_phase2_ex_locked(const char *reason, bool responding)
     int baud;
     int bps;
 
+    if (g_mod == ME_MOD_V34 && g_v90a_v34_active) {
+        (void) responding;
+        return restart_v90_analogue_phase2_locked(reason);
+    }
     if (g_mod != ME_MOD_V34 || !g_v34)
         return false;
     v34_ff_abandon_locked("retrain before it was confirmed");
@@ -11893,6 +11929,14 @@ static bool restart_v90_analogue_phase2_locked(const char *reason)
 {
     int bps;
 
+    if (g_mod == ME_MOD_V34 && g_v90a_v34_active && me_v90_analogue_role()) {
+        /* §9.2.2.1.9: "Any subsequent retrains shall use Phase 2 of V.90
+         * regardless of the analogue modem's choice of operating mode."
+         * v34_restart() below restores SpanDSP's analogue role. */
+        g_mod = ME_MOD_V90;
+        g_v90a_v34_active = false;
+        ME_LOG("[ME] V.90 analogue: retrain from V.34 returns to V.90 Phase 2 (9.2.2.1.9)\n");
+    }
     if (g_mod != ME_MOD_V90 || !me_v90_analogue_role() || !g_v34)
         return false;
     bps = g_v34_start_bps ? g_v34_start_bps : max_v34_bps_for_baud(3200);
@@ -11961,6 +12005,13 @@ static bool restart_v90_analogue_phase2_locked(const char *reason)
     v34_set_v92_pcm_upstream_capability(g_v34,
         g_enable_v92 && v92_pcm_upstream_advertised());
     v34_set_v90_upstream_3429(g_v34, me_v90_upstream_3429_offered() ? 1 : 0);
+    /* §9.2.2.1.9: this Phase 2's INFO1a may choose V.34 instead. */
+    v34_set_v90_analogue_v34(g_v34, me_v90a_choose_v34() ? 1 : 0);
+    if (me_v90a_choose_v34())
+        ME_LOG("[ME] V.90 analogue: this retrain's INFO1a chooses V.34 (Table 11, "
+               "9.2.2.1.9) after %u Phase 4 failure(s)%s\n",
+               g_v90a_phase4_failures,
+               g_v90a_v34_forced_by_timeout ? " and the training timeout" : "");
     v34_tx_power(g_v34, -10.0f);
     v34_v90_start_analogue_retrain(g_v34);
 
@@ -16413,6 +16464,9 @@ static void v8_result_handler(void *user_data, v8_parms_t *result)
                 v34_set_v92_pcm_upstream_capability(g_v34,
                     g_enable_v92 && v92_pcm_upstream_advertised());
                 v34_set_v90_upstream_3429(g_v34, me_v90_upstream_3429_offered() ? 1 : 0);
+                v34_set_v90_analogue_v34(g_v34, me_v90a_choose_v34() ? 1 : 0);
+                if (me_v90a_choose_v34())
+                    ME_LOG("[ME] V.90 analogue: INFO1a will choose V.34 (Table 11, 9.2.2.1.9; ME_V90A_CHOOSE_V34)\n");
             }
             g_v90a_started = false;
             g_v90a_complete_logged = false;
@@ -19140,6 +19194,25 @@ skip_8k_codewords:
             trace_phase("TRAINING timeout after %llums mod=%s",
                         (unsigned long long)elapsed, me_mod_to_str(g_mod));
             g_phase_start_ms = 0;
+            if (g_mod == ME_MOD_V90 && me_v90_analogue_role() && g_v34
+                && !g_v90a_v34_forced_by_timeout) {
+                /* V.90 has no V.22bis after Phase 2.  The analogue modem's
+                 * fallback is its own INFO1a choosing V.34 (§9.2.2.1.9), on
+                 * a §9.5.2 retrain, and V.34 gets a training window of its
+                 * own. */
+                bool restarted;
+
+                pthread_mutex_lock(&g_state_mtx);
+                g_v90a_v34_forced_by_timeout = true;
+                restarted = restart_v90_analogue_phase2_locked(
+                    "training timeout; choosing V.34 in INFO1a");
+                pthread_mutex_unlock(&g_state_mtx);
+                if (restarted) {
+                    trace_phase("V90 analogue timeout -> retrain choosing V34");
+                    g_phase_start_ms = trace_now_ms();
+                    return;
+                }
+            }
             if (g_mod == ME_MOD_V34 || g_mod == ME_MOD_V90) {
                 /* V.34/V.90 training failed — fall back to V.22bis */
                 ME_LOG("[ME] %s training timeout, falling back to V.22bis\n",
@@ -21015,6 +21088,25 @@ static void prepare_v90_analogue_phase3_locked(void)
     if (v34_get_tx_stage(g_v34) < V34_TX_STAGE_FIRST_S)
         return;
 
+    if (v34_v90_analogue_v34_selected(g_v34)) {
+        /* §9.2.2.1.9: our INFO1a chose V.34, so SpanDSP is already running
+         * V.34 Phase 3 as the answer modem (V.34 11.3.1.2).  Commit the
+         * modulation, as the digital side does when it follows (§9.2.1.1.8):
+         * from here the plain-V.34 transmit, receive and data paths apply,
+         * and no PCM receiver is built. */
+        g_mod = ME_MOD_V34;
+        g_v90a_v34_active = true;
+        /* The 2400 Hz notch removes our own Phase 2 CC echo; at 3000/3200
+         * baud it sits inside the V.34 receive band. */
+        g_notch.active = false;
+        ME_LOG("[ME] V.90 analogue: INFO1a chose V.34 (Table 11); V.34 Phase 3 as the "
+               "answer modem, %d/%d baud tx/rx code\n",
+               v34_get_tx_baud_rate(g_v34), v34_get_rx_baud_rate(g_v34));
+        trace_phase("V90a chose V34 in INFO1a: tx baud code %d rx baud code %d",
+                    v34_get_tx_baud_rate(g_v34), v34_get_rx_baud_rate(g_v34));
+        return;
+    }
+
     /* Table 7 bit 39 describes the DIGITAL modem, not the bearer codec.
      * 9.5.2 omits INFO0 on retrain: retain the last valid law/power. */
     {
@@ -21299,6 +21391,7 @@ static void me_v90_analogue_progress_locked(void)
             g_v90a_retrain_logged = true;
             ME_LOG("[ME] V.90 analogue: §9.4.2 B1d/constellation deadline; initiating §9.5.2.1 retrain\n");
             trace_phase("V90a Phase4 retrain required");
+            g_v90a_phase4_failures++;
         }
         if (parse_env_int("ME_V90_ANALOGUE_HOLD", 0) == 0
             && !restart_v90_analogue_phase2_locked("Phase 4 failure/deadline"))

@@ -1629,12 +1629,8 @@ levers are the analogue modem's own:
   failures, the spec's own way out is V.34 chosen in INFO1a, not V.22bis
   from a timeout.
 
-Our analogue role cannot do that yet. `prepare_v90_info1a()` in
-`spandsp-master/src/v34tx.c` always builds Table 10 (V.90). Choosing V.34
-would need a Table 11 INFO1a, then V.34 Phase 3 run as the *answer* modem
-(V.34 §11.3.1.2) by the modem that placed the call. The digital side
-already handles that case ("V.90 declined by peer INFO1a"). The V.90
-training timeout still falls back to V.22bis.
+Our analogue role does this since the section below, "Choosing V.34 in
+INFO1a".
 
 Still open:
 
@@ -1646,5 +1642,89 @@ Still open:
   answerer's payload, sent while the caller was retraining, does not arrive.
 - Under noise the DIL reports `RBS slots 0x3F`. The mask only feeds the log,
   but it reads the noise as robbed bits.
-- A V.90 analogue modem that has failed Phase 4 repeatedly should choose
-  V.34 in INFO1a, as described above.
+
+## Choosing V.34 in INFO1a, 7 December 2026
+
+The analogue role can now take V.90's own exit from PCM: its INFO1a chooses
+V.34 (§9.2.2.1.9, Table 11), and it runs V.34 Phase 3/4 as the answer modem
+(V.34 §11.3.1.2). The digital side follows as the call modem (§9.2.1.1.8);
+that half already existed ("V.90 declined by peer INFO1a").
+
+**Why the INFO1 exchange needs no new code.** V.90 Phase 2 already gives the
+analogue modem the V.34 answer modem's position. It sends Tone A and INFO0a,
+transmits CC at 2400 Hz, receives the digital modem's L1/L2, and receives
+INFO1d, which is INFO1c (Table 9). Table 11 is bit-identical to V.34 Table 16.
+So `prepare_v90_info1a_v34()` calls the plain answerer's `prepare_info1a()`:
+the answer→call rate comes from INFO1d's rows, call→answer from our own L1/L2
+measurement, and the pair is bounded by both INFO0s. `info1a_sequence_tx()`
+then sends it with V.90's framing (leading arbitrary point, contiguous
+repeats).
+
+**The role flip.** SpanDSP keys both the V.34 role and the V.90 analogue role
+on `calling_party`. Once the last INFO1a has gone out,
+`v90_analogue_enter_v34_answer()` clears `calling_party` and `v90_mode` (tx,
+rx and top level), sets the scramblers to GPA for transmit and GPC for receive
+(V.34 §7, the mirror of the digital side's call-modem taps), and enters the
+plain answerer's `s_not_s_baud_init()`. That routine takes our transmit power
+and pre-emphasis from INFO1d, as V.34 §11.2.1.2.9 requires. In the engine,
+`prepare_v90_analogue_phase3_locked()` sees `v34_v90_analogue_v34_selected()`
+at the Phase 2/3 seam. It sets `g_mod = ME_MOD_V34`, builds no PCM receiver,
+and switches off the 2400 Hz CC-echo notch, which would sit inside the V.34
+receive band. From there the plain V.34 transmit, receive and data paths run.
+
+**Retrains go back to V.90 Phase 2** (§9.2.2.1.9: "any subsequent retrains
+shall use Phase 2 of V.90"). `restart_v34_phase2_ex_locked()` hands a call that
+chose V.34 to `restart_v90_analogue_phase2_locked()`, and that sets `g_mod`
+back to V.90. `v34_restart()` restores `calling_party` and the analogue taps.
+This covers both a retrain we start and one the digital modem starts: both
+sides go through V.90 Phase 2 and choose V.34 again. V.34 §11.6 rate
+renegotiation works from either side.
+
+**When it is chosen:**
+
+- `ME_V90A_CHOOSE_V34=1`: on the first INFO1a. This is a test hook; AT+MS has
+  no field for "V.90 negotiated, V.34 chosen at INFO1a".
+- After `ME_V90A_V34_AFTER_FAILURES` §9.4.2 Phase 4 failures in one call
+  (default 2, 0 never): on the next §9.5.2 retrain.
+- At the training timeout of a call still in V.90: one more §9.5.2 retrain
+  that chooses V.34, with a fresh training window. This replaces the
+  `V90 timeout -> fallback V22BIS`, which has no place after a V.90 Phase 2.
+  A call that chose V.34 and still times out keeps the old V.22bis fallback,
+  as the digital side does.
+
+If there is no INFO1d (V.92 short Phase 2) or no legal rate pair, INFO1a falls
+back to Table 10 and says so in the V.34 log.
+
+Measured (`engine_pair_test`, whole engines):
+
+| case | result |
+|---|---|
+| forced, µ-law / A-law | V.34 31200/31200 at 14.4 s, payload intact both ways |
+| forced, retrain from data, either side starts it | back through V.90 Phase 2, V.34 again 7 s later, payload intact |
+| forced, §11.6 renegotiation, either side starts it | settles (26400 at 37 dB) |
+| `--loop-noise-to-call 10`, default policy | two Phase 4 failures, then V.34 12000 at 64.7 s (deterministic) |
+| `--loop-noise-to-call 11`, `ME_V90A_V34_AFTER_FAILURES=0` | timeout at 60 s chooses V.34; `CONNECT 12000` at 89 s, not V.22bis |
+
+`tests/fast.list` pins the forced µ-law and A-law calls and the retrain from
+V.34 data.
+
+Still open, all found on the noisy runs:
+
+- **Our L1/L2 probe reads INFO1d as noise on a retrain.** At 11 dB the
+  analogue's retrain probe measured noise 21876 against tone gains near 5200
+  (SNR −12 dB at every symbol rate). So `prepare_info1a()` found no pair, and
+  the requested V.34 went out as Table 10. Per-block dumps showed the last two
+  L2 blocks at 1200 Hz reading 95866 and 591251, against about 8000 in the
+  other empty bins. That is the digital modem's INFO1d (1200 Hz DPSK) arriving
+  before the analysis stopped. Neither "L2 ended" (1200 Hz against half the
+  mean occupied tone) nor the empty-bin skip (mean of 900/1200/1800 Hz above
+  4x L1's) caught it. The probe also feeds every V.34 INFO1a and every
+  INFO1c/INFO1d, so it is not changed here.
+- **V.34 data with no error control at 13 dB.** At 10 dB the digital side
+  entered V.90 data alone at 16.7 s: it decoded our B1, but its B1d never
+  decoded here. Its V.42 detection then found no peer and it settled on V.14,
+  and it kept V.14 across our retrains. When we reached V.34 data, V.42
+  detection found nothing either. The V.34 receiver reads 13.4 dB (distance to
+  grid 0.47), and MP took 12000, so the V.14 payload arrives corrupt. The
+  plain-V.34 rate choice at this SNR (a B1 check also renegotiated *up* to
+  14400 and timed out) and the lost V.42 are both outside this change.

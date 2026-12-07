@@ -1193,6 +1193,15 @@ typedef struct
         "assuming the role of a call modem".  Cleared on retrain, which
         returns to V.90 Phase 2 regardless of the analogue modem's choice. */
     bool v90_v34_fallback;
+    /*! \brief V.90 §9.2.2.1.9, analogue role: send the next INFO1a as Table 11
+        (bits 37:39 in 0..5, V.34 selected) instead of Table 10. */
+    bool v90_analogue_v34_request;
+    /*! \brief The INFO1a that went out was Table 11: once it is sent this
+        modem proceeds per 11.3.1.2/V.34 "assuming the role of an answer
+        modem", so calling_party and v90_mode are cleared for Phase 3/4.
+        v34_restart() restores the analogue role, because "any subsequent
+        retrains shall use Phase 2 of V.90" (§9.2.2.1.9). */
+    bool v90_analogue_v34;
     /*! \brief V.34 11.6 / V.90 9.6 rate renegotiation in progress on the
         transmit side.  The sequence is Phase 4's -- S, S-bar, TRN, MP, MP',
         E, B1 -- so the Phase 4 stages carry it; this only says that it is a

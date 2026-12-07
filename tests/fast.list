@@ -785,6 +785,14 @@ PAIR_RETRAIN=answer ME_DATA_FRAMING=lapm ./v32bis_engine_pair_test alaw v8
 # pass, so Phase 4 never decoded and the call fell to V.22bis at 69 s
 # (docs/v90_analogue_role.md, "The DIL started inside Jd on a noisy loop").
 ./engine_pair_test --expect V90 --call-env ME_V90_ROLE=analogue --loop-noise-to-call 25 --seconds 90 --call-expect "CONNECT 31200" --call-nolog "Phase 4 failure/deadline" --call-nolog "none at a 3-sigma"
+# V.90 9.2.2.1.9: our analogue caller chooses V.34 in INFO1a (Table 11) and
+# runs V.34 Phase 3/4 as the answer modem (V.34 11.3.1.2); the digital side
+# follows as the call modem (9.2.1.1.8).  The third row retrains from V.34
+# data, which must go back through V.90 Phase 2 and choose V.34 again
+# (docs/v90_analogue_role.md, "Choosing V.34 in INFO1a").
+./engine_pair_test --expect V34 --call-env ME_V90_ROLE=analogue --call-env ME_V90A_CHOOSE_V34=1 --call-expect "CONNECT 31200" --answer-expect "CONNECT 31200" --payload-printable X --payload-reps 128 --call-log "INFO1a chose V.34 (Table 11)" --answer-log "V.90 declined by peer INFO1a" --seconds 60
+./engine_pair_test --alaw --expect V34 --call-env ME_V90_ROLE=analogue --call-env ME_V90A_CHOOSE_V34=1 --payload-printable X --payload-reps 128 --call-log "INFO1a chose V.34 (Table 11)" --answer-log "V.90 declined by peer INFO1a" --seconds 60
+./engine_pair_test --expect V34 --call-env ME_V90_ROLE=analogue --call-env ME_V90A_CHOOSE_V34=1 --call-env ME_V34_RETRAIN_AFTER_MS=3000 --payload-printable X --payload-reps 256 --hold-seconds 15 --call-log "retrain from V.34 returns to V.90 Phase 2" --call-log "V90a 9.5.2 retrain attempt=1" --seconds 90
 ./engine_pair_test --expect V90 --both-at "AT+PIG=0" --both-env ME_MODE=v92 --call-env ME_V90_ROLE=analogue --loop-noise-db 50 --hold-seconds 20 --call-expect "CONNECT 48000" --call-nolog "B1d validation failed" --call-nolog "retrain attempt"
 # V.90 §9.6.2: the analogue role's CP for a rate renegotiation is redesigned
 # on the codeword flips seen so far (TRN2d/MP/B1d/data).  The digital side's

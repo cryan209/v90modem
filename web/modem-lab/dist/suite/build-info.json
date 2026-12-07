@@ -89,7 +89,7 @@
     "v92_analogue_phase4.c": "1d0bccfce532520cbb32f6b2ca0fc2014b2115b352dec2b1dd92dbbd62da0b1e",
     "v92_analogue_phase3.c": "ccd34216b3670eb7543cac4d7d89381a8d9a5aa0cf7155954ab48fe84ad81b1b",
     "v92_su.c": "08ce1d58f38062dbabe782fe6bbb49855b36c6846af1ffef8d447d529ff10ca0",
-    "modem_engine.c": "2ccee5cdb79113499064dcf7ecf2966ac719d90242ca623fad94d36851150bc0",
+    "modem_engine.c": "cdf9f4f5f0276a6140b03e69410d14593cad31244536536bacdb400f859e3add",
     "v90_analogue_linear.c": "a056760933133d4d91ee01ea67f4cb75c267990e79d0e57d0a6d913ca0015fb6",
     "v90_analogue_fse.c": "d2a92f93ca2b5675c514aad2444f69fd492b42927fb92971b5ee13d59b09dc01",
     "v90_analogue_sd.c": "5319afd5813c2085099f5584ed9cbe0bd77016147222dae174167a1af5c21983",
@@ -243,7 +243,7 @@
     "spandsp-master/src/v34rx_data.c": "d96e711760f59d503c18e50d952a2e41457acbbfb226be86b6f51f91acb0418e",
     "spandsp-master/src/v34rx_phase3.c": "276b10309d3d0fd2b43a3b584bad491e35a8c6ecd85029045dc18f84389f07f2",
     "spandsp-master/src/v34rx_phase4_trn.c": "c794fec7d62ae38ceaa7d745d2bd1cc16a66b4f7fa3eff78d97d1ee54cefe344",
-    "spandsp-master/src/v34tx.c": "94fef16a4ebff31019088665db2e6f58bf524f7cf61c1e1d00bc596239917185",
+    "spandsp-master/src/v34tx.c": "b0e7a44957fc07566f1eb687c159d92ec6d2d52308be520b50416f107773c272",
     "spandsp-master/src/v42.c": "4e1a105a0bb1e02422cc1831d7928e5d49ab3edf488367a899d4388e86077c64",
     "spandsp-master/src/v42bis.c": "59bae22b723bb87580479a0083f7f55ccbfb02e46783e553f8358d3a3ac6c4da",
     "spandsp-master/src/v8.c": "669e86d614379e955145456d71f0f6683fa5aa251a0cb0daf86dcfdf13d413e7",
@@ -257,5 +257,5 @@
     "fdm_bank.c": "87c1c0ae205bf998f72ff3908a09d51bcadbac6ae4107b27f887fbdf4fc109c0",
     "web/modem-lab/suite/suite_driver.c": "b86972e55eb1ba04b5ca9362cbfb8adc06c9b8028401b156188f607b5112e0f1"
   },
-  "headers_sha256": "604261df479934c93879f42e25d17d65208287dcdb4fde063e2880ac25b3d323"
+  "headers_sha256": "a4b9856dc48764065111047b7e902fd1c8a41c7b27dd2730ee4d0436b2de1615"
 }

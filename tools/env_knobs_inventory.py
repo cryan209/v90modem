@@ -96,6 +96,8 @@ KEPT = {
     "V8_GUARD_TONE_LEVEL": "national V.8 guard-tone option, off by default",
     "ME_V92_MH_INITIATE": "test hook: provokes V.92 9.10 modem-on-hold against a real peer",
     "ME_V92_MH_GRANT": "test hook: V.92 9.10 modem-on-hold grant/deny",
+    "ME_V90A_CHOOSE_V34": "test hook: the V.90 analogue role's first INFO1a chooses V.34 (Table 11, 9.2.2.1.9)",
+    "ME_V90A_V34_AFTER_FAILURES": "V.90 analogue role: choose V.34 in INFO1a after N 9.4.2 Phase 4 failures (default 2, 0 never)",
     "ME_V90A_8K_FEED": "open investigation: V.90 analogue role over a real loop",
     "ME_V90A_DIL_REQUIRE_PLAN": "open investigation: V.90 analogue role over a real loop",
     "ME_V90A_TRN1D_ADAPT": "open investigation: V.90 analogue role over a real loop",

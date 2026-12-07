@@ -1990,6 +1990,66 @@ static void prepare_v90_info1a(v34_state_t *s)
 }
 /*- End of function --------------------------------------------------------*/
 
+/* V.90 §9.2.2.1.9: the analogue modem may choose V.34 in INFO1a.  Table 11
+   is V.34's Table 16 INFO1a, and the INFO1 exchange already has the V.34
+   answer modem's shape here: INFO1d is INFO1c (Table 9), so prepare_info1a()
+   selects the two symbol rates from it and from our own L1/L2 measurement
+   exactly as a V.34 answer modem does (V.34 10.1.2.3.5).  Returns false,
+   leaving Table 10 to be sent, when there is no INFO1d to choose from or no
+   legal rate pair, or for V.92's short Phase 2, which has no INFO1d. */
+static bool prepare_v90_info1a_v34(v34_state_t *s)
+{
+    if (!s->rx.info1c_received  ||  s->tx.v92_short_active)
+    {
+        V34_TX_LOG(&s->logging, SPAN_LOG_FLOW,
+                 "Tx INFO1a: V.34 requested but %s; sending Table 10\n",
+                 s->tx.v92_short_active  ?  "short Phase 2 has no INFO1d"  :  "no INFO1d decoded");
+        return false;
+    }
+    /*endif*/
+    s->tx.phase2_no_rate_pair = false;
+    if (!prepare_info1a(s))
+    {
+        s->tx.phase2_no_rate_pair = false;
+        V34_TX_LOG(&s->logging, SPAN_LOG_FLOW,
+                 "Tx INFO1a: V.34 requested but no legal symbol-rate pair; sending Table 10\n");
+        return false;
+    }
+    /*endif*/
+    /* Table 11 bits 37:39 must be 0..5: that is the V.34 selection. */
+    return s->tx.info1a.baud_rate_c_to_a >= V34_BAUD_RATE_2400
+        && s->tx.info1a.baud_rate_c_to_a <= V34_BAUD_RATE_3429;
+}
+/*- End of function --------------------------------------------------------*/
+
+/* V.90 §9.2.2.1.9: "After sending INFO1a, the analogue modem shall proceed
+   to ... 11.3.1.2/V.34 assuming the role of an answer modem."  SpanDSP keys
+   both the V.34 role and the V.90 analogue role on calling_party, so from
+   here on this modem is a plain V.34 answer modem.  Its transmitter
+   scrambles with GPA and its receiver descrambles the call modem's GPC
+   (V.34 7.1; the digital side mirrors this in process_rx_info1a()). */
+static void v90_analogue_enter_v34_answer(v34_state_t *s)
+{
+    V34_TX_LOG(&s->logging, SPAN_LOG_FLOW,
+             "Tx - V.90: Table 11 INFO1a sent; V.34 Phase 3 as the answer modem "
+             "(9.2.2.1.9, V.34 11.3.1.2), %d/%d baud\n",
+             baud_rate_parameters[s->tx.baud_rate].baud_rate,
+             baud_rate_parameters[s->rx.baud_rate].baud_rate);
+    s->calling_party = false;
+    s->tx.calling_party = false;
+    s->rx.calling_party = false;
+    s->tx.v90_mode = false;
+    s->rx.v90_mode = false;
+    s->tx.v92_short_active = false;
+    s->rx.v92_short_phase2 = false;
+    s->tx.scrambler_tap = 4;
+    s->rx.scrambler_tap = 17;
+    s->rx.mp_phase4_default_scrambler_tap = 17;
+    s->tx.tone_duration = 0;
+    s_not_s_baud_init(s);
+}
+/*- End of function --------------------------------------------------------*/
+
 static void prepare_infoh(v34_state_t *s)
 {
     /* V.34 Table 22.  Bits 27:29 are a 3 bit SYMBOL RATE INDEX, an integer
@@ -7653,12 +7713,20 @@ static complex_sig_t get_info1_baud(v34_state_t *s)
             }
             else
             {
-                V34_TX_LOG(&s->logging, SPAN_LOG_FLOW,
-                         "Tx - V.90: INFO1a complete, entering Phase 3 S/!S handoff\n");
-                s->tx.v92_short_active = false;
-                s->rx.v92_short_phase2 = false;
-                s->tx.tone_duration = 0;
-                s_not_s_baud_init(s);
+                if (s->tx.v90_analogue_v34)
+                {
+                    v90_analogue_enter_v34_answer(s);
+                }
+                else
+                {
+                    V34_TX_LOG(&s->logging, SPAN_LOG_FLOW,
+                             "Tx - V.90: INFO1a complete, entering Phase 3 S/!S handoff\n");
+                    s->tx.v92_short_active = false;
+                    s->rx.v92_short_phase2 = false;
+                    s->tx.tone_duration = 0;
+                    s_not_s_baud_init(s);
+                }
+                /*endif*/
             }
             /*endif*/
         }
@@ -7772,10 +7840,24 @@ static void info1_baud_init(v34_state_t *s)
     V34_TX_LOG(&s->logging, SPAN_LOG_FLOW, "Tx - info1_baud_init()\n");
     if (s->tx.v90_mode && s->tx.calling_party)
     {
-        /* V.90 §8.2.3.2 Table 10: analog (calling) modem sends INFO1a
-           with V.90-specific field layout (70 bits with U_INFO). */
-        prepare_v90_info1a(s);
-        s->tx.txbits = v90_info1a_sequence_tx(&s->tx, &s->tx.info1a);
+        s->tx.v90_analogue_v34 = false;
+        if (s->tx.v90_analogue_v34_request  &&  prepare_v90_info1a_v34(s))
+        {
+            /* V.90 §9.2.2.1.9 and §8.2.3.2 Table 11: bits 37:39 in 0..5
+               choose V.34.  Table 11 is bit-identical to V.34 Table 16. */
+            s->tx.v90_analogue_v34 = true;
+            V34_TX_LOG(&s->logging, SPAN_LOG_FLOW,
+                     "Tx INFO1a (V.90 Table 11 - V.34 selected, 9.2.2.1.9)\n");
+            s->tx.txbits = info1a_sequence_tx(&s->tx, &s->tx.info1a);
+        }
+        else
+        {
+            /* V.90 §8.2.3.2 Table 10: analog (calling) modem sends INFO1a
+               with V.90-specific field layout (70 bits with U_INFO). */
+            prepare_v90_info1a(s);
+            s->tx.txbits = v90_info1a_sequence_tx(&s->tx, &s->tx.info1a);
+        }
+        /*endif*/
     }
     else if (s->tx.calling_party || s->tx.v90_mode)
     {
@@ -13531,6 +13613,20 @@ SPAN_DECLARE(void) v34_set_v92_pcm_upstream_capability(v34_state_t *s,
 }
 /*- End of function --------------------------------------------------------*/
 
+SPAN_DECLARE(void) v34_set_v90_analogue_v34(v34_state_t *s, int enable)
+{
+    /* V.90 §9.2.2.1.9: the analogue modem's next INFO1a chooses V.34 (Table
+       11) rather than V.90 (Table 10). */
+    s->tx.v90_analogue_v34_request = (enable != 0);
+}
+/*- End of function --------------------------------------------------------*/
+
+SPAN_DECLARE(bool) v34_v90_analogue_v34_selected(v34_state_t *s)
+{
+    return s  &&  s->tx.v90_analogue_v34;
+}
+/*- End of function --------------------------------------------------------*/
+
 SPAN_DECLARE(void) v34_set_v90_upstream_3429(v34_state_t *s, int enable)
 {
     if (!s)
@@ -13812,6 +13908,23 @@ SPAN_DECLARE(int) v34_restart(v34_state_t *s, int baud_rate, int bit_rate, bool 
     s->duplex =
     s->rx.duplex =
     s->tx.duplex = duplex;
+    if (s->tx.v90_analogue_v34)
+    {
+        /* V.90 §9.2.2.1.9: "Any subsequent retrains shall use Phase 2 of
+           V.90 regardless of the analogue modem's choice of operating mode."
+           Undo v90_analogue_enter_v34_answer(): the analogue role is
+           calling_party (and v34_set_v90_mode() re-arms v90_mode), with the
+           taps v34_init() gave it. */
+        V34_TX_LOG(&s->logging, SPAN_LOG_FLOW,
+                 "Tx - V.90: restoring the analogue role after V.34 (9.2.2.1.9)\n");
+        s->calling_party = true;
+        s->tx.calling_party = true;
+        s->rx.calling_party = true;
+        s->tx.scrambler_tap = 17;
+        s->rx.scrambler_tap = 4;
+        s->tx.v90_analogue_v34 = false;
+    }
+    /*endif*/
     /* A restart is a retrain or a fresh startup; either way any renegotiation
        in flight is over.  Left set, it would change the Phase 4 TRN-to-MP
        seam on the next startup. */
