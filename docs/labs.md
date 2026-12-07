@@ -107,8 +107,15 @@ count every run, even nine at once. Rebuilt after 783e5507 (the V.34 Phase 4
 TRN derotation), the result is unchanged: 238/238 pass and 237/238 agree.
 In that pass one native run of the V.90 3429-baud upstream row ended at
 127680 samples. The next 17 native runs, 14 of them at once, all ended at
-WASM's 128800. The likely cause of that one is
-libm (musl in WASM against Apple's), but it is not yet shown.
+WASM's 128800. That one is not arithmetic. The
+strict V.90 CP receiver runs on a worker thread (`v90_cp_live_worker` in
+modem_engine.c), and WASM has no threads. When the thread does not start,
+`v90_cp_live_capture_append()` returns at once, so the browser build never
+runs that decoder at all. A native peer with only that `pthread_create`
+disabled ends at WASM's 398720; with only the Ja scan worker disabled it
+stays at 397600. The native suite does not call `me_replay_wait_workers()`,
+so its CP worker also races the media loop. That is the likely source of the
+one-off native 127680 below.
 
 Until 7 December 2026 the V.34 gap row differed too, and the cause was
 floating-point contraction. clang on arm64 fuses `a*b+c` into one
