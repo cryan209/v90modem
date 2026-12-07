@@ -428,7 +428,8 @@ static void lf_t200_start(clear_channel_t *cc)
     cc->lf_t200_at = cc->tx_octets + LF_T200_OCTETS;
 }
 
-/* Q.922 5.6.x: N(R) acknowledges everything before it, if it is in range. */
+/* Q.922 5.6.3 / Q.921 5.6.3.2: N(R) acknowledges everything before it,
+ * if it is in range. */
 static bool lf_ack_upto(clear_channel_t *cc, int nr)
 {
     int outstanding = (cc->lf_vnew - cc->lf_va) & (LF_MOD - 1);
@@ -437,6 +438,11 @@ static bool lf_ack_upto(clear_channel_t *cc, int nr)
     if (acked > outstanding)
         return false;                       /* invalid N(R) */
     if (acked) {
+        /* A newer acknowledgement can overtake a pending go-back-N
+         * replay. Skip retired slots, but don't rewind an in-progress
+         * replay. Compare relative to the old V(A) across modulo 128. */
+        if (((cc->lf_vs - cc->lf_va) & (LF_MOD - 1)) < acked)
+            cc->lf_vs = nr;
         cc->lf_va = nr;
         /* An acknowledgement without F=1 does not answer an enquiry.
          * While polling, leave its timer and retry count alone. */

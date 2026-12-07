@@ -1107,7 +1107,7 @@ static void v120_busy_spy(void *user, const uint8_t *pkt, int len, int ok)
         seen[2]++;
 }
 
-static void v120_busy_pump(clear_channel_t *cc, hdlc_rx_state_t *spy, int blocks)
+static void v120_spy_pump(clear_channel_t *cc, hdlc_rx_state_t *spy, int blocks)
 {
     uint8_t out[160];
 
@@ -1130,13 +1130,13 @@ static void test_v120_peer_busy(void)
     printf("V.120 acknowledged peer busy (Q.922 5.6.5):\n");
     cc_init_v120(&cc, false, true, end_pull, end_push, e);
     cc_v120_set_ack(&cc, true);
-    v120_busy_pump(&cc, spy, 1);       /* SABME */
+    v120_spy_pump(&cc, spy, 1);       /* SABME */
     hdlc_tx_flags(peer, 2);
     put_frame(peer, line, 0, sizeof(line), "\x0A\x01\x73", 3); /* UA F=1 */
     cc_rx(&cc, line, sizeof(line));
     e->src = "AB";
     e->src_len = 1;
-    v120_busy_pump(&cc, spy, 2);
+    v120_spy_pump(&cc, spy, 2);
     check(seen[1] == 1, "first I-frame (N(S)=0) sent once");
 
     put_frame(peer, line, 0, sizeof(line), "\x0A\x01\x05\x02", 4); /* RNR N(R)=1 */
@@ -1144,7 +1144,7 @@ static void test_v120_peer_busy(void)
     e->src_len = 2;
     check(cc.lf_peer_busy && cc.lf_va == cc.lf_vnew, "RNR acknowledged the whole window");
     for (int enquiry = 0; enquiry < 5; enquiry++) {
-        v120_busy_pump(&cc, spy, 76); /* T200 (1.5 s), then clock out the poll */
+        v120_spy_pump(&cc, spy, 76); /* T200 (1.5 s), then clock out the poll */
         if (seen[0] != (unsigned)enquiry + 1) {
             check(false, "each T200 expiry polls the busy peer with RR P=1");
             break;
@@ -1158,7 +1158,7 @@ static void test_v120_peer_busy(void)
             check(cc.lf_peer_busy && !cc.lf_timer_rec && e->src_pos == 1,
                   "RNR F=1 completes enquiry but still holds user data");
     }
-    v120_busy_pump(&cc, spy, 2);
+    v120_spy_pump(&cc, spy, 2);
     check(seen[0] == 5 && seen[1] == 1 && seen[2] == 1 && cc.lf_resets == 0,
           "RR F=1 resumes with the next I-frame, no replay or link reset");
 
@@ -1166,17 +1166,80 @@ static void test_v120_peer_busy(void)
      * acknowledge B, but must not stop the timer for the missing final. */
     put_frame(peer, line, 0, sizeof(line), "\x0A\x01\x05\x02", 4);
     cc_rx(&cc, line, sizeof(line));
-    v120_busy_pump(&cc, spy, 76);
+    v120_spy_pump(&cc, spy, 76);
     put_frame(peer, line, 0, sizeof(line), "\x0A\x01\x01\x04", 4); /* RR N(R)=2 F=0 */
     cc_rx(&cc, line, sizeof(line));
     check(cc.lf_va == 2 && cc.lf_timer_rec, "non-final RR acknowledges data but not the enquiry");
-    v120_busy_pump(&cc, spy, 76);
+    v120_spy_pump(&cc, spy, 76);
     check(seen[0] == 7 && seen[2] == 1, "T200 retries the unanswered poll, not the acknowledged I-frame");
     put_frame(peer, line, 0, sizeof(line), "\x0A\x01\x01\x05", 4); /* RR N(R)=2 F=1 */
     cc_rx(&cc, line, sizeof(line));
-    v120_busy_pump(&cc, spy, 76);
+    v120_spy_pump(&cc, spy, 76);
     check(seen[0] == 7 && !cc.lf_timer_rec && !cc.lf_t200_on && cc.lf_resets == 0,
           "final RR stops polling when the peer is ready and the window is empty");
+    hdlc_tx_free(peer);
+    hdlc_rx_free(spy);
+    cc_release(&cc);
+    free(e);
+}
+
+static void v120_seq_spy(void *user, const uint8_t *pkt, int len, int ok)
+{
+    unsigned *count = user;
+
+    if (ok && len == 6 && pkt[0] == 0x08 && pkt[1] == 0x01 && !(pkt[2] & 1)
+        && pkt[4] == 0x83 && pkt[5] == 'X')
+        count[pkt[2] >> 1]++;
+}
+
+static void test_v120_replay_ack(void)
+{
+    end_t *e = calloc(1, sizeof(*e));
+    clear_channel_t cc;
+    unsigned seq[128] = {0};
+    hdlc_tx_state_t *peer = hdlc_tx_init(NULL, false, 2, false, NULL, NULL);
+    hdlc_rx_state_t *spy = hdlc_rx_init(NULL, false, true, 1, v120_seq_spy, seq);
+    uint8_t line[160];
+
+    printf("V.120 acknowledged replay across sequence wrap:\n");
+    cc_init_v120(&cc, false, true, end_pull, end_push, e);
+    cc_v120_set_ack(&cc, true);
+    v120_spy_pump(&cc, spy, 1);
+    hdlc_tx_flags(peer, 2);
+    put_frame(peer, line, 0, sizeof(line), "\x0A\x01\x73", 3); /* UA F=1 */
+    cc_rx(&cc, line, sizeof(line));
+    e->src = "X";
+    e->src_len = 1;
+    for (int i = 0; i <= 128; i++) {
+        e->src_pos = 0;
+        v120_spy_pump(&cc, spy, 1);
+        if (i < 126) {
+            char rr[] = {0x0A, 0x01, 0x01, (char)((i + 1) << 1)};
+
+            put_frame(peer, line, 0, sizeof(line), rr, sizeof(rr));
+            cc_rx(&cc, line, sizeof(line));
+        }
+    }
+    check(seq[126] == 1 && seq[127] == 1 && seq[0] == 2,
+          "three frames outstanding on the wire: 126, 127, 0");
+    /* Peer briefly reported a gap, then received 126 and 127 before our
+     * replay could go out. The later RR retires them, even across wrap. */
+    put_frame(peer, line, 0, sizeof(line), "\x0A\x01\x09\xFC", 4); /* REJ N(R)=126 */
+    cc_rx(&cc, line, sizeof(line));
+    put_frame(peer, line, 0, sizeof(line), "\x0A\x01\x01\x00", 4); /* RR N(R)=0 */
+    cc_rx(&cc, line, sizeof(line));
+    v120_spy_pump(&cc, spy, 3);
+    check(seq[126] == 1 && seq[127] == 1 && seq[0] == 3 && cc.lf_resets == 0,
+          "late RR skips both acknowledged frames and replays only N(S)=0");
+
+    put_frame(peer, line, 0, sizeof(line), "\x0A\x01\x09\x00", 4); /* REJ N(R)=0 */
+    cc_rx(&cc, line, sizeof(line));
+    put_frame(peer, line, 0, sizeof(line), "\x0A\x01\x01\x02", 4); /* RR N(R)=1 */
+    cc_rx(&cc, line, sizeof(line));
+    e->src_pos = 0;
+    v120_spy_pump(&cc, spy, 2);
+    check(seq[0] == 3 && seq[1] == 2 && cc.lf_resets == 0,
+          "when RR retires the whole replay, send new data immediately at N(S)=1");
     hdlc_tx_free(peer);
     hdlc_rx_free(spy);
     cc_release(&cc);
@@ -2243,6 +2306,7 @@ int main(void)
     test_v110_sync();
     test_v120_ack();
     test_v120_peer_busy();
+    test_v120_replay_ack();
     test_break();
     test_v120_verify();
     test_v120_compress();

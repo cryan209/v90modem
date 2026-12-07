@@ -88,7 +88,10 @@ what is still open (V120-5, break -- since done at the framing level, see below)
   next poll's retry budget. A non-final acknowledgement cannot stop an
   outstanding enquiry. `clear_channel_test` verifies on the wire that
   transmission resumes after four busy replies and a ready reply, with
-  no duplicate I-frame or link reset.
+  no duplicate I-frame or link reset. It also verifies Q.922 §5.6.3 /
+  Q.921 §5.6.3.2 acknowledgement handling across the modulo-128 wrap:
+  when an RR follows a REJ before replay goes out, the sender skips the
+  newly acknowledged frames and replays only what is still outstanding.
   **Policy, not in the Recommendation:** a caller
   whose SABME is answered DM (an UI-only peer, as this one is by default) or
   not at all (N200 SABMEs, ~6 s) falls back to UI frames, so mixed pairs
