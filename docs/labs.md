@@ -5,7 +5,7 @@ locally; none fetches anything from the network.
 
 | Lab | What it is | How to open |
 |---|---|---|
-| **The Modem Lab** | Two real engines (WebAssembly) call each other on a virtual line: V.21 to V.92, x2 and K56flex. Its Test suite panel runs `fast.list`'s 238 engine-pair rows | `make labs`, then the link it prints |
+| **The Modem Lab** | Two real engines (WebAssembly) call each other on a virtual line: V.21 to V.92, x2 and K56flex. Its Terminals panel gives you both modems' AT command ports; its Test suite panel runs `fast.list`'s 238 engine-pair rows | `make labs`, then the link it prints |
 | **V.90 DIL Lab** | Author a Ja descriptor, impair the DS0, see the downstream rate (V.90 §8.4.1, §9.3.2.9) | `make labs`, or open [`tools/v90_dil_lab.html`](../tools/v90_dil_lab.html) directly |
 | **Live signal monitor** | Waveforms, constellations, eye, DS0 bytes and AT console of a running modem | `./sip_v90_modem --gui-web --loopback` ([GUI mode](gui_mode.md)) |
 | **Call HTML export** | One self-contained page decoding a recorded call | `./vpcm_decode --visualize-html call.html recording.wav` ([export](html_call_export.md)) |
@@ -54,6 +54,35 @@ rebuilding the WASM and the test suite are in
 any source whose hash differs means the lab lags `main`. Last rebuilt
 2026-12-07 from 3bfbbb96. Rebuild with `tools/build_modem_wasm.py` (Emscripten
 4.0.16; see [browser_modem_demo.md](browser_modem_demo.md#rebuild-and-verify)).
+
+## Terminals
+
+The Modem Lab's **Terminals** panel is two modems you type at. Each is a
+complete engine (`suite-peer.wasm`, `v90_engine_peer --interactive`) with
+the AT interpreter `sip_v90_modem` serves on its PTY (data_interface.c), so
+every result code, `CONNECT` line and data byte comes from the engines.
+`web/modem-lab/dist/suite/terminal-pair.mjs` is the telephone line between
+them and does what sip_modem.c does over SIP:
+
+- `ATD` on one side rings the other: `RING` every 6 s, ten rings, then the
+  caller is told there was no answer (SIP 480; the engine reports
+  `NO CARRIER`). Dialling a side that is already in a call is busy (486).
+- `ATA` while ringing, or `ATS0=n` beforehand, connects both sides; from
+  then on 160-octet G.711 frames cross each way with one frame of delay, on
+  a clean digital line.
+- `ATH` (after `+++`) or a call the engine ends itself (`ME_HANGUP`)
+  disconnects the other side, which prints `NO CARRIER`.
+
+Each side is either the V.90/V.92 analogue client (`ME_V90_ROLE=analogue`)
+or the digital server, chosen before power-on; other modulations ignore the
+role. A worker runs the line in real time, because the AT interpreter's
+guard times (`+++`, 1 s each side) are wall-clock. Data mode does not echo
+locally, as a real modem does not. The engine logs are under **Engine
+logs**. The panel needs the suite build, so the single-file lab leaves it
+out. `node web/modem-lab/test-terminals.mjs` scripts three calls on the same
+two engines: a V.34 call answered with `ATA` and hung up from the far end,
+a V.90 call auto-answered by `ATS0=1` (`CONNECT 31200` / `CONNECT 56000`),
+and an unanswered call.
 
 ## Test suite in the browser (prototype)
 

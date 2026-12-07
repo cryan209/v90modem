@@ -8,6 +8,12 @@
  * answers.  Frames on stdin are a 2-byte little-endian length then that many
  * received codewords; the same number of transmitted codewords go to stdout.
  *
+ * --interactive (the Modem Lab's two terminals) leaves the call to the DTE:
+ * ATD, ATA and ATH reach the host through peer_events(), and the host rings,
+ * connects and disconnects this end with peer_ring(), peer_connected() and
+ * peer_disconnected(), as sip_modem.c does over SIP.  peer_frame() then
+ * runs only while the call is up.
+ *
  * --linear makes this end an analogue modem with its own converters, as the
  * HSF coupler (hsf_fxo_probe.c) is: after the length n come n int16 samples
  * at 8 kHz for me_rx_audio() and then 2n at 16 kHz for me_rx_v90a_16k(),
@@ -33,7 +39,18 @@
 static void dial(const char *uri, void *p) {(void)uri;(void)p;}
 static void control(void *p) {(void)p;}
 
-static int call, linear, linear_tx, linear_rx, hung;
+static int call, linear, linear_tx, linear_rx, hung, interactive;
+/* --interactive: what the DTE asked for since the host last looked. */
+enum { PEER_EV_DIAL = 1, PEER_EV_ANSWER = 2, PEER_EV_HANGUP = 4 };
+static int events;
+/* sip_modem.c's on_dial(): the engine keeps the number and becomes the
+   originator (V.8 CI/CM side); the host places the call. */
+static void interactive_dial(const char *uri, void *p) {(void)p; hung=0; me_dial(uri); events|=PEER_EV_DIAL;}
+static void interactive_answer(void *p) {(void)p; events|=PEER_EV_ANSWER;}
+/* ATH: the engine decides when the bearer goes (§9.7 cleardown, V.110
+   7.1.4.1, V.91 8.6) and says so with ME_HANGUP, which peer_frame() and
+   peer_events() pass on. */
+static void interactive_hangup(void *p) {(void)p; me_hangup();}
 static me_law_t law=ME_LAW_ULAW;
 static const char *source_path;
 static unsigned long source_at=120000, count, capture_flushed;
@@ -48,6 +65,7 @@ int peer_setup(int argc,char **argv) {
  linear_rx=linear_rx_env && !strcmp(linear_rx_env,"1");
  for(int i=1;i<argc;i++){
   if(!strcmp(argv[i],"--call"))call=1;
+  else if(!strcmp(argv[i],"--interactive"))interactive=1;
   else if(!strcmp(argv[i],"--alaw"))law=ME_LAW_ALAW;
   else if(!strcmp(argv[i],"--linear"))linear=1;
   else if(!strcmp(argv[i],"--tx-file") && i+1<argc)source_path=argv[++i];
@@ -67,7 +85,8 @@ int peer_setup(int argc,char **argv) {
     Keep the existing diagnostic default for ordinary interoperability tests. */
  const char *quiet=getenv("ENGINE_PEER_QUIET");
  me_set_verbose(!(quiet && atoi(quiet)!=0)); me_init();
- di_set_callbacks(dial,control,control,NULL);
+ if(interactive) di_set_callbacks(interactive_dial,interactive_answer,interactive_hangup,NULL);
+ else di_set_callbacks(dial,control,control,NULL);
  if(di_open(pty)<0)return 2;
  me_set_law(law);
  return 0;
@@ -82,7 +101,7 @@ int peer_frame(int n, const uint8_t *rx, const int16_t *rx8_in, const int16_t *r
  int16_t rx8[1024];
  /* The call starts with the first frame, so a driver can configure the
     modem over its PTY (AT+MS, ...) beforehand, as a DTE would. */
- if(count==0){ if(call)me_dial("closed-loop"); me_on_sip_connected(); }
+ if(count==0 && !interactive){ if(call)me_dial("closed-loop"); me_on_sip_connected(); }
  if(!n||n>4096)return 3;
  if(linear && n>1024)return 3;
  /* DTE payload into the engine, through the same helper sip_modem.c and the
@@ -135,8 +154,23 @@ int peer_frame(int n, const uint8_t *rx, const int16_t *rx8_in, const int16_t *r
  /* sip_modem.c turns an engine hang-up request (a V.42 failure, +ES/+DS
     "required" not met) into a SIP BYE and so into me_on_sip_disconnected();
     there is no SIP here, so do the local half of that once. */
- if(!hung && me_get_state()==ME_HANGUP){ hung=1; me_on_sip_disconnected(); }
+ if(!hung && me_get_state()==ME_HANGUP){ hung=1; me_on_sip_disconnected(); events|=PEER_EV_HANGUP; }
  return 0;
+}
+
+/* --interactive host interface. */
+int peer_events(void) {
+ int e=events; events=0;
+ if(!hung && me_get_state()==ME_HANGUP){ hung=1; me_on_sip_disconnected(); e|=PEER_EV_HANGUP; }
+ return e;
+}
+void peer_ring(void) { di_on_ring(); }
+void peer_connected(void) { hung=0; me_on_sip_connected(); }
+/* The far end hung up, or the call failed before it connected (status: a
+   SIP final response, e.g. 486 busy or 480 no answer, which the engine turns
+   into the V.250 result code; 0 = an ordinary BYE). */
+void peer_disconnected(int status) {
+ if(!hung){ hung=1; me_on_sip_disconnected_status(status>0 ? status : -1); }
 }
 
 void peer_finish(void) {

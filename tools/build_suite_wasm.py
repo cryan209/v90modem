@@ -78,7 +78,7 @@ def main():
               '-sENVIRONMENT=web,worker,node']
     peer = subprocess.run([EMCC, *peer_objects, *common, '-sEXPORT_NAME=createSuitePeer',
                            '-sERROR_ON_UNDEFINED_SYMBOLS=0', '-sWARN_ON_UNDEFINED_SYMBOLS=1',
-                           '-sEXPORTED_FUNCTIONS=["_peer_setup","_peer_frame","_peer_finish","_peer_is_linear","_di_reader_step","_malloc","_free"]',
+                           '-sEXPORTED_FUNCTIONS=["_peer_setup","_peer_frame","_peer_finish","_peer_is_linear","_peer_events","_peer_ring","_peer_connected","_peer_disconnected","_di_reader_step","_malloc","_free"]',
                            '-sEXPORTED_RUNTIME_METHODS=["FS","ENV","HEAPU8","HEAP16","stringToUTF8","lengthBytesUTF8"]',
                            '-o', str(OUT/'suite-peer.mjs')], capture_output=True, text=True)
     undefined = sorted(set(re.findall(r'undefined symbol: (\w+)', peer.stderr)))

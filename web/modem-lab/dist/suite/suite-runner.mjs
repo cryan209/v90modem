@@ -26,7 +26,7 @@ const PTY_DEPTH = 1024;
 
 let peerModule = null, driverModule = null;
 
-async function load(base) {
+export async function load(base) {
   if (peerModule) return;
   const fetchBytes = async name => {
     const url = new URL(name, base);
@@ -123,8 +123,9 @@ function sideEnv(args, name) {
 }
 
 // A peer instance, created ahead of the driver: the generated loader is
-// asynchronous, and the driver's spawn() is not.
-async function preparePeer(name, rowEnv, args) {
+// asynchronous, and the driver's spawn() is not.  terminal-pair.mjs makes
+// its two interactive peers with it too (after load()).
+export async function preparePeer(name, rowEnv, args) {
   const toModem = queue(), toDte = queue();
   const lines = [];
   const env = ['TMPDIR=/tmp', 'ME_DUMP_DIR=/tmp', ...rowEnv, ...sideEnv(args, name)];
