@@ -9215,8 +9215,9 @@ static bool v92_cpd_deadline_expired_locked(void)
     return true;
 }
 
-/* ME_V90_RETRAIN_AFTER_MS=<n> initiates a 9.5.1.1 retrain n ms after the call
- * reaches V.90/V.92 data mode, once.  A TEST HOOK, the sibling of
+/* ME_V90_RETRAIN_AFTER_MS=<n> initiates a retrain n ms after the call
+ * reaches data, once (V.90 9.5.1.1 or V.92 9.7.1.1/9.7.2.1).
+ * A TEST HOOK, the sibling of
  * ME_V34_RETRAIN_AFTER_MS and ME_V90_RENEG_AFTER_MS: a healthy call never
  * retrains, and V.92 9.3 makes a retrain between two V.92 modems keep V.92's
  * Phase 2 -- which needs a retrain to check.  Zero, the default, means never. */
@@ -21101,6 +21102,8 @@ static void me_v92a_progress_locked(void)
         v92a4_set_data_source(p4, v92a_data_bit, NULL);
         ME_LOG("[ME] V.92 analogue B1u/B1d complete: upstream=%d downstream=%d\n",
                upstream, downstream);
+        g_v34_data_entry_ms = trace_now_ms();
+        g_v34_data_entry_samples = g_rx_audio_samples;
         trace_phase("V92 analogue DATA: upstream=%d downstream=%d", upstream, downstream);
         if (!resumed && g_data_framing != DS_FRAMING_V42) {
             g_data_connect_reported = true;
@@ -21108,7 +21111,8 @@ static void me_v92a_progress_locked(void)
         }
     }
     if (p4 && g_state == ME_DATA && v92a4_stage(p4) == V92A4_DATA
-        && !v92a4_renegotiating(p4) && v92a4_renegotiations(p4) != g_v92a_rn_seen) {
+        && v92a4_downstream_ready(p4) && !v92a4_renegotiating(p4)
+        && v92a4_renegotiations(p4) != g_v92a_rn_seen) {
         /* V.92 9.8.2.2: the digital modem's rate renegotiation is over. */
         const v92_cpd_frame_t *cpd = v92a4_cpd(p4);
 
@@ -21132,6 +21136,18 @@ static void me_v92a_progress_locked(void)
 
 static void me_v92a_tx_locked(int16_t *samples, int count)
 {
+    if (g_state == ME_DATA && v90_retrain_probe_due_locked()) {
+        g_v90_retrain_probe_done = true;
+        ME_LOG("[ME] V.92 9.7.2.1: initiating retrain (ME_V90_RETRAIN_AFTER_MS)\n");
+        if (restart_v90_analogue_phase2_locked("V.92 analogue retrain probe"))
+            v34_tx(g_v34, samples, count);
+        else {
+            memset(samples, 0, count * sizeof(*samples));
+            g_state = ME_HANGUP;
+        }
+        return;
+    }
+
     /* Analogue waveform sampling at the network ADC. This does not touch
      * the digital role's byte-exact DS0 path. The controller's half-T clock
      * runs continuously across callbacks, including the 24.5T Su bar. */

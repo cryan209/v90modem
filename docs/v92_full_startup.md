@@ -578,9 +578,9 @@ Two defects of ours, fixed:
    the peer's bits in SpanDSP.
 
 `ME_V90_RETRAIN_AFTER_MS` (test hook, the sibling of
-`ME_V34_RETRAIN_AFTER_MS`) initiates a V.92 9.7.1.1 (or V.90 9.5.1.1)
-retrain n ms into data. The original tests here used slmodemd; see below
-for the analogue engine's 9.7.2.2 response.
+`ME_V34_RETRAIN_AFTER_MS`) initiates a V.92 9.7.1.1 / 9.7.2.1 (or V.90
+9.5.1.1) retrain n ms into data. The original tests here used slmodemd;
+see below for V.92 engine-pair tests in both initiation directions.
 
 ### Retrains against slmodemd: one PCM-upstream attempt, then a V.34 upstream
 
@@ -791,5 +791,8 @@ Engine-pair tests force a digital-side retrain 1600 ms into data. Both ends
 return to V.92 at 48000 upstream / 56000 downstream, with 32 KiB byte-exact
 each way across the retrain in both laws (about 14 s for the slower direction,
 including retraining). A third row reverses call direction and starts with
-Quick Connect. This is software loopback coverage, not hardware qualification
-or a test of analogue-initiated retrain.
+Quick Connect. The same test hook on the analogue modem exercises 9.7.2.1:
+it sends Tone A, the digital modem detects it and responds under 9.7.1.2,
+and both laws again transfer 32 KiB exact in each direction without reopening
+LAPM. The probe uses received samples since data entry, not wall time.
+These are software loopback checks, not hardware qualification.

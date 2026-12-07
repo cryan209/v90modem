@@ -27,6 +27,7 @@ struct v92a_s {
     int16_t held_sample;
     bool sd_bar, jd, jp, jp_prime, dil_enough, ri, ri_bar;
     bool cpt_ready;
+    bool startup_b1d_seen;
     unsigned ri_run[6], ri_bar_run;
     int ri_lock;
     uint64_t rx_samples;
@@ -225,6 +226,7 @@ void v92a_rx(v92a_t *s, const int16_t *samples, int count)
             if (v90_analogue_rx_inverted(s->rx))
                 corrected = corrected == -32768 ? 32767 : -corrected;
             v92a4_rx(s->phase4, &corrected, 1);
+            s->startup_b1d_seen |= v92a4_downstream_ready(s->phase4);
         }
         if (s->jp_prime)
             receive_ri(s, samples[i]);
@@ -255,10 +257,11 @@ static int16_t tick(v92a_t *s)
 {
     static const int su[6] = {1,0,1,-1,0,-1};
     int16_t value = 0;
-    /* 9.6.2.2.1: no B1d by 20 s + 6 round-trip delays from INFO1a.
-     * The enclosing call owner receives failure and performs 9.7 retrain. */
-    if (s->tx_ticks >= 320000ULL + 12ULL*s->cfg.round_trip_symbols
-        && (!s->phase4 || !v92a4_downstream_ready(s->phase4))) {
+    /* 9.6.2.2.1: no initial B1d by 20 s + 6 round trips from INFO1a.
+     * 9.8.2.2 clears downstream readiness for the next B1d; that must not
+     * re-arm the expired startup deadline. The owner handles 9.7 retrain. */
+    if (!s->startup_b1d_seen
+        && s->tx_ticks >= 320000ULL + 12ULL*s->cfg.round_trip_symbols) {
         fail(s, "B1d timeout (9.6.2.2.1)");
         return 0;
     }

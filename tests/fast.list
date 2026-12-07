@@ -762,6 +762,10 @@ PAIR_RETRAIN=answer ME_DATA_FRAMING=lapm ./v32bis_engine_pair_test alaw v8
 ./engine_pair_test --alaw --expect V90 --both-at AT+PIG=0 --both-at ATS2=255 --both-env ME_MODE=v92 --call-env ME_V90_ROLE=analogue --answer-env ME_V90_RETRAIN_AFTER_MS=1600 --payload-random-bytes 32768 --seconds 60 --call-log 'V.92 9.7.2.2' --call-log 'V.92 analogue retrain complete' --answer-log 'V.92 retrain complete' --both-nolog 'V.42: re-running detection'
 # Same retrain after Quick Connect, with the analogue modem answering.
 ./engine_pair_test --expect V90 --both-at AT+PIG=0 --both-at AT+PQC=0 --both-at ATS2=255 --both-env ME_MODE=v92 --answer-env ME_V90_ROLE=analogue --call-env ME_V90_RETRAIN_AFTER_MS=1600 --payload-random-bytes 32768 --seconds 60 --answer-log 'V.92 9.7.2.2' --answer-log 'V.92 analogue retrain complete' --call-log 'V.92 retrain complete' --both-log 'short Phase 1 complete' --both-nolog 'V.42: re-running detection'
+# V.92 9.7.2.1 / 9.7.1.2: the analogue modem initiates with Tone A, and
+# the digital modem responds. Both preserve the established LAPM link.
+./engine_pair_test --expect V90 --both-at AT+PIG=0 --both-at ATS2=255 --both-env ME_MODE=v92 --call-env ME_V90_ROLE=analogue --call-env ME_V90_RETRAIN_AFTER_MS=1600 --payload-random-bytes 32768 --seconds 60 --call-log 'V.92 9.7.2.1' --call-log 'V.92 analogue retrain complete' --answer-log 'V.92 9.7.1.2' --answer-log 'V.92 retrain complete' --both-nolog 'V.42: re-running detection'
+./engine_pair_test --alaw --expect V90 --both-at AT+PIG=0 --both-at ATS2=255 --both-env ME_MODE=v92 --call-env ME_V90_ROLE=analogue --call-env ME_V90_RETRAIN_AFTER_MS=1600 --payload-random-bytes 32768 --seconds 60 --call-log 'V.92 9.7.2.1' --call-log 'V.92 analogue retrain complete' --answer-log 'V.92 9.7.1.2' --answer-log 'V.92 retrain complete' --both-nolog 'V.42: re-running detection'
 # The CPd carries V.92 6.4.2 precoder coefficients where the feedback
 # equaliser gains (default; a clean loop does not, so =2 forces them): our
 # analogue modem precodes, our digital receives feed-forward only.  And
@@ -775,6 +779,10 @@ PAIR_RETRAIN=answer ME_DATA_FRAMING=lapm ./v32bis_engine_pair_test alaw v8
 # upstream frame (docs/v92_quick_connect.md).
 ./engine_pair_test --expect V90 --both-at "AT+PIG=0" --both-at "AT+PQC=0" --both-env ME_MODE=v92 --both-env ME_V92_RN_RATIO=0.5 --both-env ME_V92_RN_MAX=1 --call-env ME_V90_ROLE=analogue --loop-noise-db 49 --hold-seconds 10 --call-expect "CONNECT 48000" --answer-log "V.92 9.8 rate renegotiation 1 complete" --call-log "V.92 analogue 9.8 rate renegotiation 1 complete" --answer-nolog "Tone A on the PCM upstream" --answer-nolog "no E within"
 ./engine_pair_test --expect V90 --both-at "AT+PIG=0" --both-at "AT+PQC=0" --both-env ME_MODE=v92 --call-env ME_V90_ROLE=analogue --loop-noise-db 50 --hold-seconds 10 --call-expect "CONNECT 48000" --answer-nolog "V.92 9.8" --answer-log ", 0 frames rejected"
+# V.92 9.8.2.2: Rd after the 9.6.2.2.1 startup deadline must not force a
+# retrain. Stalling the answering DTE keeps payload pending across the change.
+./engine_pair_test --expect V90 --both-at AT+PIG=0 --both-at ATS2=255 --both-env ME_MODE=v92 --call-env ME_V90_ROLE=analogue --answer-env ME_V90_RENEG_AFTER_MS=16000 --answer-env ME_V92_RN=0 --dte-stall-seconds 18 --payload-random-bytes 65536 --seconds 65 --call-log 'V.92 analogue 9.8 rate renegotiation 1 complete' --answer-log 'V.92 9.8 rate renegotiation 1 complete' --call-nolog 'retrain attempt'
+./engine_pair_test --alaw --expect V90 --both-at AT+PIG=0 --both-at ATS2=255 --both-env ME_MODE=v92 --call-env ME_V90_ROLE=analogue --answer-env ME_V90_RENEG_AFTER_MS=16000 --answer-env ME_V92_RN=0 --dte-stall-seconds 18 --payload-random-bytes 65536 --seconds 65 --call-log 'V.92 analogue 9.8 rate renegotiation 1 complete' --answer-log 'V.92 9.8 rate renegotiation 1 complete' --call-nolog 'retrain attempt'
 # The analogue role behind a codec: the loop noise reaches it only as codeword
 # flips at quiet levels, which TRN2d on CPt cannot show.  The 9.8 CPu is
 # designed on the flips of the data mode before Rd; without that B1d frame 47

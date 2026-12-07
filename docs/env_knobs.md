@@ -71,7 +71,7 @@ or the makefile, `s` a script, `d` a current doc, `h` `docs/project_history.md`
 | `ME_G711_CAPTURE` | line_supervisor_test.c, modem_engine.c | Record the wire codewords both ways. |
 | `VPCM_ME_VERBOSE` | modem_engine.c | Engine log verbosity. |
 
-## Live-path switches (171, 17 with no test/script/doc reference)
+## Live-path switches (171, 16 with no test/script/doc reference)
 
 | name | read in | default | refs | nearest comment |
 |---|---|---|---|---|
@@ -213,7 +213,7 @@ or the makefile, `s` a script, `d` a current doc, `h` `docs/project_history.md`
 | `ME_V92_JP_STATES` | v90.c |  | d | replaces it on §9.5-retrained attempts only. |
 | `ME_V92_JP_STATES_RETRAIN` | v90.c |  | d | replaces it on §9.5-retrained attempts only. |
 | `ME_V92_PRECODER` | modem_engine.c |  | td | ME_V92_PRECODER: 0 no 6.4.2 coefficients, 2 precode whatever the gain, 3 unprecoded + DFE. |
-| `ME_V92_RN` | modem_engine.c |  | - | ME_V92_RN=0: no digital-initiated V.92 9.8 rate renegotiation. |
+| `ME_V92_RN` | modem_engine.c |  | t | ME_V92_RN=0: no digital-initiated V.92 9.8 rate renegotiation. |
 | `ME_V92_RN_MAX` | modem_engine.c | 2 | td | ME_V92_RN_MAX: digital-initiated V.92 9.8 renegotiations per call. |
 | `ME_V92_RN_RATIO` | modem_engine.c |  | td | ME_V92_RN_RATIO: test hook replacing the 1.10 (0.5 forces 9.8 on noise). |
 | `ME_V92_UP_DRN` | v90.c |  | d | from it to force a higher one.  0/unset = the noise rule. |

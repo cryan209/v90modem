@@ -1231,3 +1231,17 @@ the midpoint, the same pair looks 4σ safe. That is the spacing rule
   CP.~~ It now redesigns the CP on the same measurement
   (docs/v90_analogue_role.md, "§9.6 renegotiation CP redesigned on codeword
   flips").
+
+### Late rate renegotiation and the startup B1d deadline
+
+The analogue side used current downstream readiness to decide whether the
+9.6.2.2.1 startup watchdog was still armed. The 9.8.2.2 Rd-to-R̄d transition
+clears that readiness while waiting for the new B1d, so a late renegotiation
+immediately expired the old timer and retrained. The engine now latches the
+first successful B1d for the startup deadline and reports renegotiation
+complete only when the new downstream B1d is ready too.
+
+With Rd forced 16 s into data (about 21 s after Phase 3 started), the engine
+pair completes the exchange without retraining, in both µ-law and A-law.
+Each regression transfers 64 KiB exact in each direction. The answering DTE
+stops reading for 18 s to keep the upstream transfer pending across Rd.

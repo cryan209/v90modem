@@ -88,11 +88,13 @@ That is the vendors' real code, not their chips on a real line.
   Plain V.34 against D-Modem's own pump now passes too (33600 both ways,
   LAPM, 2/2). Its B1 turns to data after 8 mapping frames, and we were
   calibrating on the whole frame; see `dmodem_interop.md`, 1 December.
-- **V.92 digital-initiated retrain:** the analogue role now answers Tone B
-  (9.7.2.2) and resumes PCM upstream and LAPM. Both laws carry 32 KiB exact
-  each way across the retrain in engine pairs, with a separate Quick Connect
-  and reversed-call case. Hardware and analogue-initiated recovery are
-  not qualified ([V.92 startup](v92_full_startup.md#analogue-response-to-a-digital-retrain-9722)).
+- **V.92 retrain:** the analogue role now answers Tone B (9.7.2.2) and
+  resumes PCM upstream and LAPM. Engine pairs carry 32 KiB exact each way
+  across retrains initiated by either modem in both laws, with a separate
+  Quick Connect and reversed-call case. Hardware remains unqualified.
+  A late rate renegotiation also no longer trips the expired startup B1d
+  deadline ([V.92 startup](v92_full_startup.md#analogue-response-to-a-digital-retrain-9722),
+  [V.92 9.8](v92_quick_connect.md#late-rate-renegotiation-and-the-startup-b1d-deadline)).
 
 ## Refresh, 18 November 2026
 
