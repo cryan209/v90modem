@@ -89,7 +89,7 @@
     "v92_analogue_phase4.c": "1d0bccfce532520cbb32f6b2ca0fc2014b2115b352dec2b1dd92dbbd62da0b1e",
     "v92_analogue_phase3.c": "ccd34216b3670eb7543cac4d7d89381a8d9a5aa0cf7155954ab48fe84ad81b1b",
     "v92_su.c": "08ce1d58f38062dbabe782fe6bbb49855b36c6846af1ffef8d447d529ff10ca0",
-    "modem_engine.c": "cdf9f4f5f0276a6140b03e69410d14593cad31244536536bacdb400f859e3add",
+    "modem_engine.c": "b702589086ea49228bdb20525796a1423da0fa366a5b76cd0b6299b779507292",
     "v90_analogue_linear.c": "a056760933133d4d91ee01ea67f4cb75c267990e79d0e57d0a6d913ca0015fb6",
     "v90_analogue_fse.c": "d2a92f93ca2b5675c514aad2444f69fd492b42927fb92971b5ee13d59b09dc01",
     "v90_analogue_sd.c": "5319afd5813c2085099f5584ed9cbe0bd77016147222dae174167a1af5c21983",
@@ -257,5 +257,5 @@
     "fdm_bank.c": "87c1c0ae205bf998f72ff3908a09d51bcadbac6ae4107b27f887fbdf4fc109c0",
     "web/modem-lab/suite/suite_driver.c": "b86972e55eb1ba04b5ca9362cbfb8adc06c9b8028401b156188f607b5112e0f1"
   },
-  "headers_sha256": "37371145c939ab7df58882cea62b08dd646ba4ead200e0fc2cb1bf928b070ee2"
+  "headers_sha256": "0ece4a410839f5541ec2737b82e6342bf586d6abf02ccf20166f10a62826ce25"
 }

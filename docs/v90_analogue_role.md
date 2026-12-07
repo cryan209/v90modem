@@ -1737,11 +1737,26 @@ Still open, all found on the noisy runs:
   at 11 dB still grades every rate unusable at −4.4 dB. That is the probe's
   own score (the weakest tone in the band against per-bin noise), not
   contamination, and it falls back to Table 10 as before.
-- **V.34 data with no error control at 13 dB.** At 10 dB the digital side
+- **Fixed 8 December: V.42 lost on the 10 dB call.** The digital side
   entered V.90 data alone at 16.7 s: it decoded our B1, but its B1d never
-  decoded here. Its V.42 detection then found no peer and it settled on V.14,
-  and it kept V.14 across our retrains. When we reached V.34 data, V.42
-  detection found nothing either. The V.34 receiver reads 13.4 dB (distance to
-  grid 0.47), and MP took 12000, so the V.14 payload arrives corrupt. The
-  plain-V.34 rate choice at this SNR (a B1 check also renegotiated *up* to
-  14400 and timed out) and the lost V.42 are both outside this change.
+  decoded here (§9.4.2). Its V.42 detection ran with no ODP to hear and
+  settled on the V.14 fallback, and both V.90 retrain paths then "resumed the
+  existing data link". The caller's own detection later found no LAPM peer
+  either, and V.14 at 13.4 dB / 12000 bps corrupted the data. §11.5 keeps an
+  error-control link across a retrain, but only one the two modems agreed on,
+  and V.42 §7.2.1 detection needs both ends in data. So
+  `me_ec_redetect_after_retrain_locked()` now marks a retrain out of data
+  mode, in either V.90 role, when detection is still running or ended in that
+  fallback. Every return to data (V.90 digital, V.90 analogue, plain V.34)
+  goes through `me_ec_redetect_on_resume_locked()`, which re-runs detection
+  instead of resuming. Plain V.34 already did this for its own retrains. A
+  LAPM or MNP link that connected is still kept. The same call now ends
+  "V.42 LAPM connected" on both sides (µ-law at 70.7 s, A-law at 67.8 s), and
+  the caller's payload arrives intact.
+
+  **Still open on this call:** the digital side reported CONNECT and sent the
+  answering DTE's text in V.14 at 17 s and 33 s, while we were not in data.
+  That text (52 of 64 lines here) is lost, and its DTE received V.14-decoded
+  line noise in the same window. Only the text written after LAPM connected
+  arrives. The cause is CONNECT plus a V.14 fallback before the peer was ever
+  in data, not the retrain.

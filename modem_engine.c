@@ -11141,6 +11141,48 @@ static void v92_live_p4u_frame(void *user_data,
                 name, bits, drn, ack, accepted ? 1 : 0);
 }
 
+/*
+ * A retrain is leaving data mode.  V.34 §11.5 (and V.90 §9.5 by reference)
+ * keeps the error-control link across it -- but only a link the two modems
+ * agreed on.  V.42 §7.2.1 detection is an ODP/ADP exchange on a data channel
+ * BOTH ends are in, and in V.90 one end can enter data alone: the digital
+ * modem decodes the analogue's B1 and starts detection while the analogue,
+ * which never decoded B1d, is about to retrain (§9.4.2).  Measured at
+ * --loop-noise-to-call 10: the digital side's detection ran with no ODP to
+ * hear, settled on V.14 at 17 s, kept V.14 across the analogue's retrains,
+ * and the caller's own detection later found no LAPM peer either -- so the
+ * call ran unprotected.  A detection still running, or one that ended in the
+ * V.14 fallback, is therefore re-run when data resumes; LAPM or MNP that
+ * connected is kept.
+ */
+static void me_ec_redetect_after_retrain_locked(void)
+{
+    if (!(g_data_ec_fallback || g_v42_detecting) || g_data_link_redetect)
+        return;
+    g_data_link_redetect = true;
+    ME_LOG("[ME] V.42: %s; detection re-runs when data mode resumes (V.42 7.2.1)\n",
+           g_v42_detecting ? "retrain before detection finished"
+                           : "retrain under a V.14 fallback detection reached alone");
+}
+
+/* Data mode resumes after a retrain: re-run V.42 detection if
+ * me_ec_redetect_after_retrain_locked() asked for it.  Returns true if it did. */
+static bool me_ec_redetect_on_resume_locked(int rate)
+{
+    if (!g_data_link_redetect)
+        return false;
+    g_data_link_redetect = false;
+    g_data_loss_recovering = false;
+    g_retrain_from_data = false;
+    g_data_framing = DS_FRAMING_V42;
+    /* V.34 §11.5 preserves the DTE connection.  A failed V.42 §7.2.1 probe
+       may already have reported CONNECT in buffered V.14; keep that result
+       when probing again. */
+    ME_LOG("[ME] V.42: re-running detection on the recovered link (%d bps)\n", rate);
+    data_stack_start_online_ex(rate, g_calling_party, true);
+    return true;
+}
+
 static void cleanup_v34_v90_training_locked(void)
 {
     v92a_free(g_v92a);
@@ -11904,6 +11946,7 @@ static bool restart_v90_phase2_locked(const char *reason)
         g_phase_start_ms = trace_now_ms();
         ME_LOG("[ME] V.90: retraining out of data mode; DTE data clamped, "
                "error-control link retained (§9.5/§11.5)\n");
+        me_ec_redetect_after_retrain_locked();
     }
 
     /* Every caller of this helper is a §9.5 retrain, not a fresh startup:
@@ -12028,6 +12071,7 @@ static bool restart_v90_analogue_phase2_locked(const char *reason)
         g_retrain_from_data = true;
         ME_LOG("[ME] V.90 analogue: retraining out of data mode; DTE data "
                "clamped, error-control link retained (§9.5.2/§11.5)\n");
+        me_ec_redetect_after_retrain_locked();
     } else if (!g_retrain_from_data) {
         data_stack_prepare(bps);
     }
@@ -13409,7 +13453,9 @@ static void v34_put_bit_cb(void *user_data, int bit)
                            enter_v90_data_locked(): a retrain clamps 104 and
                            nothing more, so the error-control link above the
                            physical layer survives it. */
-                        if (g_retrain_from_data) {
+                        if (me_ec_redetect_on_resume_locked(downstream_rate)) {
+                            /* detection re-armed */
+                        } else if (g_retrain_from_data) {
                             g_retrain_from_data = false;
                             g_data_connect_rate = downstream_rate;
                             ds_line_restored(&g_data_stack, downstream_rate);
@@ -13447,17 +13493,8 @@ static void v34_put_bit_cb(void *user_data, int bit)
                        layer survives it, so a re-entry after a retrain keeps
                        the data stack rather than restarting LAPM against a
                        peer still in the middle of its own connection. */
-                    if (g_data_link_redetect) {
-                        g_data_link_redetect = false;
-                        g_data_loss_recovering = false;
-                        g_retrain_from_data = false;
-                        g_data_framing = DS_FRAMING_V42;
-                        /* V.34 §11.5 preserves the DTE connection. A failed
-                           V.42 §7.2.1 probe may already have reported CONNECT
-                           in buffered V.14. Keep that result when probing again. */
-                        ME_LOG("[ME] V.42: re-running detection on the recovered link (%d bps)\n",
-                               rate);
-                        data_stack_start_online_ex(rate, g_calling_party, true);
+                    if (me_ec_redetect_on_resume_locked(rate)) {
+                        /* detection re-armed */
                     } else if (g_retrain_from_data) {
                         g_retrain_from_data = false;
                         g_data_connect_rate = rate;
@@ -21972,7 +22009,9 @@ static void enter_v90_data_locked(void)
     downstream_rate = (v90_data_bits_per_frame(g_v90) * 8000) / 6;
     if (downstream_rate <= 0)
         downstream_rate = V90_RATE_BPS;
-    if (g_retrain_from_data) {
+    if (me_ec_redetect_on_resume_locked(downstream_rate)) {
+        /* detection re-armed */
+    } else if (g_retrain_from_data) {
         /* §9.5/§11.5 retrain: the physical layer has re-trained under a link
            that never went down.  Re-arming the data stack here would restart
            LAPM against a peer still in the middle of its own connection, so
@@ -23147,7 +23186,9 @@ static void me_v90_analogue_rx_codewords_locked(const uint8_t *codewords, int co
         bool resumed = g_retrain_from_data;
         int line_rate = upstream_rate > 0 ? upstream_rate : downstream_rate;
 
-        if (resumed) {
+        if (resumed && me_ec_redetect_on_resume_locked(line_rate)) {
+            /* detection re-armed; CONNECT already reported or LAPM's to come */
+        } else if (resumed) {
             /* §9.5.2 retrain complete: only the rate is refreshed. */
             g_retrain_from_data = false;
             g_data_connect_rate = line_rate;
