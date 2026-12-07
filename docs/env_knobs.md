@@ -407,7 +407,7 @@ or the makefile, `s` a script, `d` a current doc, `h` `docs/project_history.md`
 | `VPCM_G711_TAP_DIR` | line_supervisor_test.c, modem_engine.c, sip_modem.c, vpcm_loopback_test.c |  | ctsd |  |
 | `VPCM_JA_DEBUG` | v92_ja_decode.c, vpcm_decode.c |  | - |  |
 
-## Live-path test hooks (57, 7 with no test/script/doc reference)
+## Live-path test hooks (57, 5 with no test/script/doc reference)
 
 | name | read in | default | refs | nearest comment |
 |---|---|---|---|---|
@@ -417,8 +417,8 @@ or the makefile, `s` a script, `d` a current doc, `h` `docs/project_history.md`
 | `ME_DATA_HOLD` | modem_engine.c |  | dh | ME_DATA_HOLD=1 keeps a call up after a V.42 failure.  The physical modem is |
 | `ME_K56FLEX_CLIENT_PROBE` | modem_engine.c | me_k56c_call( | d | In a K56flex client call the receiver runs until DATA or 40 s; elsewhere |
 | `ME_K56FLEX_QUALITY_HOLD_MS` | modem_engine.c |  | d | Diagnostic: hold before a bad upstream is declared lost and retrained (ms). |
-| `ME_TX_DISRUPT_AFTER_MS` | modem_engine.c | 0 | - | it cannot be mistaken for a signal we meant to send. |
-| `ME_TX_DISRUPT_MS` | modem_engine.c | 1500 | - |  |
+| `ME_TX_DISRUPT_AFTER_MS` | modem_engine.c | 0 | t | it cannot be mistaken for a signal we meant to send. |
+| `ME_TX_DISRUPT_MS` | modem_engine.c | 1500 | t |  |
 | `ME_TX_NOISE_AFTER_MS` | modem_engine.c | 0 | t | transmitted in ME_DATA |
 | `ME_V32BIS_RETRAIN_AFTER_MS` | modem_engine.c | 0 | ctdh | initiating path is exercised end to end.  The far end's retrain is followed |
 | `ME_V34_B1_TX_HOLD_MS` | modem_engine.c | 500 | t |  |

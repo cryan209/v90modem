@@ -1245,3 +1245,15 @@ With Rd forced 16 s into data (about 21 s after Phase 3 started), the engine
 pair completes the exchange without retraining, in both µ-law and A-law.
 Each regression transfers 64 KiB exact in each direction. The answering DTE
 stops reading for 18 s to keep the upstream transfer pending across Rd.
+
+### Delayed SUVd must not extend TRN2u past 16008T
+
+In a 9.8.2.2 response, the analogue transmitter used to send TRN2u until
+it decoded SUVd, with no upper bound. 9.8.2.2.3 caps TRN2u at 16008T
+(2.001 s); 9.8.2.1.3 then sends SUVu while waiting for SUVd. CPu still
+waits for SUVd. This does not change the normal early transition when SUVd
+is available or the 12000T bound during startup.
+
+The regression silences the downstream for 2.4 s after Rd. In both laws
+SUVu begins at 16008T without SUVd, renegotiation finishes once the signal
+returns, and 64 KiB in each direction arrive byte-exact without a retrain.

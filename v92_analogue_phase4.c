@@ -305,11 +305,15 @@ static int16_t sample(v92a4_t *s)
         s->symbols++;
         return out;
     }
-    /* 9.8.2.2.3: TRN2u may end after 2400T once SUVd is in (9.6.2.1.1's
-     * startup TRN2u runs to 12000T without one). */
+    /* 9.8.2.2.3: cap TRN2u at 16008T even if SUVd is missing. Send SUVu
+     * while waiting for SUVd (9.8.2.1.3); CPu still needs the peer's SUVd.
+     * 9.6.2.1.1 startup has its own 12000T cap. */
     if (s->stage == V92A4_TRN && s->stage_symbols%12 == 0
-        && (s->rn ? (s->stage_symbols >= 2400 && s->suvd)
+        && (s->rn ? (s->stage_symbols >= 16008 || (s->stage_symbols >= 2400 && s->suvd))
                   : (s->stage_symbols >= 12000 || s->suvd))) {
+        if (s->rn && !s->suvd)
+            fprintf(stderr, "[V92A] 9.8.2.2.3: sending SUVu after %uT of TRN2u without SUVd\n",
+                    s->stage_symbols);
         if (!message(s, false)) fail(s, "cannot encode SUVu");
     }
     if (s->stage == V92A4_SUV || s->stage == V92A4_CP) {
