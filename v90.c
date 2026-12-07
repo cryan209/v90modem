@@ -6686,6 +6686,18 @@ bool v90_v92_acked_without_cpu(const v90_state_t *s)
         && !s->v92_peer_cleardown;
 }
 
+static void v92_peer_requests_cleardown(v90_state_t *s, const char *sequence)
+{
+    /* 9.11: neither CPu nor CPus selects a mapper when drn is zero. */
+    if (!s->v92_peer_cleardown) {
+        fprintf(stderr, "[V90] V.92 9.11: %s with drn=0, cleardown requested\n", sequence);
+        if (s->v92_cpd_sent || s->tx_phase == V90_TX_CP)
+            s->v92_cpd_retry = true; /* acknowledge the request in a new CPd */
+    }
+    s->v92_peer_cleardown = true;
+    s->v92_cpu_received = true;
+}
+
 bool v90_set_v92_cpu(v90_state_t *s, const vpcm_cp_frame_t *cpu)
 {
     vpcm_cp_frame_t expected;
@@ -6701,15 +6713,7 @@ bool v90_set_v92_cpu(v90_state_t *s, const vpcm_cp_frame_t *cpu)
     if (cpu->acknowledge)
         s->v92_cpu_ack_received = true;
     if (cpu->drn == 0) {
-        /* 9.11: the analogue modem is clearing down.  No data mapper to
-         * configure; answer with an acknowledged CPd and go on-hook. */
-        if (!s->v92_peer_cleardown) {
-            fprintf(stderr, "[V90] V.92 9.11: CPu with drn=0, cleardown requested\n");
-            if (s->v92_cpd_sent || s->tx_phase == V90_TX_CP)
-                s->v92_cpd_retry = true; /* acknowledge the request in a new CPd */
-        }
-        s->v92_peer_cleardown = true;
-        s->v92_cpu_received = true;
+        v92_peer_requests_cleardown(s, "CPu");
         if (cpu->acknowledge)
             s->v92_remote_ack_received = true;
         return true;
@@ -6772,15 +6776,17 @@ bool v90_set_v92_cpu(v90_state_t *s, const vpcm_cp_frame_t *cpu)
     return true;
 }
 
-/* V.92 9.8/Table 24: CPus answers a rate renegotiation that leaves the
- * downstream modulation as it is, so the data mapper stays configured. */
-bool v90_set_v92_cpus(v90_state_t *s, bool acknowledge)
+/* V.92 9.8/Table 24: CPus leaves the downstream mapper configured unless
+ * drn=0 requests cleardown instead (§9.11). */
+bool v90_set_v92_cpus(v90_state_t *s, unsigned drn, bool acknowledge)
 {
     if (!s || !s->v92_mode || !s->v92_native_cpu_rx || !s->reneg_active
         || !s->data_mapper_ready)
         return false;
     v92_check_cpd_retry(s, acknowledge);
-    if (!s->v92_cpu_received)
+    if (!drn)
+        v92_peer_requests_cleardown(s, "CPus");
+    else if (!s->v92_cpu_received)
         fprintf(stderr, "[V90] Rate renegotiation %d: CPus%s, downstream "
                 "modulation unchanged\n", s->reneg_count, acknowledge ? "'" : "");
     s->v92_cpu_received = true;

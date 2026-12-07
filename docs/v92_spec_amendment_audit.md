@@ -364,8 +364,11 @@ a peer's non-zero MD is covered by the startup tests.
 
 For an established PCM-upstream call, `ATH` now opens a §9.8 exchange on
 its next data-frame boundary. The digital modem starts with Rd and sends
-CPd with drn=0; the analogue modem starts with Ru and sends CPu with drn=0.
-The peer sends an acknowledged CP and waits 100 ms plus half the round
+CPd with drn=0; the analogue modem starts with Ru and sends the short
+CPus with drn=0 (Table 24). The digital modem now honors drn=0 on either
+CPu or CPus. Previously CPus with drn=0 was decoded but treated as an
+unchanged-rate renegotiation, and the digital endpoint waited for S10
+instead of acknowledging cleardown. The peer sends an acknowledged CP and waits 100 ms plus half the round
 trip after that CP. The initiator releases on a valid acknowledged CP or
 100 ms plus a round trip after its own CP. Repeated CPs cannot postpone the
 release deadline. Neither direction enters E or B1 during cleardown.
@@ -376,7 +379,7 @@ there is an 8 s local guard. A second ATH still disconnects immediately.
 
 Engine pairs completed 4/4 ATH exchanges (both initiators in µ-law and
 A-law, with an 80 ms simulated round trip on A-law). From ATH to the last
-modem's release took 2.32–2.48 s. Both DTEs received the payload before
+modem's release took 2.32–2.44 s. Both DTEs received the payload before
 ATH. Only the remote DTE got NO CARRIER. With the peer's upstream muted
 and S10 disabled, the digital initiator released at the unanswered-exchange
 timeout rather than retraining. These are engine tests, not qualification

@@ -11125,9 +11125,10 @@ static void v92_live_p4u_frame(void *user_data,
         bits = v92_cpus_bit_length(g_v92_trn2u_points);
         drn = cpus->frame.drn;
         ack = cpus->frame.acknowledge ? 1 : 0;
-        accepted = g_v92_rn_rx_active
-                && v90_set_v92_cpus(g_v90, cpus->frame.acknowledge);
-        if (accepted && !g_v92_upstream_rx_active && !g_v92_rn_arm_pending) {
+        accepted = g_v92_rn_rx_active && v90_set_v92_cpus(g_v90, drn, ack != 0);
+        if (accepted && v90_v92_cleardown_active(g_v90)) {
+            g_v92_rn_arm_pending = false; /* §9.11 has no B1u. */
+        } else if (accepted && !g_v92_upstream_rx_active && !g_v92_rn_arm_pending) {
             if (!v90_v92_cpd_designed(g_v90))
                 g_v92_rn_arm_pending = true;
             else
@@ -17085,7 +17086,7 @@ void me_hangup(void)
                 && v90_request_rate_renegotiation(g_v90)
                 && v90_v92_request_cleardown(g_v90)))) {
         g_v92_cleardown_deadline_ms = trace_now_ms() + V92_CLEARDOWN_GUARD_MS;
-        trace_phase("V92 9.11 initiating cleardown (%s)", g_v92a ? "CPu drn=0" : "CPd drn=0");
+        trace_phase("V92 9.11 initiating cleardown (%s)", g_v92a ? "CPus drn=0" : "CPd drn=0");
         pthread_mutex_unlock(&g_state_mtx);
         return;
     }

@@ -536,7 +536,7 @@ bool v90_v92_acked_without_cpu(const v90_state_t *s);
 
 /* V.92 9.8 (Table 24): a CPus received during rate renegotiation (the
  * downstream modulation is unchanged). */
-bool v90_set_v92_cpus(v90_state_t *s, bool acknowledge);
+bool v90_set_v92_cpus(v90_state_t *s, unsigned drn, bool acknowledge);
 
 /* V.92 9.8: the upstream B1u after the renegotiation's E2u was found. */
 void v90_v92_rate_renegotiation_upstream_done(v90_state_t *s);

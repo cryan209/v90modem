@@ -265,6 +265,14 @@ static bool message(v92a4_t *s, bool cpu)
             design_cpu(s);
         s->cpu_retry = false;
         s->cpu.acknowledge = s->cpd_seen;
+        if (s->local_cleardown) {
+            /* 8.7.3 Table 24 and 9.11: in a data-mode cleardown the peer's
+             * modulation parameters do not change, so send the short CP. */
+            v92_cpus_frame_t cpus = {.drn = 0, .acknowledge = s->cpd_seen};
+
+            return v92_cpus_encode(&cpus, s->tx.constellation_points,
+                                   s->bits, sizeof(s->bits), &s->bit_count);
+        }
         return v92_cp_encode(&s->cpu, s->tx.constellation_points,
                              s->bits, sizeof(s->bits), &s->bit_count);
     }
@@ -291,7 +299,7 @@ bool v92a4_request_cleardown(v92a4_t *s)
         || s->local_cleardown || s->peer_cleardown)
         return false;
     /* 9.11 (Amd.1): from DATA, initiate 9.8 with no silence request and
-     * signal drn=0 in the CPu. Rd will condition RX independently of TX. */
+     * signal drn=0 in CPus. Rd will condition RX independently of TX. */
     s->local_cleardown = true;
     s->cpu.drn = 0;
     queue_renegotiation(s);
