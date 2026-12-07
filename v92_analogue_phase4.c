@@ -25,7 +25,7 @@ struct v92a4_s {
      * alternative to an acknowledged CPd/SUVd. */
     bool cpu_repeat, ed_seen;
     unsigned symbols, stage_symbols, cpu_end, round_trip_symbols;
-    bool peer_cleardown, cpd_ack_seen;
+    bool peer_cleardown, cpd_ack_seen, local_cleardown;
     unsigned cleardown_at;            /* 0 = not scheduled */
     int alignment, window_len;
     uint8_t window[V92_CPD_MAX_BITS];
@@ -97,9 +97,12 @@ static bool control(void *user, const uint8_t *bits, int n)
                 s->cpd_ack_seen = true;
             if (!f.selected_upstream_drn) {
                 /* 9.11: the digital modem is clearing down. */
+                if (!s->peer_cleardown) {
+                    fprintf(stderr, "[V92A] 9.11: CPd with drn=0, cleardown requested\n");
+                    if (s->cpu_sent || s->stage == V92A4_CP)
+                        s->cpu_retry = true; /* acknowledge the request in a new CPu */
+                }
                 s->peer_cleardown = true;
-                if (!s->cpd_seen && s->cpu_sent)
-                    s->cpu_retry = true;      /* our CPu so far lacked the ack */
                 s->cpd = f;
                 s->cpd_seen = true;
                 s->remote_ack |= f.acknowledge;
@@ -269,22 +272,50 @@ static bool message(v92a4_t *s, bool cpu)
     return v92_suvu_encode(&suv, s->tx.constellation_points,
                             s->bits, sizeof(s->bits), &s->bit_count);
 }
+static void queue_renegotiation(v92a4_t *s)
+{
+    s->rn_due = true;
+    s->renegotiations++;
+    s->suvd = s->cpd_seen = s->remote_ack = s->ack_sent = false;
+    s->cpu_sent = s->cpu_retry = s->cpu_repeat = s->ed_seen = false;
+    s->cpd_ack_seen = s->cpu_designed = false;
+    s->trn2d_err2 = 0.0;
+    s->trn2d_errs = 0;
+    s->window_len = 0;
+    s->downstream = false;
+}
+
+bool v92a4_request_cleardown(v92a4_t *s)
+{
+    if (!s || s->stage != V92A4_DATA || !s->downstream || s->rn || s->rn_due
+        || s->local_cleardown || s->peer_cleardown)
+        return false;
+    /* 9.11 (Amd.1): from DATA, initiate 9.8 with no silence request and
+     * signal drn=0 in the CPu. Rd will condition RX independently of TX. */
+    s->local_cleardown = true;
+    s->cpu.drn = 0;
+    queue_renegotiation(s);
+    return true;
+}
+
 static int16_t sample(v92a4_t *s)
 {
     int16_t out = 0;
     if (s->stage == V92A4_CLEARDOWN) return 0;
-    if (s->cleardown_at && s->symbols >= s->cleardown_at) {
+    if ((s->cpu.drn == 0 && s->cpu_sent && s->cpd_ack_seen)
+        || (s->cleardown_at && s->symbols >= s->cleardown_at)) {
         s->stage = V92A4_CLEARDOWN;
         return 0;
     }
     int bps = v92_trn2u_bits_per_symbol(s->tx.constellation_points);
     if (s->stage == V92A4_DATA && s->rn_due && s->stage_symbols%12 == 0) {
-        /* 9.8.2.2.2: Ru begins on the boundary of a data frame. */
+        /* 9.8.2.1.1 / 9.8.2.2.2: Ru starts at a data frame boundary. */
         s->rn_due = false;
         s->rn = true;
         s->stage = V92A4_RU;
         s->stage_symbols = 0;
-        fprintf(stderr, "[V92A] 9.8.2.2.2: Ru (384T) and R-bar-u (24T)\n");
+        fprintf(stderr, "[V92A] %s: Ru (384T) and R-bar-u (24T)\n",
+                s->local_cleardown ? "9.8.2.1.1" : "9.8.2.2.2");
     }
     if (s->stage == V92A4_RU) {
         /* V.92 8.5.5: Ru repeats {+LU,+LU,+LU,-LU,-LU,-LU}; R-bar-u is its
@@ -326,7 +357,7 @@ static int16_t sample(v92a4_t *s)
                 /* 9.11 (Amd.1) waits; see v92a4_cleardown(). */
                 if (s->cpu.drn == 0 && !s->cleardown_at)
                     s->cleardown_at = s->symbols + 800u + s->round_trip_symbols;
-                if (s->peer_cleardown && s->bits[33])
+                if (s->peer_cleardown && s->bits[33] && !s->cleardown_at)
                     s->cleardown_at = s->symbols + 800u + s->round_trip_symbols / 2;
             }
             if ((s->cpu.drn == 0 && s->cpu_sent && s->cpd_ack_seen)
@@ -464,15 +495,8 @@ void v92a4_rx(v92a4_t *s, const int16_t *samples, int count)
             /* 9.8.2.2.1-.2: Rd, then its transition.  Everything the 9.6
              * exchange latched starts again; the receiver has already moved
              * on to the renegotiation TRN2d. */
-            s->rn_due = true;
-            s->renegotiations++;
-            s->suvd = s->cpd_seen = s->remote_ack = s->ack_sent = false;
-            s->cpu_sent = s->cpu_retry = s->cpu_repeat = s->ed_seen = false;
-            s->cpd_ack_seen = s->cpu_designed = false;
-            s->trn2d_err2 = 0.0;
-            s->trn2d_errs = 0;
-            s->window_len = 0;
-            s->downstream = false;
+            if (!s->rn_due)
+                queue_renegotiation(s);
             fprintf(stderr, "[V92A] 9.8.2.2.1: Rd-to-R-bar-d transition (renegotiation %d)\n",
                     s->renegotiations);
         }

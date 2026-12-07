@@ -480,6 +480,7 @@ bool v90_set_v92_cpu(v90_state_t *s, const vpcm_cp_frame_t *cpu);
  * automatically (acknowledged CPd, then 100 ms + RTD/2).  Poll
  * v90_v92_cleardown_complete() to know when to disconnect. */
 bool v90_v92_request_cleardown(v90_state_t *s);
+bool v90_v92_cleardown_active(const v90_state_t *s);
 bool v90_v92_cleardown_complete(const v90_state_t *s);
 
 /* Copy the CPu-derived data-mode CP for native CPd construction. */

@@ -34,6 +34,8 @@ const char *v92a4_failure(const v92a4_t *s);
  * down -- answered with an acknowledged CPu, then V92A4_CLEARDOWN 100 ms +
  * RTD/2 later.  Configuring cfg->cp.drn = 0 makes this side the initiator:
  * V92A4_CLEARDOWN on an acknowledged CPd or 100 ms + RTD after its CPu. */
+/* 9.11: request data-mode cleardown via 9.8, or query release readiness. */
+bool v92a4_request_cleardown(v92a4_t *s);
 bool v92a4_cleardown(const v92a4_t *s);
 /* V.92 9.8.2.2: rate renegotiations answered so far, and whether one is in
  * progress (from R-bar-d to the new B1u).  Data stays V92A4_DATA's until Ru

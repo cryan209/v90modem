@@ -76,7 +76,8 @@
  * the lab's Terminals line does for a single analogue loop.
  *
  * --hold-seconds N keeps the call in data mode N seconds longer after the
- * payload, before any --X-after command.
+ * payload, before any --X-after command. --after-hold-seconds N pumps the
+ * line after those commands so an exchange started by ATH can finish.
  *
  * --dte-stall-seconds N stops the answering side's DTE reading its PTY for N
  * seconds from the moment the payloads start, as a busy terminal or a full
@@ -526,6 +527,7 @@ int main(int argc, char **argv)
     int alaw = 0;
     double seconds = 40.0;
     double hold_seconds = 0.0;
+    double after_hold_seconds = 0.0;
     int payload_on_connect = 0;
     double dte_stall_seconds = 0.0;
     int stall_until = -1;
@@ -568,6 +570,8 @@ int main(int argc, char **argv)
             payload_on_connect = 1;
         } else if (!strcmp(argv[i], "--hold-seconds") && i + 1 < argc) {
             hold_seconds = atof(argv[++i]);
+        } else if (!strcmp(argv[i], "--after-hold-seconds") && i + 1 < argc) {
+            after_hold_seconds = atof(argv[++i]);
         } else if (!strcmp(argv[i], "--expect") && i + 1 < argc) {
             expect = argv[++i];
         } else if (!strcmp(argv[i], "--expect-connect") && i + 1 < argc) {
@@ -978,6 +982,10 @@ int main(int argc, char **argv)
             pump_frames(side, tx, 40, frames);   /* 0.8 s: the command's effect crosses the line */
         }
     }
+
+    /* An AT command can return OK before its on-wire exchange finishes. */
+    if (after_hold_seconds > 0)
+        pump_frames(side, tx, (int)(after_hold_seconds*8000.0/FRAME), frames);
 
     for (int k = 0; k < 2; k++) {
         close(side[k].to_fd);

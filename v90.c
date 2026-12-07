@@ -799,6 +799,7 @@ struct v90_state_s {
     bool             v92_cleardown;           /* we initiated */
     bool             v92_peer_cleardown;      /* CPu/CPus carried drn = 0 */
     bool             v92_cpu_ack_received;    /* a CPu' -- the initiator's release */
+    bool             v92_tx_cpd_ack;         /* acknowledgement encoded in this CPd */
     bool             v92_cleardown_done;
     uint64_t         v92_cleardown_at;
     unsigned         v92_round_trip_symbols;
@@ -1674,6 +1675,7 @@ static bool v90_build_v92_cpd_native(v90_state_t *s)
      * timeout only CPd's go out, so without this Ed never followed the
      * analogue modem's SUVu'/CPu' (ESS: CPd' repeated until the B1u
      * deadline). */
+    s->v92_tx_cpd_ack = cpd.acknowledge;
     if (cpd.acknowledge)
         s->v92_ack_sent = true;
     s->v92_cpd_retry = false;
@@ -5001,13 +5003,12 @@ static uint8_t v90_phase3_codeword(v90_state_t *s)
                  * ack bit is gated on a real CPu having been received. */
                 s->v92_cpd_sent = true;
                 s->v92_cpd_end = s->v92_symbol_clock;
-                s->v92_cpd_retry = false;
                 /* 9.11 (Amd.1): the initiator goes on-hook on an
                  * acknowledged CP or 100 ms + RTD after its CP; the responder
                  * 100 ms + RTD/2 after its acknowledged CP. */
                 if (s->v92_cleardown && !s->v92_cleardown_at)
                     s->v92_cleardown_at = s->v92_cpd_end + 800u + s->v92_round_trip_symbols;
-                if (s->v92_peer_cleardown && s->v92_cpu_received)
+                if (s->v92_peer_cleardown && s->v92_tx_cpd_ack && !s->v92_cleardown_at)
                     s->v92_cleardown_at = s->v92_cpd_end + 800u + s->v92_round_trip_symbols / 2;
                 s->phase4_hold_logged = false;
                 s->sample_count = 0;
@@ -6702,11 +6703,12 @@ bool v90_set_v92_cpu(v90_state_t *s, const vpcm_cp_frame_t *cpu)
     if (cpu->drn == 0) {
         /* 9.11: the analogue modem is clearing down.  No data mapper to
          * configure; answer with an acknowledged CPd and go on-hook. */
-        if (!s->v92_peer_cleardown)
+        if (!s->v92_peer_cleardown) {
             fprintf(stderr, "[V90] V.92 9.11: CPu with drn=0, cleardown requested\n");
+            if (s->v92_cpd_sent || s->tx_phase == V90_TX_CP)
+                s->v92_cpd_retry = true; /* acknowledge the request in a new CPd */
+        }
         s->v92_peer_cleardown = true;
-        if (!s->v92_cpu_received && s->v92_cpd_sent)
-            s->v92_cpd_retry = true;     /* our CPd so far lacked the ack */
         s->v92_cpu_received = true;
         if (cpu->acknowledge)
             s->v92_remote_ack_received = true;
@@ -6991,6 +6993,11 @@ bool v90_v92_request_cleardown(v90_state_t *s)
     if (s->v92_cpd_sent)
         s->v92_cpd_retry = true;
     return true;
+}
+
+bool v90_v92_cleardown_active(const v90_state_t *s)
+{
+    return s && (s->v92_cleardown || s->v92_peer_cleardown);
 }
 
 bool v90_v92_cleardown_complete(const v90_state_t *s)

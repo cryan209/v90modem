@@ -65,7 +65,7 @@ a separate review of their reserved-field acceptance rules.
 | Amd.1 item 3, 8.7.6 | TRN2u resets scrambler except second TRN2u of a silent renegotiation; context-specific differential seed | `v92_trn2u_tx_start_context()`: INITIAL (reset, E1u sign), RENEG_FIRST (reset, zero), RENEG_SECOND (scrambler continues through E2u, E2u sign). `test_spec_trn2u_contexts()` grades the transmitted signs against an independent GPA/differential model, with the reset-at-the-wrong-place control disagreeing. |
 | Amd.1 item 4, Table 31 | Silent-period request at bit 32, CPu acknowledgement at 33, reserved receive behavior | Codec supports both fields; reserved acceptance fixed here. Digital initial startup requests no silence. Analogue controller explicitly rejects a silence request; renegotiation remains absent. |
 | Amd.1 item 5, 8.6.6 | Differential SCR with Jp-prime continuity | Fixed and independently waveform-tested here. |
-| Amd.1 item 6, 9.11 | drn=0 cleardown in CPt/CPu/CPus/CPd, acknowledgement and role-dependent waits, no silence request | `v92_rn.c`: cleardown through 9.8 or 9.9 from either role, silence refused to its initiator, initiator on-hook on the acknowledged CP or 100 ms + RTD, responder 100 ms + RTD/2 after its acknowledged CP -- graded in `v92_rn_test` (1122 T against 1120 minimum; 1266 T against 1440 maximum). Also through the real Phase 4 of both sides: `v90_v92_request_cleardown()` / a CPu with drn=0 in `v90.c`, `v92a_config_t.cleardown` / a CPd with drn=0 in `v92_analogue_phase4.c` (which rejected drn=0 as an unsupported profile, and whose `v90_analogue_phase4_init()` rejected a drn=0 CP's K). `test_cleardown_pair()`: both initiators, both laws, no E or B1, both on-hook. Not wired to the engine. |
+| Amd.1 item 6, 9.11 | drn=0 cleardown in CPt/CPu/CPus/CPd, acknowledgement and role-dependent waits, no silence request | `v92_rn.c`: cleardown through 9.8 or 9.9 from either role, silence refused to its initiator, initiator on-hook on the acknowledged CP or 100 ms + RTD, responder 100 ms + RTD/2 after its acknowledged CP -- graded in `v92_rn_test` (1122 T against 1120 minimum; 1266 T against 1440 maximum). Also through the real Phase 4 of both sides: `v90_v92_request_cleardown()` / a CPu with drn=0 in `v90.c`, `v92a_config_t.cleardown` / a CPd with drn=0 in `v92_analogue_phase4.c` (which rejected drn=0 as an unsupported profile, and whose `v90_analogue_phase4_init()` rejected a drn=0 CP's K). `test_cleardown_pair()`: both initiators, both laws, no E or B1, both on-hook. The engine now runs data-mode `ATH` through 9.8; see below. |
 | Amd.1 item 7, Table 32 | MH sequence fields, denial reasons and reserved codes | `v92_mh.c` codec + framer, graded by an independent CRC oracle in `v92_mh_test` (every signal x info, every single-bit error, undefined signal ignored, reserved info flagged not rejected). Not yet wired to the INFO-modulation line signals. |
 | Amd.1 items 8/9, 9.10.1/Figure 20 | MH transition timing | Superseded by Cor.1; do not implement the earlier unconditional optional-Tone-RT rule. |
 | Amd.2, new 9.10.3 | Suspend and resume error correction; preserve original V.42 C/R roles; no new XID or link establishment | `v42_suspend()`/`v42_resume()` in vendored SpanDSP, `ds_suspend_link()`/`ds_resume_link()` in `data_stack.h`. Timer frozen in ms (rescaled to the new rate), cut-off frame discarded both ends, immediate RR/RNR P=1 checkpoint if I-frames are outstanding. `v42_link_test`: 30 s clocked hold with noise, resume 9600->4800 and 4800->28800, byte-exact, one XID, worst 296 ms to data; the same test with suspend removed disconnects. Not yet called by the engine. |
@@ -359,3 +359,26 @@ MD (8.5.3) is V.34 10.1.3.5's manufacturer-defined signal: an analogue
 modem that always declares a zero-length MD is conformant, so "analogue MD
 generation remains zero-only" is not a gap.  The digital side's handling of
 a peer's non-zero MD is covered by the startup tests.
+
+## Data-mode ATH uses V.92 §9.11 cleardown
+
+For an established PCM-upstream call, `ATH` now opens a §9.8 exchange on
+its next data-frame boundary. The digital modem starts with Rd and sends
+CPd with drn=0; the analogue modem starts with Ru and sends CPu with drn=0.
+The peer sends an acknowledged CP and waits 100 ms plus half the round
+trip after that CP. The initiator releases on a valid acknowledged CP or
+100 ms plus a round trip after its own CP. Repeated CPs cannot postpone the
+release deadline. Neither direction enters E or B1 during cleardown.
+
+If the peer never completes the exchange, a local ATH still disconnects
+rather than retraining. Aside from earlier line-loss or exchange timeouts,
+there is an 8 s local guard. A second ATH still disconnects immediately.
+
+Engine pairs completed 4/4 ATH exchanges (both initiators in µ-law and
+A-law, with an 80 ms simulated round trip on A-law). From ATH to the last
+modem's release took 2.32–2.48 s. Both DTEs received the payload before
+ATH. Only the remote DTE got NO CARRIER. With the peer's upstream muted
+and S10 disabled, the digital initiator released at the unanswered-exchange
+timeout rather than retraining. These are engine tests, not qualification
+against foreign modems or a live SIP BYE timing test. This path uses the
+native datapumps, not the standalone `v92_rn` controller or §9.9 FPE.

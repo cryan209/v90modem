@@ -1786,6 +1786,9 @@ static bool           g_v92_info0_peer_short_phase2 = false;
 static bool           g_v92_info0_mutual = false;
 static bool           g_v92_info0_peer_logged = false;
 static bool           g_v92_active = false;
+/* Local ATH must eventually release even if the peer never exchanges CPs. */
+static uint64_t       g_v92_cleardown_deadline_ms;
+#define V92_CLEARDOWN_GUARD_MS 8000
 
 /* V.92 9.10 modem-on-hold (v92_mh.h, v92_mh_line.h).  Opt-in with
  * ME_V92_MH=1 and only on a call where both INFO0 frames advertised V.92:
@@ -11100,7 +11103,9 @@ static void v92_live_p4u_frame(void *user_data,
         } else if (accepted) {
             accepted = v90_set_v92_cpu(g_v90, &vp);
             if (accepted) {
-                if (g_v92_rn_rx_active && !v90_v92_cpd_designed(g_v90)) {
+                if (v90_v92_cleardown_active(g_v90)) {
+                    g_v92_rn_arm_pending = false; /* §9.11 has no B1u. */
+                } else if (g_v92_rn_rx_active && !v90_v92_cpd_designed(g_v90)) {
                     g_v92_rn_arm_pending = true;
                     ME_LOG("[ME] V.92 9.8: CPu before our CPd is designed; B1u receiver armed once it is\n");
                 } else if (g_v92_rn_rx_active) {
@@ -11342,6 +11347,7 @@ static void cleanup_v34_v90_training_locked(void)
     g_v92_ru_watch_on = g_v92_ru_heard = g_v92_rn_responding = false;
     g_v92_rn_rx_active = false;
     g_v92_rn_arm_pending = false;
+    g_v92_cleardown_deadline_ms = 0;
     g_v92_active = false;
     g_peer_lapm_signalled = false;
     g_v90a_answering = false;
@@ -11763,6 +11769,11 @@ static bool restart_v90_phase2_locked(const char *reason)
 
     if (g_mod != ME_MOD_V90 || !g_v34)
         return false;
+    if (g_v92_cleardown_deadline_ms) {
+        ME_LOG("[ME] V.92 9.11: retrain during local cleardown; releasing bearer\n");
+        g_state = ME_HANGUP;
+        return false;
+    }
     v34_ff_abandon_locked("retrain before it was confirmed");
 
     /* V.90 9.5.1.1-.2 omits INFO0, not the configured receive ceiling.
@@ -11986,6 +11997,11 @@ static bool restart_v90_analogue_phase2_locked(const char *reason)
     }
     if (g_mod != ME_MOD_V90 || !me_v90_analogue_role() || !g_v34)
         return false;
+    if (g_v92_cleardown_deadline_ms) {
+        ME_LOG("[ME] V.92 9.11: retrain during local cleardown; releasing bearer\n");
+        g_state = ME_HANGUP;
+        return false;
+    }
     bps = g_v34_start_bps ? g_v34_start_bps : max_v34_bps_for_baud(3200);
     /* As the digital side: our own 3429 choice (INFO1a code 5) that
        retrained before data is not repeated in this call. */
@@ -17059,6 +17075,20 @@ void me_answer(void)
 void me_hangup(void)
 {
     pthread_mutex_lock(&g_state_mtx);
+    /* V.92 §9.11 (Amd.1): send a zero-rate CP in a §9.8 exchange before
+     * releasing the bearer. A second ATH, or ATH outside stable data, is hard. */
+    if (g_mod == ME_MOD_V90 && g_state == ME_DATA && !g_v92_cleardown_deadline_ms
+        && ((g_v92a && v92a4_request_cleardown(v92a_phase4(g_v92a)))
+            || (g_v92_active && g_v90 && !v90_v92_cleardown_active(g_v90)
+                && !v90_rate_renegotiation_active(g_v90)
+                && !v90_rate_renegotiation_pending(g_v90)
+                && v90_request_rate_renegotiation(g_v90)
+                && v90_v92_request_cleardown(g_v90)))) {
+        g_v92_cleardown_deadline_ms = trace_now_ms() + V92_CLEARDOWN_GUARD_MS;
+        trace_phase("V92 9.11 initiating cleardown (%s)", g_v92a ? "CPu drn=0" : "CPd drn=0");
+        pthread_mutex_unlock(&g_state_mtx);
+        return;
+    }
     /* V.90 §9.7 requires a data-mode disconnect to send drn=0 in a rate
      * sequence.  Keep SIP up until one complete CP has gone on the wire; a
      * second request, or a call outside stable analogue V.90 data, is hard. */
@@ -17118,6 +17148,7 @@ static void v92_call_state_reset_locked(void)
     g_v92_pcm_upstream_withdrawn = false;
     g_v90_3429_withdrawn = false;
     g_v92_data_since_ms = 0;
+    g_v92_cleardown_deadline_ms = 0;
     g_v92_active = false;
     g_v92_v8_offered = false;
     g_v92_info0_local_advertised = false;
@@ -21060,10 +21091,27 @@ static int v92a_data_bit(void *user)
     return g_state == ME_DATA ? ds_tx_get_bit(&g_data_stack) : 1;
 }
 
+static bool me_v92_cleardown_guard_locked(void)
+{
+    if (!g_v92_cleardown_deadline_ms || trace_now_ms() < g_v92_cleardown_deadline_ms)
+        return false;
+    ME_LOG("[ME] V.92 9.11: cleardown exchange timed out; releasing bearer\n");
+    g_state = ME_HANGUP;
+    return true;
+}
+
 static void me_v92a_progress_locked(void)
 {
     if (!g_v92a) return;
     v92a4_t *p4 = v92a_phase4(g_v92a);
+    if (v92a4_cleardown(p4)) {
+        trace_phase("V92 9.11 analogue cleardown complete (%s)",
+                    g_v92_cleardown_deadline_ms ? "initiated" : "responded");
+        g_state = ME_HANGUP;
+        return;
+    }
+    if (me_v92_cleardown_guard_locked())
+        return;
     int stage = p4 ? 100 + v92a4_stage(p4) : v92a_stage(g_v92a);
     if (stage != g_v92a_last_stage) {
         ME_LOG("[ME] V.92 analogue startup stage=%d\n", stage);
@@ -21864,9 +21912,13 @@ static void prepare_v90_phase3_locked(void)
         }
         if (g_v90) {
             if (g_v92_active) {
+                int rtd = v34_get_round_trip_delay_samples(g_v34);
+
                 v90_enable_v92_phase3(g_v90);
                 v90_enable_v92_mode(g_v90);
                 v90_enable_v92_native_cpu_rx(g_v90);
+                /* §9.6.1.1.3 and §9.11 use Phase 2's round-trip delay. */
+                v90_set_v92_round_trip_symbols(g_v90, rtd > 0 ? (unsigned)rtd : 0);
                 v92_cp_rx_init(&g_v92_cp_rx,
                                g_v92_trn2u_points,
                                g_law == ME_LAW_ALAW,
@@ -22184,9 +22236,20 @@ static void enter_v90_phase4_rx_locked(void)
 
 /* Called with g_state_mtx held. Returns true when codewords were generated
  * without a linear-PCM round trip. */
+/* Called after generating media, so the last acknowledged CP is not lost
+ * when the SIP control thread sees ME_HANGUP (V.92 §9.11). */
+static void me_v92_digital_cleardown_progress_locked(void)
+{
+    if (g_v92_active && v90_v92_cleardown_complete(g_v90)) {
+        trace_phase("V92 9.11 digital cleardown complete (%s)",
+                    g_v92_cleardown_deadline_ms ? "initiated" : "responded");
+        g_state = ME_HANGUP;
+    }
+}
+
 static bool generate_v90_raw_codewords_locked(uint8_t *codewords, int len)
 {
-    if (!codewords || len <= 0 || g_mod != ME_MOD_V90)
+    if (!codewords || len <= 0 || g_mod != ME_MOD_V90 || me_v92_cleardown_guard_locked())
         return false;
 
     if (g_state == ME_TRAINING && g_v34) {
@@ -22335,6 +22398,7 @@ static bool generate_v90_raw_codewords_locked(uint8_t *codewords, int len)
             }
         }
 
+        me_v92_digital_cleardown_progress_locked();
         if (v90_get_tx_phase(g_v90) == V90_TX_DATA) {
             enter_v90_data_locked();
             if (pos < len)
@@ -22401,6 +22465,11 @@ static bool generate_v90_raw_codewords_locked(uint8_t *codewords, int len)
             v90_reneg_cp_report_locked("complete");
 
         if (v90_rate_renegotiation_timed_out(g_v90)) {
+            if (g_v92_cleardown_deadline_ms) {
+                ME_LOG("[ME] V.92 9.11: cleardown exchange timed out; releasing bearer\n");
+                g_state = ME_HANGUP;
+                return false;
+            }
             v90_reneg_cp_report_locked("timeout");
             if (g_v90_ua_pending_bps > 0 && !g_v90_ua_peer_ignores_rd) {
                 /* The rate still changes, by the retrain below; but the
@@ -22711,6 +22780,7 @@ static bool generate_v90_raw_codewords_locked(uint8_t *codewords, int len)
             }
             if (pos < len)
                 generate_v90_data_codewords_locked(codewords + pos, len - pos);
+            me_v92_digital_cleardown_progress_locked();
             return true;
         }
 

@@ -47,10 +47,9 @@ static int events;
    originator (V.8 CI/CM side); the host places the call. */
 static void interactive_dial(const char *uri, void *p) {(void)p; hung=0; me_dial(uri); events|=PEER_EV_DIAL;}
 static void interactive_answer(void *p) {(void)p; events|=PEER_EV_ANSWER;}
-/* ATH: the engine decides when the bearer goes (§9.7 cleardown, V.110
-   7.1.4.1, V.91 8.6) and says so with ME_HANGUP, which peer_frame() and
-   peer_events() pass on. */
-static void interactive_hangup(void *p) {(void)p; me_hangup();}
+/* ATH: let the engine send cleardown and report ME_HANGUP, even when
+   the harness provides dial/answer itself. */
+static void hangup(void *p) {(void)p; me_hangup();}
 static me_law_t law=ME_LAW_ULAW;
 static const char *source_path;
 static unsigned long source_at=120000, count, capture_flushed;
@@ -85,8 +84,8 @@ int peer_setup(int argc,char **argv) {
     Keep the existing diagnostic default for ordinary interoperability tests. */
  const char *quiet=getenv("ENGINE_PEER_QUIET");
  me_set_verbose(!(quiet && atoi(quiet)!=0)); me_init();
- if(interactive) di_set_callbacks(interactive_dial,interactive_answer,interactive_hangup,NULL);
- else di_set_callbacks(dial,control,control,NULL);
+ if(interactive) di_set_callbacks(interactive_dial,interactive_answer,hangup,NULL);
+ else di_set_callbacks(dial,control,hangup,NULL);
  if(di_open(pty)<0)return 2;
  me_set_law(law);
  return 0;
