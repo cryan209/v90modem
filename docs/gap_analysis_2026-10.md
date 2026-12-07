@@ -88,7 +88,11 @@ That is the vendors' real code, not their chips on a real line.
   Plain V.34 against D-Modem's own pump now passes too (33600 both ways,
   LAPM, 2/2). Its B1 turns to data after 8 mapping frames, and we were
   calibrating on the whole frame; see `dmodem_interop.md`, 1 December.
-- Our analogue role still does not answer V.92 retrains.
+- **V.92 digital-initiated retrain:** the analogue role now answers Tone B
+  (9.7.2.2) and resumes PCM upstream and LAPM. Both laws carry 32 KiB exact
+  each way across the retrain in engine pairs, with a separate Quick Connect
+  and reversed-call case. Hardware and analogue-initiated recovery are
+  not qualified ([V.92 startup](v92_full_startup.md#analogue-response-to-a-digital-retrain-9722)).
 
 ## Refresh, 18 November 2026
 

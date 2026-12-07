@@ -1,5 +1,5 @@
 /*
- * v92_tone_a_test.c — Tone A on a V.92 PCM upstream (Cor.1 9.7.1.2).
+ * v92_tone_a_test.c — V.92 retrain tone qualification (9.7.1.2 / 9.7.2.2).
  */
 #include "v92_tone_a.h"
 #include "v92_trn2u.h"
@@ -22,7 +22,8 @@ static int16_t g711(int law, int v)
 }
 
 /* Feed n samples from gen(); return the sample index of detection, or -1. */
-static int run(int law, int n, int (*gen)(int), int echo_db)
+static int run_tone(int law, int n, int (*gen)(int), int echo_db,
+                    bool (*put)(v92_tone_a_t *, const int16_t *, int))
 {
     v92_tone_a_t t;
     int16_t x[80];
@@ -35,19 +36,25 @@ static int run(int law, int n, int (*gen)(int), int echo_db)
                 v += (int)((double)((int)(rnd() % 16000) - 8000) * pow(10.0, -echo_db / 20.0));
             x[k] = g711(law, v);
         }
-        if (v92_tone_a_put(&t, x, 80))
+        if (put(&t, x, 80))
             return i + 80;
     }
     return -1;
 }
 
+static int run(int law, int n, int (*gen)(int), int echo_db)
+{
+    return run_tone(law, n, gen, echo_db, v92_tone_a_put);
+}
+
 static int onset;
 static int tone_len;
+static int tone_hz = 2400;
 static int gen_tone(int i)
 {
     if (i < onset || i >= onset + tone_len)
         return (int)(rnd() % 4000) - 2000;            /* a wideband upstream */
-    return (int)(5690.0 * cos(2.0 * M_PI * 2400.0 * i / 8000.0));   /* -12 dBm0 */
+    return (int)(5690.0 * cos(2.0 * M_PI * tone_hz * i / 8000.0));   /* -12 dBm0 */
 }
 
 static v92_trn2u_tx_t trn;
@@ -74,7 +81,19 @@ int main(void)
     for (int law = 0; law < 2; law++) {
         int worst = 0;
 
+        tone_hz = 1200;
         tone_len = 8000;
+        for (onset = 4000; onset < 4080; onset += 8) {
+            int at = run_tone(law, 16000, gen_tone, 0, v92_tone_b_put);
+            assert(at - onset > 400 && at - onset <= 560);
+        }
+        onset = 4000;
+        assert(run(law, 16000, gen_tone, 0) < 0); /* Tone B is not Tone A. */
+        tone_len = 400;
+        assert(run_tone(law, 16000, gen_tone, 0, v92_tone_b_put) < 0);
+        tone_hz = 2400;
+        tone_len = 8000;
+        assert(run_tone(law, 16000, gen_tone, 0, v92_tone_b_put) < 0);
         for (onset = 4000; onset < 4080; onset += 8) {
             int at = run(law, 16000, gen_tone, 0);
             int ms = (at - onset) / 8;

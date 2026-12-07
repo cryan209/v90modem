@@ -15,10 +15,9 @@ void v92_tone_a_init(v92_tone_a_t *t)
     memset(t, 0, sizeof(*t));
 }
 
-bool v92_tone_a_put(v92_tone_a_t *t, const int16_t *x, int n)
+static bool retrain_tone_put(v92_tone_a_t *t, const int16_t *x, int n,
+                             double coeff)
 {
-    /* 2cos(2*pi*2400/8000) */
-    const double coeff = -0.61803398874989;
     bool fire = false;
 
     for (int i = 0; i < n; i++) {
@@ -44,4 +43,14 @@ bool v92_tone_a_put(v92_tone_a_t *t, const int16_t *x, int n)
         }
     }
     return fire;
+}
+
+bool v92_tone_a_put(v92_tone_a_t *t, const int16_t *x, int n)
+{
+    return retrain_tone_put(t, x, n, -0.61803398874989); /* 2cos(2*pi*2400/8000) */
+}
+
+bool v92_tone_b_put(v92_tone_a_t *t, const int16_t *x, int n)
+{
+    return retrain_tone_put(t, x, n, 1.17557050458495); /* 2cos(2*pi*1200/8000) */
 }

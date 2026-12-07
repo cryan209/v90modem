@@ -4559,6 +4559,7 @@ static v90_analogue_phase3_t *g_v90a = NULL;
 static v92a_t *g_v92a = NULL;
 static int g_v92a_last_stage = -1;
 static int g_v92a_rn_seen = 0;   /* v92a4_renegotiations() already reported */
+static v92_tone_a_t g_v92a_tone_b;
 static bool     g_v90a_started = false;
 static vpcm_analogue_peer_t g_v90a_peer;
 
@@ -11966,11 +11967,13 @@ static bool restart_v90_phase2_locked(const char *reason)
     return true;
 }
 
-/* V.90 §9.5.2, analogue role.  Unlike a fresh call, retrain skips INFO0 and
- * resumes at the Tone A/Tone B ranging exchange (§9.2.2.1.3-.4). */
+/* V.90 §9.5.2 / V.92 §9.7.2, analogue role. A retrain skips INFO0 and
+ * resumes at the Tone A/Tone B exchange. */
 static bool restart_v90_analogue_phase2_locked(const char *reason)
 {
     int bps;
+    bool v92_pcm = g_v92a != NULL;
+    v34_v90_info0a_t info0d = {0};
 
     if (g_mod == ME_MOD_V34 && g_v90a_v34_active && me_v90_analogue_role()) {
         /* §9.2.2.1.9: "Any subsequent retrains shall use Phase 2 of V.90
@@ -11993,6 +11996,8 @@ static bool restart_v90_analogue_phase2_locked(const char *reason)
         trace_phase("V90 analogue 3429 upstream withdrawn after a failed attempt");
     }
 
+    /* V.92 §9.3: the startup INFO0 exchange governs subsequent retrains. */
+    v34_get_v90_received_info0a(g_v34, &info0d);
     v92a_free(g_v92a);
     g_v92a = NULL;
     g_v92a_last_stage = -1;
@@ -12045,6 +12050,8 @@ static bool restart_v90_analogue_phase2_locked(const char *reason)
     v34_set_v90_mode(g_v34, (g_law == ME_LAW_ALAW) ? 1 : 0);
     v34_set_v90_u_info(g_v34, g_v90a_u_info);
     v34_set_v92_info0_capabilities(g_v34, g_enable_v92, 0);
+    /* Short Phase 2 may have established V.92 without a new INFO0d. */
+    v34_set_v90_peer_info0_flags(g_v34, info0d.raw_26_27 | (v92_pcm ? 2 : 0));
     v34_set_v92_pcm_upstream_capability(g_v34,
         g_enable_v92 && v92_pcm_upstream_advertised());
     v34_set_v90_upstream_3429(g_v34, me_v90_upstream_3429_offered() ? 1 : 0);
@@ -12079,10 +12086,11 @@ static bool restart_v90_analogue_phase2_locked(const char *reason)
     g_notch.active = false;
     notch_filter_init(&g_notch, 2400.0f, 30.0f, 8000.0f);
     g_v90_phase2_restarts++;
-    ME_LOG("[ME] V.90 analogue: %s; §9.5.2 retrain %u (3200/%d)\n",
-           reason ? reason : "retrain requested", g_v90_phase2_restarts, bps);
-    trace_phase("V90a 9.5.2 retrain attempt=%u profile=3200/%d",
-                g_v90_phase2_restarts, bps);
+    ME_LOG("[ME] %s analogue: %s; §%s retrain %u (3200/%d)\n",
+           v92_pcm ? "V.92" : "V.90", reason ? reason : "retrain requested",
+           v92_pcm ? "9.7.2" : "9.5.2", g_v90_phase2_restarts, bps);
+    trace_phase("%s retrain attempt=%u profile=3200/%d",
+                v92_pcm ? "V92a 9.7.2" : "V90a 9.5.2", g_v90_phase2_restarts, bps);
     return true;
 }
 
@@ -19069,8 +19077,16 @@ void me_rx_audio(const int16_t *amp, int len)
      * here exactly once. Physical 8 kHz linear input uses this same seam. */
     pthread_mutex_lock(&g_state_mtx);
     if (g_v92a && (g_state == ME_TRAINING || g_state == ME_DATA)) {
-        v92a_rx(g_v92a, amp, len);
-        me_v92a_progress_locked();
+        /* V.92 §9.7.2.2: the PCM receiver owns Phase 3 onward, so SpanDSP
+         * cannot see the digital modem's Tone B until we give it Phase 2. */
+        if (v92_tone_b_put(&g_v92a_tone_b, amp, len)) {
+            ME_LOG("[ME] V.92 9.7.2.2: Tone B for >50 ms; responding to retrain\n");
+            if (!restart_v90_analogue_phase2_locked("V.92 peer Tone B"))
+                g_state = ME_HANGUP;
+        } else {
+            v92a_rx(g_v92a, amp, len);
+            me_v92a_progress_locked();
+        }
         pthread_mutex_unlock(&g_state_mtx);
         /* Every other datapump's return path drains the received octets to
            the DTE; this one never did, so a bit-exact downstream reached
@@ -21066,7 +21082,18 @@ static void me_v92a_progress_locked(void)
         const v92_cpd_frame_t *cpd = v92a4_cpd(p4);
         int upstream = ((int)cpd->selected_upstream_drn + 17)*8000/6;
         int downstream = v92a4_downstream_rate(p4);
-        data_stack_start_online(upstream, g_calling_party);
+        bool resumed = g_retrain_from_data;
+
+        if (resumed && me_ec_redetect_on_resume_locked(upstream)) {
+            /* Detection did not finish before the retrain; restart it. */
+        } else if (resumed) {
+            g_retrain_from_data = false;
+            g_data_connect_rate = upstream;
+            ds_line_restored(&g_data_stack, upstream);
+            ME_LOG("[ME] V.92 analogue retrain complete; resuming the existing data link\n");
+        } else {
+            data_stack_start_online(upstream, g_calling_party);
+        }
         g_report_tx_rate = upstream;
         g_report_rx_rate = downstream;
         g_state = ME_DATA;
@@ -21075,7 +21102,7 @@ static void me_v92a_progress_locked(void)
         ME_LOG("[ME] V.92 analogue B1u/B1d complete: upstream=%d downstream=%d\n",
                upstream, downstream);
         trace_phase("V92 analogue DATA: upstream=%d downstream=%d", upstream, downstream);
-        if (g_data_framing != DS_FRAMING_V42) {
+        if (!resumed && g_data_framing != DS_FRAMING_V42) {
             g_data_connect_reported = true;
             di_on_connected(downstream);
         }
@@ -21193,6 +21220,7 @@ static void prepare_v90_analogue_phase3_locked(void)
         }
         g_v90a_started = true; /* stop SpanDSP's V.34 primary receiver */
         g_v92a_last_stage = -1;
+        v92_tone_a_init(&g_v92a_tone_b);
         ME_LOG("[ME] V.92 analogue Table 18 selected: linear PCM, U_INFO=%d RTD=%u\n",
                pcm.u_info, pcm.round_trip_symbols);
         return;
@@ -22019,8 +22047,8 @@ static void enter_v90_data_locked(void)
         g_retrain_from_data = false;
         g_data_connect_rate = downstream_rate;
         ds_line_restored(&g_data_stack, downstream_rate);
-        ME_LOG("[ME] V.90 retrain complete; resuming the existing data link "
-               "(downstream %d bps)\n", downstream_rate);
+        ME_LOG("[ME] %s retrain complete; resuming the existing data link "
+               "(downstream %d bps)\n", g_v92_active ? "V.92" : "V.90", downstream_rate);
     } else {
         data_stack_start_online(downstream_rate, g_calling_party);
     }
@@ -22372,8 +22400,9 @@ static bool generate_v90_raw_codewords_locked(uint8_t *codewords, int len)
 
         if (v90_retrain_probe_due_locked()) {
             g_v90_retrain_probe_done = true;
-            ME_LOG("[ME] V.90: ME_V90_RETRAIN_AFTER_MS probe; initiating a "
-                   "§9.5.1.1 retrain\n");
+            ME_LOG("[ME] %s: ME_V90_RETRAIN_AFTER_MS probe; initiating a "
+                   "§%s retrain\n", g_v92_active ? "V.92" : "V.90",
+                   g_v92_active ? "9.7.1.1" : "9.5.1.1");
             (void) restart_v90_phase2_locked(
                 "retrain probe (ME_V90_RETRAIN_AFTER_MS)");
             return false;

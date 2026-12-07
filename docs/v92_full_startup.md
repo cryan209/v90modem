@@ -578,9 +578,9 @@ Two defects of ours, fixed:
    the peer's bits in SpanDSP.
 
 `ME_V90_RETRAIN_AFTER_MS` (test hook, the sibling of
-`ME_V34_RETRAIN_AFTER_MS`) initiates a 9.5.1.1 retrain n ms into data. Our own
-V.92 analogue role does not answer a retrain yet, so this is checked against
-slmodemd only.
+`ME_V34_RETRAIN_AFTER_MS`) initiates a V.92 9.7.1.1 (or V.90 9.5.1.1)
+retrain n ms into data. The original tests here used slmodemd; see below
+for the analogue engine's 9.7.2.2 response.
 
 ### Retrains against slmodemd: one PCM-upstream attempt, then a V.34 upstream
 
@@ -777,3 +777,19 @@ acknowledgement, the engine starts a §9.5.1.1 retrain, sharing the
 two-per-call cap of the "no upstream after E" retrain. A normal lock comes
 about 120 ms after the acknowledgement. The §9.4.1 B1 deadline cannot cover
 V.92, because INFO1a to B1u lock takes about 16 s, longer than its 15 s.
+
+### Analogue response to a digital retrain (9.7.2.2)
+
+The V.92 analogue PCM receiver bypasses SpanDSP after Phase 2, so it used
+not to see the digital modem's Tone B and stayed in DATA while the digital
+modem restarted Phase 2. The analogue PCM path now qualifies 1200 Hz Tone B
+for more than 50 ms and hands the line back to the existing 70 ms silence / Tone A
+Phase 2 sequence. It carries forward the peer's V.92 capability (9.3) and
+resumes the established LAPM link after B1u/B1d instead of opening a new one.
+
+Engine-pair tests force a digital-side retrain 1600 ms into data. Both ends
+return to V.92 at 48000 upstream / 56000 downstream, with 32 KiB byte-exact
+each way across the retrain in both laws (about 14 s for the slower direction,
+including retraining). A third row reverses call direction and starts with
+Quick Connect. This is software loopback coverage, not hardware qualification
+or a test of analogue-initiated retrain.
