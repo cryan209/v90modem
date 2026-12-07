@@ -115,8 +115,18 @@ what is still open (V120-5, break -- since done at the framing level, see below)
   every frame. Not implemented: re-negotiating after data has started ("for
   further study" in C.2.1), manufacturer-ID user data, V.44, the P0 = 1/2
   single-direction offers (we ask for both and answer what we are asked).
-  Not implemented either: FRMR, our own RNR (the DTE-side ring does not back-pressure V.120 yet),
-  and the V.42-style "mode collision" handling of 4.2.3.
+  **Receive backpressure (Q.922 §5.6.6 / Q.921 §5.6.6):** in acknowledged
+  mode the TA advertises RNR below one-quarter free DTE receive space (or
+  when an entire I-frame would not fit) and RR when at least half is free
+  and the refused frame can fit. I-frames received while busy do not advance
+  N(R) or the V.42bis decoder; Annex C reserves room for worst-case expansion
+  before accepting a frame. UI still has no lossless receive backpressure.
+  The `ATI11` counter records RNR holds. In loopback a 15 s PTY read stall
+  produced one hold and transferred 64 KiB byte-exact in each direction,
+  in µ-law without compression and in A-law with Annex C. The wire tests
+  also lose the first RNR and recover through subsequent T200 polls.
+  Still not implemented: FRMR and the V.42-style "mode collision" handling
+  of 4.2.3.
 - **Break (audit V120-5).** Both directions exist at the framing level:
   `cc_send_break()` sends a frame with BR = 1 after every character already
   pulled (3.1.1.2, 7.2.2), holds the DTE's data for the break's length and

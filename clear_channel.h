@@ -162,7 +162,7 @@ typedef struct {
     int brk_ms;
     uint64_t brk_end_at;
     int v110_brk_bits;
-    cc_room_fn room;             /* optional: V.110 flow control, 5.4.2 */
+    cc_room_fn room;             /* optional: DTE receive capacity for V.110 / V.120 */
     bool v110_rx_hold;           /* we are sending X OFF: our buffer is full */
 
     hdlc_tx_state_t *htx;
@@ -183,6 +183,9 @@ typedef struct {
     cc_lf_state_t lf_state;
     int lf_vs, lf_va, lf_vnew, lf_vr, lf_retries;
     bool lf_peer_busy, lf_rej_sent, lf_timer_rec, lf_enquire;
+    bool lf_rx_busy, lf_pend_status;
+    int lf_rx_need;              /* reserve for the frame refused while busy */
+    uint64_t lf_rx_holds;
     bool lf_pend_ack, lf_pend_ua, lf_pend_dm, lf_pend_f, lf_pend_rr_f, lf_pend_rej, lf_pend_rej_f;
     bool lf_t200_on;
     uint64_t lf_t200_at;
@@ -314,6 +317,9 @@ void cc_v120_set_verify(clear_channel_t *cc, bool on);
  * agrees to no more than asked).  Needs cc_v120_set_ack(); a peer that does
  * not answer in NM20 tries gets uncompressed data (C.2.3 a). */
 void cc_v120_set_compression(clear_channel_t *cc, bool on);
+/* Q.922 5.6.6: advertise RNR/RR based on DTE receive capacity in
+ * acknowledged mode. Without this callback, the sink always accepts data. */
+void cc_v120_set_rx_room(clear_channel_t *cc, cc_room_fn room);
 /* V.110 5.4.2: turn X OFF towards the far end when the DTE-side receive
  * buffer is under a quarter free (characters already in flight still fit),
  * back ON once it is over a half free.  Only in the data transfer state. */

@@ -1049,8 +1049,9 @@ int main(int argc, char **argv)
             printf("  %-6s FAIL: binary transfer did not finish in DATA\n", s->name);
             failed = 1;
         }
+        /* AT results can follow a binary payload containing NULs. */
         for (int q = 0; q < s->n_absent; q++) {
-            if (strstr(s->dte, s->absent[q])) {
+            if (memmem(s->dte, s->dte_len, s->absent[q], strlen(s->absent[q]))) {
                 printf("  %-6s FAIL: DTE stream contains \"%s\"\n", s->name, s->absent[q]);
                 failed = 1;
             }
@@ -1063,13 +1064,14 @@ int main(int argc, char **argv)
 
             snprintf(seq, sizeof(seq), "%s", s->seq[q]);
             for (tok = strtok_r(seq, "|", &save); tok; tok = strtok_r(NULL, "|", &save)) {
-                const char *hit = strstr(at, tok);
+                size_t len = strlen(tok);
+                const char *hit = memmem(at, s->dte_len - (size_t)(at - s->dte), tok, len);
 
                 if (!hit) {
                     ok = 0;
                     break;
                 }
-                at = hit + strlen(tok);
+                at = hit + len;
             }
             if (!ok) {
                 printf("  %-6s FAIL: DTE stream lacks \"%s\" (in order)\n", s->name, s->seq[q]);

@@ -1246,6 +1246,77 @@ static void test_v120_replay_ack(void)
     free(e);
 }
 
+typedef struct {
+    end_t e;
+    int capacity, used, overruns;
+    bool draining;
+} v120_flow_end_t;
+
+static void v120_flow_room(void *ctx, int *room, int *size)
+{
+    v120_flow_end_t *f = ctx;
+
+    *size = f->capacity;
+    *room = f->capacity - f->used;
+}
+
+static void v120_flow_push(void *ctx, uint8_t b)
+{
+    v120_flow_end_t *f = ctx;
+
+    if (f->used == f->capacity) {
+        f->overruns++;
+        return;
+    }
+    if (!f->draining)
+        f->used++;
+    end_push(&f->e, b);
+}
+
+static void test_v120_rx_flow(bool compress)
+{
+    end_t *ea = calloc(1, sizeof(*ea));
+    v120_flow_end_t *eb = calloc(1, sizeof(*eb));
+    clear_channel_t a, b;
+
+    printf("V.120 acknowledged receive flow control%s:\n", compress ? " with Annex C" : "");
+    cc_init_v120(&a, false, true, end_pull, end_push, ea);
+    cc_init_v120(&b, false, false, NULL, v120_flow_push, eb);
+    cc_v120_set_ack(&a, true);
+    cc_v120_set_ack(&b, true);
+    cc_v120_set_rx_room(&b, v120_flow_room);
+    cc_v120_set_compression(&a, compress);
+    cc_v120_set_compression(&b, compress);
+    eb->capacity = compress ? 8192 : 1024;
+    eb->used = compress ? 4096 : 0;
+    ack_run(&a, &b, 20, 0, 0, 0, 0, NULL);
+    check(!compress || (a.cz && b.cz), "Annex C negotiation completes before the stall");
+    ea->src = text_a;
+    ea->src_len = sizeof(text_a);
+    /* Lose the initial RNR and some ACKs. In-flight frames may reach
+     * the busy receiver, but must not be accepted or advance its decoder.
+     * Polls keep the link up for eight seconds, past N200 * T200. */
+    ack_run(&a, &b, 400, 0, 0, 0, 12, NULL);
+    check(a.lf_peer_busy && b.lf_rx_busy && b.lf_rx_holds == 1
+          && b.lf_discarded > 0 && b.lf_vr < a.lf_vnew && a.lf_resets == 0,
+          "busy peer answers repeated polls with RNR, leaving in-flight frames unacknowledged");
+    if (compress)
+        check(eb->e.dst_len == 0 && b.lf_vr == 0 && b.lf_rx_need > 4096,
+              "reserve for expansion before accepting the first Annex C frame");
+    check(eb->overruns == 0, "no writes overflowed the stalled receive sink");
+    eb->used = 0;
+    eb->draining = true;
+    ack_run(&a, &b, 200, 0, 0, 0, 0, NULL);
+    check(!a.lf_peer_busy && !b.lf_rx_busy && !eb->overruns
+          && a.lf_resets == 0 && b.lf_resets == 0 && a.lf_va == a.lf_vnew
+          && eb->e.dst_len == sizeof(text_a) && !memcmp(eb->e.dst, text_a, sizeof(text_a)),
+          "DTE drains: RR releases the hold and replay delivers every byte exactly once");
+    cc_release(&a);
+    cc_release(&b);
+    free(ea);
+    free(eb);
+}
+
 /* 3.2.4.1: a CS with RR = 0 stops our user data; RR = 1 resumes it. */
 static int rr_frames, rr_data;
 
@@ -2307,6 +2378,8 @@ int main(void)
     test_v120_ack();
     test_v120_peer_busy();
     test_v120_replay_ack();
+    test_v120_rx_flow(false);
+    test_v120_rx_flow(true);
     test_break();
     test_v120_verify();
     test_v120_compress();

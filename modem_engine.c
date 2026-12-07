@@ -16852,11 +16852,13 @@ static void me_link_detail(char *out, size_t len, bool *originate)
                g_cc_rx_break_state ? " (on now)" : "");
         if (g_cc.mode == CC_V110)
             DETAIL("V.110 X OFF holds  %llu\r\n", (unsigned long long) g_cc.v110_flow_holds);
-        else if (g_cc.v120_ack)
+        else if (g_cc.v120_ack) {
             DETAIL("V.120 link         %s, %llu resets, %llu rewinds, %llu UI fallbacks\r\n",
                    g_cc.lf_state == CC_LF_UP ? "Q.922 up" : g_cc.lf_state == CC_LF_UI ? "UI" : "down",
                    (unsigned long long) g_cc.lf_resets, (unsigned long long) g_cc.lf_rewinds,
                    (unsigned long long) g_cc.lf_fallbacks);
+            DETAIL("V.120 RNR holds    %llu\r\n", (unsigned long long) g_cc.lf_rx_holds);
+        }
         if (g_cc.mode == CC_V120 && g_cc.cz)
             DETAIL("V.42bis over V.120 P0 %d P1 %d P2 %d, sent %llu -> %llu octets\r\n",
                    g_cc.cz_dir, g_cc.cz_p1, g_cc.cz_p2,
@@ -17362,6 +17364,7 @@ static int me_clear_start_locked(void)
             const char *vf = getenv("ME_V120_VERIFY");
 
             cc_v120_set_ack(&g_cc, ack && *ack == '1');
+            cc_v120_set_rx_room(&g_cc, data_stack_rx_room);
             const char *cz = getenv("ME_V120_COMPRESS");
 
             cc_v120_set_verify(&g_cc, vf && *vf == '1');

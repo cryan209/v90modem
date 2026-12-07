@@ -905,6 +905,10 @@ sh -c './engine_pair_test --both-env ME_V90_UPSTREAM_3429=0 --expect V90 --call-
 # No datapump: the DS0 is the bit pipe (clear_channel.c), two whole engines.
 ./engine_pair_test --expect CLEAR --expect-connect 64000 --both-at "AT+MS=V120"
 ./engine_pair_test --expect CLEAR --expect-connect 64000 --both-at "AT+MS=V120" --both-env ME_V120_ACK=1
+# Q.922 5.6.6: stall the answer DTE until it must signal RNR, then drain
+# and require the full 64 KiB in both directions without overruns.
+./engine_pair_test --expect CLEAR --expect-connect 64000 --both-at AT+MS=V120 --both-env ME_V120_ACK=1 --payload-random-bytes 65536 --dte-stall-seconds 15 --seconds 35 --answer-after ATI11 --answer-expect 'V.120 RNR holds    1' --both-nolog 'DTE RX ring overrun'
+./engine_pair_test --alaw --expect CLEAR --expect-connect 64000 --both-at AT+MS=V120 --both-env ME_V120_ACK=1 --both-env ME_V120_COMPRESS=1 --payload-random-bytes 65536 --dte-stall-seconds 15 --seconds 35 --answer-after ATI11 --answer-expect 'V.120 RNR holds    1' --both-nolog 'DTE RX ring overrun'
 ./engine_pair_test --expect CLEAR --expect-connect 64000 --both-at "AT+MS=V120" --both-env ME_V120_VERIFY=1
 ./engine_pair_test --expect CLEAR --expect-connect 64000 --both-at "AT+MS=V120" --both-env ME_V120_ACK=1 --both-env ME_V120_COMPRESS=1 --answer-after "ATI11" --answer-expect "V.42bis over V.120 P0 3 P1 1024 P2 32"
 ./engine_pair_test --expect CLEAR --expect-connect 64000 --both-at "AT+MS=V120" --both-env ME_V120_ACK=1 --call-env ME_V120_COMPRESS=1

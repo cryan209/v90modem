@@ -414,6 +414,9 @@ static void lf_reset_vars(clear_channel_t *cc)
     cc->lf_vs = cc->lf_va = cc->lf_vnew = cc->lf_vr = 0;
     cc->lf_peer_busy = cc->lf_rej_sent = cc->lf_timer_rec = false;
     cc->lf_pend_ack = cc->lf_enquire = false;
+    cc->lf_pend_rr_f = cc->lf_pend_rej = cc->lf_pend_rej_f = false;
+    cc->lf_rx_busy = cc->lf_pend_status = false;
+    cc->lf_rx_need = 0;
     cc->lf_t200_on = false;
     cc->lf_retries = 0;
     /* Annex C.1: a new logical link starts with V.42bis not in use. */
@@ -458,6 +461,43 @@ static bool lf_ack_upto(clear_channel_t *cc, int nr)
 }
 
 static void v120_deliver(clear_channel_t *cc, const uint8_t *info, int len);
+
+/* Q.922 5.6.6 / Q.921 5.6.6: RNR when the sink cannot accept an
+ * entire I-frame. Use hysteresis, but also reserve enough space for
+ * a refused frame before telling the peer to start again. */
+static void lf_check_rx_room(clear_channel_t *cc, int need)
+{
+    int room, size;
+
+    if (!cc->room)
+        return;
+    cc->room(cc->ctx, &room, &size);
+    if (!cc->lf_rx_busy && (room < size / 4 || room < need)) {
+        cc->lf_rx_busy = true;
+        cc->lf_pend_status = true;
+        cc->lf_rx_holds++;
+    }
+    if (!cc->lf_rx_busy)
+        return;
+    if (need > cc->lf_rx_need)
+        cc->lf_rx_need = need;
+    if (room >= size / 2 && room >= cc->lf_rx_need) {
+        cc->lf_rx_busy = false;
+        cc->lf_rx_need = 0;
+        cc->lf_pend_status = true;
+    }
+}
+
+static int lf_rx_room_needed(const clear_channel_t *cc, int data_octets)
+{
+    if (data_octets > 0 && cc->cz && (cc->caller ? (cc->cz_dir & 2) : (cc->cz_dir & 1))) {
+        /* Annex C: allow for transparent octets plus at most one carried
+         * codeword and a codeword per 9 bits (V.42bis 7.4). Each expansion
+         * is at most P2. The decoder flushes its output after each frame. */
+        return data_octets + (1 + 8 * data_octets / 9) * cc->cz_p2;
+    }
+    return data_octets;
+}
 
 /* One I-frame: a retransmission from the window, or new DTE data. */
 static bool lf_send_i(clear_channel_t *cc)
@@ -559,6 +599,22 @@ static void v120_ack_poll(clear_channel_t *cc)
     }
     if (cc->lf_state != CC_LF_UP)
         return;
+    lf_check_rx_room(cc, 0);
+    if (cc->lf_pend_rr_f || (cc->lf_pend_rej && cc->lf_pend_rej_f)) {
+        int status = cc->lf_rx_busy ? 0x05 : cc->lf_pend_rej ? 0x09 : 0x01;
+
+        if (status == 0x09)
+            cc->lf_pend_rej = false;
+        cc->lf_pend_rr_f = cc->lf_pend_rej_f = false;
+        cc->lf_pend_ack = cc->lf_pend_status = false;
+        lf_send_s(cc, true, status, true);
+        return;
+    }
+    if (cc->lf_pend_status && (cc->lf_rx_busy || !cc->lf_pend_rej)) {
+        cc->lf_pend_ack = cc->lf_pend_status = false;
+        lf_send_s(cc, true, cc->lf_rx_busy ? 0x05 : 0x01, false);
+        return;
+    }
     /* Annex C.2.1: the TA that set the link up negotiates V.42bis at once. */
     if (cc->cz_enable && cc->caller && (cc->cz_state == 0
         || (cc->cz_state == 1 && cc->tx_octets >= cc->cz_xid_at))) {
@@ -575,28 +631,23 @@ static void v120_ack_poll(clear_channel_t *cc)
             return;
         }
     }
-    if (cc->lf_pend_rr_f) {
-        cc->lf_pend_rr_f = false;
-        cc->lf_pend_ack = false;
-        lf_send_s(cc, true, 0x01, true);
-        return;
-    }
-    if (cc->lf_pend_rej) {
+    if (cc->lf_pend_rej && !cc->lf_rx_busy) {
         cc->lf_pend_rej = false;
-        cc->lf_pend_ack = false;
+        cc->lf_pend_ack = cc->lf_pend_status = false;
         lf_send_s(cc, true, 0x09, cc->lf_pend_rej_f);
+        cc->lf_pend_rej_f = false;
         return;
     }
     if (cc->lf_enquire) {
         cc->lf_enquire = false;
-        lf_send_s(cc, false, 0x01, true);
+        lf_send_s(cc, false, cc->lf_rx_busy ? 0x05 : 0x01, true);
         return;
     }
     if (lf_send_i(cc))
         return;
     if (cc->lf_pend_ack) {
         cc->lf_pend_ack = false;
-        lf_send_s(cc, true, 0x01, false);
+        lf_send_s(cc, true, cc->lf_rx_busy ? 0x05 : 0x01, false);
     }
 }
 
@@ -626,10 +677,23 @@ static void lf_rx(clear_channel_t *cc, const uint8_t *pkt, int len)
             cc->lf_resets++;
             return;
         }
+        lf_check_rx_room(cc, ns == cc->lf_vr ? lf_rx_room_needed(cc, len - 5) : 0);
+        if (cc->lf_rx_busy) {
+            /* Keep V(R) and Annex C's decoder unchanged: the peer must
+             * replay this frame. N(R) above still acknowledges our TX. */
+            cc->lf_discarded++;
+            if (cmd && p)
+                cc->lf_pend_rr_f = true;
+            return;
+        }
         if (ns == cc->lf_vr) {
             cc->lf_vr = (cc->lf_vr + 1) & (LF_MOD - 1);
             cc->lf_rej_sent = false;
-                    v120_deliver(cc, pkt + 4, len - 4);
+            if (cc->lf_pend_rej && cc->lf_pend_rej_f)
+                cc->lf_pend_rr_f = true;
+            cc->lf_pend_rej = cc->lf_pend_rej_f = false;
+            v120_deliver(cc, pkt + 4, len - 4);
+            lf_check_rx_room(cc, 0);
             cc->lf_pend_ack = true;
             if (p)
                 cc->lf_pend_rr_f = true;
@@ -1722,6 +1786,12 @@ void cc_v120_set_verify(clear_channel_t *cc, bool on)
 {
     cc->vf_enable = on;
     cc->vf_state = 0;
+}
+
+void cc_v120_set_rx_room(clear_channel_t *cc, cc_room_fn room)
+{
+    if (cc->mode == CC_V120)
+        cc->room = room;
 }
 
 void cc_v120_set_ack(clear_channel_t *cc, bool ack)
