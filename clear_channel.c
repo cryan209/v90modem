@@ -431,6 +431,21 @@ static void lf_t200_start(clear_channel_t *cc)
     cc->lf_t200_at = cc->tx_octets + LF_T200_OCTETS;
 }
 
+static void lf_enquiry_done(clear_channel_t *cc)
+{
+    cc->lf_timer_rec = false;
+    cc->lf_enquire = false;
+    cc->lf_retries = 0;
+    cc->lf_vs = cc->lf_va;
+    if (cc->lf_va != cc->lf_vnew)
+        cc->lf_rewinds++;
+    /* Send_i restarts T200 when ready to replay; a busy peer still
+     * needs polling even if no I-frames are outstanding. */
+    cc->lf_t200_on = false;
+    if (cc->lf_peer_busy)
+        lf_t200_start(cc);
+}
+
 static void lf_release_done(clear_channel_t *cc, cc_v120_release_t why)
 {
     cc->lf_t200_on = false;
@@ -712,9 +727,6 @@ static void lf_rx(clear_channel_t *cc, const uint8_t *pkt, int len)
         return;
     }
     if ((ctl & 0x01) == 0) {                       /* I frame */
-        int ns, nr;
-        bool p;
-
         if (len < 5 || !cc->v120_ack || cc->lf_state != CC_LF_UP) {
             cc->rx_unsupported++;
             if (cc->lf_state != CC_LF_UP) {         /* Q.922: DM when no link */
@@ -723,20 +735,32 @@ static void lf_rx(clear_channel_t *cc, const uint8_t *pkt, int len)
             }
             return;
         }
-        ns = ctl >> 1;
-        nr = pkt[3] >> 1;
-        p = (pkt[3] & 1) != 0;
-        if (!lf_ack_upto(cc, nr)) {
+        int ns = ctl >> 1;
+        bool pf = (pkt[3] & 1) != 0;
+        bool p = cmd && pf;
+
+        if (!lf_ack_upto(cc, pkt[3] >> 1)) {
             cc->lf_state = CC_LF_DOWN;            /* invalid N(R): re-establish */
             cc->lf_resets++;
             return;
+        }
+        /* Q.922 5.6.2.3–4: an I response carries F, not P. A valid
+         * final can satisfy our enquiry, including while our RX is busy.
+         * Otherwise report the unexpected final and accept it as F=0. */
+        if (!cmd && pf) {
+            if (cc->lf_timer_rec) {
+                cc->lf_peer_busy = false;
+                lf_enquiry_done(cc);
+            } else {
+                cc->lf_unexpected_final++;
+            }
         }
         lf_check_rx_room(cc, ns == cc->lf_vr ? lf_rx_room_needed(cc, len - 5) : 0);
         if (cc->lf_rx_busy) {
             /* Keep V(R) and Annex C's decoder unchanged: the peer must
              * replay this frame. N(R) above still acknowledges our TX. */
             cc->lf_discarded++;
-            if (cmd && p)
+            if (p)
                 cc->lf_pend_rr_f = true;
             return;
         }
@@ -762,12 +786,11 @@ static void lf_rx(clear_channel_t *cc, const uint8_t *pkt, int len)
         return;
     }
     if ((ctl & 0x03) == 0x01) {                    /* S frame: RR, RNR, REJ */
-        int nr = pkt[3] >> 1;
-        bool pf = (pkt[3] & 1) != 0;
-
         if (len < 4 || cc->lf_state != CC_LF_UP)
             return;
-        if (!lf_ack_upto(cc, nr)) {
+        bool pf = (pkt[3] & 1) != 0;
+
+        if (!lf_ack_upto(cc, pkt[3] >> 1)) {
             cc->lf_state = CC_LF_DOWN;
             cc->lf_resets++;
             return;
@@ -782,16 +805,7 @@ static void lf_rx(clear_channel_t *cc, const uint8_t *pkt, int len)
         if (cmd && pf)
             cc->lf_pend_rr_f = true;
         if (!cmd && pf && cc->lf_timer_rec) {      /* answer to our enquiry */
-            cc->lf_timer_rec = false;
-            cc->lf_enquire = false;
-            cc->lf_retries = 0;
-            cc->lf_vs = cc->lf_va;
-            if (cc->lf_va != cc->lf_vnew)
-                cc->lf_rewinds++;
-            if (cc->lf_peer_busy || cc->lf_va != cc->lf_vnew)
-                lf_t200_start(cc);
-            else
-                cc->lf_t200_on = false;
+            lf_enquiry_done(cc);
         } else if (!cc->lf_timer_rec) {
             /* Q.922 5.6.5 (Q.921 5.6.5): poll a busy receiver even
              * if its RNR acknowledged the entire transmit window. */

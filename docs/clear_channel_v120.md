@@ -93,6 +93,11 @@ what is still open (V120-5, break -- since done at the framing level, see below)
   Q.921 §5.6.3.2 acknowledgement handling across the modulo-128 wrap:
   when an RR follows a REJ before replay goes out, the sender skips the
   newly acknowledged frames and replays only what is still outstanding.
+  An I-frame response with F=1 also answers a recovery poll (Q.922
+  §5.6.2.4): the receiver delivers its data and resumes transmission
+  from N(R) without treating F as a new poll. An unsolicited I-frame
+  final is counted in `ATI11` and processed as F=0. Both cases are
+  exercised with an independently framed peer in `clear_channel_test`.
   **Policy, not in the Recommendation:** a caller
   whose SABME is answered DM (an UI-only peer, as this one is by default) or
   not at all (N200 SABMEs, ~6 s) falls back to UI frames, so mixed pairs

@@ -214,6 +214,7 @@ typedef struct {
     int vf_state, vf_retries;          /* 0 not started, 1 XID out, 2 verified */
     uint64_t vf_at, vf_ok, vf_gave_up;
     uint64_t lf_fallbacks, lf_resets, lf_rewinds, lf_discarded;
+    uint64_t lf_unexpected_final;     /* Q.922 5.6.2.4 MDL-ERROR indication */
 
     /* V.110 */
     bool v110_sync;              /* synchronous user data (5.1), octets from the DTE */

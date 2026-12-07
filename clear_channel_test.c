@@ -1183,6 +1183,83 @@ static void test_v120_peer_busy(void)
     free(e);
 }
 
+typedef struct {
+    unsigned enquiry, rr, rr_final, i0, i1_ack;
+} v120_final_spy_t;
+
+static void v120_final_spy(void *user, const uint8_t *pkt, int len, int ok)
+{
+    v120_final_spy_t *s = user;
+
+    if (!ok || len < 4 || pkt[1] != 0x01)
+        return;
+    if (pkt[2] == 0x01) {
+        if (pkt[0] == 0x08 && (pkt[3] & 1))
+            s->enquiry++;
+        if (pkt[0] == 0x0A) {
+            if (pkt[3] & 1)
+                s->rr_final++;
+            else
+                s->rr++;
+        }
+    } else if (len == 6) {
+        if (!memcmp(pkt, "\x08\x01\x00\x00\x83" "A", 6))
+            s->i0++;
+        if (!memcmp(pkt, "\x08\x01\x02\x02\x83" "B", 6))
+            s->i1_ack++;
+    }
+}
+
+static void test_v120_i_final(void)
+{
+    end_t *e = calloc(1, sizeof(*e));
+    clear_channel_t cc;
+    v120_final_spy_t seen = {0};
+    hdlc_tx_state_t *peer = hdlc_tx_init(NULL, false, 2, false, NULL, NULL);
+    hdlc_rx_state_t *spy = hdlc_rx_init(NULL, false, true, 1, v120_final_spy, &seen);
+    uint8_t line[160];
+
+    printf("V.120 I response with F=1 (Q.922 5.6.2.4):\n");
+    cc_init_v120(&cc, false, true, end_pull, end_push, e);
+    cc_v120_set_ack(&cc, true);
+    v120_spy_pump(&cc, spy, 1);
+    hdlc_tx_flags(peer, 2);
+    put_frame(peer, line, 0, sizeof(line), "\x0A\x01\x73", 3); /* UA F=1 */
+    cc_rx(&cc, line, sizeof(line));
+    e->src = (const uint8_t *)"AB";
+    e->src_len = 1;
+    v120_spy_pump(&cc, spy, 2);
+    put_frame(peer, line, 0, sizeof(line), "\x0A\x01\x05\x00", 4); /* RNR N(R)=0 */
+    cc_rx(&cc, line, sizeof(line));
+    e->src_len = 2;
+    v120_spy_pump(&cc, spy, 76);
+    check(seen.i0 == 1 && seen.enquiry == 1 && cc.lf_peer_busy && cc.lf_timer_rec,
+          "T200 polls with one I-frame outstanding and the peer busy");
+    put_frame(peer, line, 0, sizeof(line), "\x0A\x01\x00\x03\x83" "Y", 6);
+    cc_rx(&cc, line, sizeof(line));  /* I response N(S)=0, N(R)=1, F=1 */
+    v120_spy_pump(&cc, spy, 2);
+    check(!cc.lf_peer_busy && !cc.lf_timer_rec && seen.rr_final == 0
+          && seen.i0 == 1 && seen.i1_ack == 1 && e->dst_len == 1 && e->dst[0] == 'Y',
+          "I/F=1 answers the poll: deliver its data and resume with a piggybacked ACK");
+
+    put_frame(peer, line, 0, sizeof(line), "\x0A\x01\x02\x05\x83" "Z", 6);
+    cc_rx(&cc, line, sizeof(line));  /* unsolicited I/F=1, N(S)=1, N(R)=2 */
+    v120_spy_pump(&cc, spy, 76);
+    check(seen.enquiry == 1 && seen.rr_final == 0 && seen.rr == 1
+          && !cc.lf_timer_rec && !cc.lf_t200_on && cc.lf_resets == 0
+          && cc.lf_unexpected_final == 1 && e->dst_len == 2 && e->dst[1] == 'Z',
+          "unsolicited final still delivers data but is acknowledged as F=0");
+    put_frame(peer, line, 0, sizeof(line), "\x08\x01\x04\x05\x83" "W", 6);
+    cc_rx(&cc, line, sizeof(line));  /* I command N(S)=2, N(R)=2, P=1 */
+    v120_spy_pump(&cc, spy, 2);
+    check(seen.rr_final == 1 && e->dst_len == 3 && e->dst[2] == 'W',
+          "an I command with P=1 still gets a final response");
+    hdlc_tx_free(peer);
+    hdlc_rx_free(spy);
+    cc_release(&cc);
+    free(e);
+}
+
 static void test_v120_release(void)
 {
     end_t *ea = calloc(1, sizeof(*ea)), *eb = calloc(1, sizeof(*eb));
@@ -2454,6 +2531,7 @@ int main(void)
     test_v110_sync();
     test_v120_ack();
     test_v120_peer_busy();
+    test_v120_i_final();
     test_v120_release();
     test_v120_replay_ack();
     test_v120_rx_flow(false);

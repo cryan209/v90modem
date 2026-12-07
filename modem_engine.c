@@ -16858,6 +16858,9 @@ static void me_link_detail(char *out, size_t len, bool *originate)
                    (unsigned long long) g_cc.lf_resets, (unsigned long long) g_cc.lf_rewinds,
                    (unsigned long long) g_cc.lf_fallbacks);
             DETAIL("V.120 RNR holds    %llu\r\n", (unsigned long long) g_cc.lf_rx_holds);
+            if (g_cc.lf_unexpected_final)
+                DETAIL("V.120 unexpected I-frame finals %llu\r\n",
+                       (unsigned long long) g_cc.lf_unexpected_final);
         }
         if (g_cc.mode == CC_V120 && g_cc.cz)
             DETAIL("V.42bis over V.120 P0 %d P1 %d P2 %d, sent %llu -> %llu octets\r\n",
