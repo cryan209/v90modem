@@ -255,6 +255,18 @@ A linear input (an HSF codec, a real analogue line) never has every level on
 the grid, so `codec_grid` is false there and the midpoint rule still applies.
 The RMS fix does apply there: its noise floor was read low the same way.
 
+### A half-pass DIL measures the half noise removes (2026-12-07)
+
+§8.4.1 sweeps the ladder from the bottom, and noise thins the constellation
+from the bottom. The analogue receiver used to stop at 53% coverage once a
+plan existed with the noise *ignored*. On a −41 dBm0 loop behind a µ-law
+codec, that left nothing at 3σ, and the builder settled for drn 1 at 1σ
+(roughly a third of decisions wrong), so B1d never decoded. `dil_enough()`
+now keeps measuring, up to a full pass, until a 3σ plan exists. The same call
+then plans drn 1 at 4σ from a 76% DIL and connects first time. The
+measurement had a worse fault on that line, a DIL that started inside Jd; see
+docs/v90_analogue_role.md, "The DIL started inside Jd on a noisy loop".
+
 ## Still open
 
 - **The power reduction is greedy.** It drops the highest-magnitude point

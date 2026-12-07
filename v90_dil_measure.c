@@ -235,8 +235,8 @@ bool v90_dil_measure_levels(const uint8_t *rx, const int16_t *levels,
     int (*slot_cnt)[6];
     int i;
     int u;
-    double gain_acc = 0.0;
-    int gain_n = 0;
+    double gain_rx = 0.0;
+    double gain_tx = 0.0;
     int slot_bad[6];
     int slot_n[6];
 
@@ -375,10 +375,16 @@ bool v90_dil_measure_levels(const uint8_t *rx, const int16_t *levels,
         }
 
         /* A pad shows up as a level ratio; Ucode 0 carries no level to
-         * measure a ratio against. */
+         * measure a ratio against.  Take it as a ratio of sums, not a mean of
+         * ratios: rx_level is a mean of |level|, which noise folds upward at
+         * the bottom of the ladder, and a mean of ratios lets those levels
+         * dominate -- at -41 dBm0 of loop noise it read +2.1 dB on a 0 dB
+         * path, and v90_analogue_phase4_build_cp() sends it as CP's TRN1d
+         * gain (Table 14 bits 52:67).  Weighted by level, the large Ucodes
+         * that noise barely moves decide it. */
         if (out->u[u].tx_level > 0 && out->u[u].rx_level > 0) {
-            gain_acc += (double) out->u[u].rx_level / (double) out->u[u].tx_level;
-            gain_n++;
+            gain_rx += (double) out->u[u].rx_level * out->u[u].tx_count;
+            gain_tx += (double) out->u[u].tx_level * out->u[u].tx_count;
         }
     }
 
@@ -434,7 +440,7 @@ bool v90_dil_measure_levels(const uint8_t *rx, const int16_t *levels,
     out->symbols_used = avail;
     out->cycle_len = cycle;
     out->coverage = (double) avail / (double) cycle;
-    out->gain_db = gain_n ? 20.0 * log10(gain_acc / gain_n) : 0.0;
+    out->gain_db = gain_tx > 0.0 ? 20.0 * log10(gain_rx / gain_tx) : 0.0;
 
     free(gen);
     free(tally);

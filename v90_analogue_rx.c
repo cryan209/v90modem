@@ -27,6 +27,9 @@
 /* Re-measuring on every codeword would be pointless work; a DIL-segment is
  * at least 6 symbols and the answer only changes when segments complete. */
 #define DIL_MEASURE_INTERVAL 600
+/* dil_enough(): the noise margin a half-pass DIL has to support before it
+ * stops early (the margin modem_engine.c reports the plan at). */
+#define DIL_ENOUGH_SIGMAS   3.0
 /* Bits of scrambler output needed to bring a descrambler into step (§5.3). */
 #define SCRAMBLER_HISTORY   32
 /* How much of TRN1d has to read as §8.4.5's ones before the level the
@@ -44,6 +47,10 @@
  * J'd never leave it, so this cannot fire early; §8.4.1's first segment can sit
  * on it, so a handful of symbols rather than one. */
 #define JD_EXIT_SYMBOLS     8
+/* "Off the level" is judged against the spread TRN1d itself showed: a symbol
+ * counts only beyond JD_EXIT_SIGMAS of it (see off_trn1d_level()). */
+#define JD_EXIT_SIGMAS      4.0
+#define JD_EXIT_MIN_STATS   256
 
 struct v90_analogue_rx_s {
     v90_analogue_rx_config_t cfg;
@@ -131,6 +138,9 @@ struct v90_analogue_rx_s {
     int      jd_prime_zeros;
     bool     in_jd_frame;
     int      jd_exit_run;           /* consecutive codewords off the Jd level */
+    double   trn1d_lvl_sum;         /* |level| over TRN1d: its mean ... */
+    double   trn1d_lvl_sq;          /* ... and spread, for off_trn1d_level() */
+    int      trn1d_lvl_n;
     uint8_t  jd_exit_hold[JD_EXIT_SYMBOLS];
     int16_t  jd_exit_levels[JD_EXIT_SYMBOLS];
 
@@ -473,6 +483,8 @@ unsigned v90_analogue_rx_line_stage(v90_analogue_rx_t *s, int stage)
          * sign slicing; do not report it as an on-wire DIL calibration. */
         s->trn1d_ucode = s->cfg.u_info;
         s->stage = V90A_RX_TRN1D;
+        s->trn1d_lvl_sum = s->trn1d_lvl_sq = 0.0;
+        s->trn1d_lvl_n = 0;
         s->descramble_reg = 0;
         s->sign_len = s->trn1d_scan = s->trn1d_symbols = s->trn1d_ones = 0;
         s->trn1d_break = -1;
@@ -631,8 +643,50 @@ static bool dil_enough(v90_analogue_rx_t *s)
 
         if (!v90_dil_measure_plan_rate(&m, 0, 0.0, 0.0, s->cfg.law, &plan))
             return false;
+        /*
+         * ...and a plan that ignores the noise is not one the builder will
+         * use.  §8.4.1 sweeps the ladder from the bottom, and noise thins it
+         * from the bottom too (docs/v90_constellation_selection.md), so half a
+         * pass on a noisy loop measures exactly the half that noise removes:
+         * at -41 dBm0 behind a u-law codec the 53% DIL had no plan at 3 sigma
+         * and v90_analogue_phase4_build_cp() fell to drn 1 at 1 sigma, whose
+         * B1d never decoded.  Keep measuring to the full pass while the plan
+         * has no 3 sigma margin.
+         */
+        if (m.coverage < 1.0
+            &&  !v90_dil_measure_plan_rate(&m, 0, DIL_ENOUGH_SIGMAS, 0.0, s->cfg.law, &plan))
+            return false;
     }
     return true;
+}
+
+/*
+ * Has this symbol left the §8.4.5 TRN1d level that Jd and J'd ride on?
+ *
+ * On an exact bearer a different codeword is a different level.  Behind a
+ * noisy analogue loop and a codec it is not: at -41 dBm0 of loop noise
+ * (sigma 140 against a u-law step of 128 at U_INFO 78) most Jd symbols
+ * requantise to a neighbouring Ucode, so "ucode != trn1d_ucode" ran eight
+ * symbols long inside Jd, the DIL was measured from the wrong offset -- its
+ * lowest Ucodes "arrived" at the TRN1d level -- and the plan read +18.6 dB of
+ * gain, robbed bits in all six slots and no constellation at any noise margin.
+ * So take the spread TRN1d itself showed and count only a symbol beyond
+ * JD_EXIT_SIGMAS of its mean.  With no spread (exact codewords) that is the
+ * codeword test again.  A first DIL segment inside the band is still caught by
+ * J'd's twelve zeros (§8.4.3) in the bit walk.
+ */
+static bool off_trn1d_level(const v90_analogue_rx_t *s, int ucode, int16_t level)
+{
+    double mean;
+    double var;
+
+    if (ucode == s->trn1d_ucode)
+        return false;
+    if (s->trn1d_lvl_n < JD_EXIT_MIN_STATS)
+        return true;
+    mean = s->trn1d_lvl_sum/s->trn1d_lvl_n;
+    var = s->trn1d_lvl_sq/s->trn1d_lvl_n - mean*mean;
+    return fabs(fabs((double) level) - mean) > JD_EXIT_SIGMAS*sqrt(var > 0.0 ? var : 0.0);
 }
 
 static unsigned put_one(v90_analogue_rx_t *s, uint8_t c, int16_t level)
@@ -805,6 +859,8 @@ static unsigned put_one(v90_analogue_rx_t *s, uint8_t c, int16_t level)
             s->trn1d_ucode = ucode;
             s->trn1d_start = s->index;
             s->stage = V90A_RX_TRN1D;
+            s->trn1d_lvl_sum = s->trn1d_lvl_sq = 0.0;
+            s->trn1d_lvl_n = 0;
             s->descramble_reg = 0;
             s->sign_len = 0;
             s->trn1d_scan = 0;
@@ -821,6 +877,17 @@ static unsigned put_one(v90_analogue_rx_t *s, uint8_t c, int16_t level)
     case V90A_RX_TRN1D: {
         int confirm_at;
         int confirm_of;
+
+        /* §8.4.5 sends one magnitude throughout, so what arrives for it is
+         * the line's own spread at that level.  Where levels are sliced the
+         * equaliser is still training for §9.3.2.5's first 2040T: skip it. */
+        if (!level_tolerant(s)  ||  s->index - s->trn1d_start > TRN1D_MIN_SYMBOLS) {
+            double a = fabs((double) level);
+
+            s->trn1d_lvl_sum += a;
+            s->trn1d_lvl_sq += a*a;
+            s->trn1d_lvl_n++;
+        }
         if (!push_sign(s, c)) {
             /* Nothing sane left to do with a stream this long: TRN1d cannot
              * legitimately outrun §9.3.1.5's budget by this much. */
@@ -1029,7 +1096,7 @@ static unsigned put_one(v90_analogue_rx_t *s, uint8_t c, int16_t level)
          * textbook DIL for 23 s and this receiver sat in Jd through all of it.
          */
         ucode = codeword_ucode(s, c, &sign);
-        if (!s->v92_mode && ucode != s->trn1d_ucode) {
+        if (!s->v92_mode && off_trn1d_level(s, ucode, level)) {
             if (s->jd_exit_run < (int) sizeof(s->jd_exit_hold)) {
                 s->jd_exit_hold[s->jd_exit_run] = c;
                 s->jd_exit_levels[s->jd_exit_run] = level;

@@ -780,6 +780,11 @@ PAIR_RETRAIN=answer ME_DATA_FRAMING=lapm ./v32bis_engine_pair_test alaw v8
 # the folded spread (0.60 sigma) V.90 over V.14 garbled the downstream at -50
 # dB and V.92 retrained three times on defaults.
 ./engine_pair_test --payload-first --expect V90 --both-env ME_DATA_FRAMING=v14 --call-env ME_V90_ROLE=analogue --loop-noise-db 50 --payload-printable "line 6 " --payload-reps 400 --seconds 60 --call-log "codec thresholds (levels on the G.711 grid)"
+# −41 dBm0 on the analogue caller's loop only, requantised by its codec: the
+# DIL used to start inside Jd (noise off the TRN1d codeword) and stop at half a
+# pass, so Phase 4 never decoded and the call fell to V.22bis at 69 s
+# (docs/v90_analogue_role.md, "The DIL started inside Jd on a noisy loop").
+./engine_pair_test --expect V90 --call-env ME_V90_ROLE=analogue --loop-noise-to-call 25 --seconds 90 --call-expect "CONNECT 31200" --call-nolog "Phase 4 failure/deadline" --call-nolog "none at a 3-sigma"
 ./engine_pair_test --expect V90 --both-at "AT+PIG=0" --both-env ME_MODE=v92 --call-env ME_V90_ROLE=analogue --loop-noise-db 50 --hold-seconds 20 --call-expect "CONNECT 48000" --call-nolog "B1d validation failed" --call-nolog "retrain attempt"
 # V.90 §9.6.2: the analogue role's CP for a rate renegotiation is redesigned
 # on the codeword flips seen so far (TRN2d/MP/B1d/data).  The digital side's

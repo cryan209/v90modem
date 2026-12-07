@@ -1538,17 +1538,113 @@ side answers with an acknowledged INFO0d 220 ms later. Measured in the lab:
 
 Still open:
 
-- **Native µ-law-requantised noise fails in Phase 4.** With
-  `--loop-noise-to-call` between 25 and 28 dB, Phase 2 now completes, but
-  the analogue Phase 4 receiver stays in TRN2d and never finds the digital
-  side's MP (§9.4.2 deadline). Its CPt was drn 21. Every §9.5.2 retrain
-  then reuses the same 3200/31200 profile with no step-down, until the 60 s
-  timeout sends the call to V.22bis. The lab adds its noise to the linear
-  waveform after the D/A, as a real loop does. The native bearer
-  requantises the noisy samples to G.711 before the analogue receiver sees
-  them, so the two models differ there. No native full-call row exists yet
-  for this reason.
 - The pre-roll quiet floor is absolute. A gap test relative to the JM level
   would replay INFO0d on noisy loops too, and save the ~220 ms the
   §9.2.2.2.1 recovery costs.
-- A V.90 training timeout falls back to V.22bis, skipping V.34.
+
+## The DIL started inside Jd on a noisy loop, 7 December 2026
+
+With Phase 2 fixed, `engine_pair_test --call-env ME_V90_ROLE=analogue
+--loop-noise-to-call 25` still failed. The caller stayed in TRN2d until the
+§9.4.2 deadline, made three §9.5.2 retrains at 3200/31200, and ended up at
+`CONNECT 2400` (V.22bis) after 69 s. Calls at 26–28 dB failed the same way.
+
+**The lab is not a counter-example.** The lab connected 31200/56000 because
+its PCM receiver never sees the noise. `browser_receive_line()` runs on the
+linear samples after `me_rx_g711_impl()` has already fed the codewords,
+byte-exact, to `me_v90_analogue_rx_codewords_locked()`. So in the lab the
+noise reaches Phase 2 (V.34 DPSK) and not Phase 3/4. A real loop puts the
+noise in front of the analogue modem's codec, which is what
+`--loop-noise-to-call` does (noise added, then requantised to G.711).
+µ-law requantisation was not the fault.
+
+**The fault was ours, and it was in the measurement, not the selection
+policy.** The analogue Phase 3 log said `DIL measured: 92 Ucodes … gain
+18.63 dB, RBS slots 0x3F`, on a path with no pad and no robbed bits. A
+per-Ucode dump showed Ucodes 2–6 (sent at levels 16–48) arriving at ~3700,
+which is the level of the TRN1d Ucode (U_INFO 78). The DIL had been measured
+from inside Jd:
+
+1. `v90_analogue_rx.c` has a second witness for the J'd→DIL boundary (§9.3.2.8):
+   eight consecutive symbols off the TRN1d codeword that Jd/J'd ride on
+   (§8.4.2, §8.4.3). It tested `ucode != trn1d_ucode`. At −41 dBm0 the noise
+   is σ≈140 against a µ-law step of 128 at Ucode 78, so most Jd symbols
+   requantise to a neighbour. The run fired inside Jd. The noise then read
+   as gain and as RBS in every slot, and the plan found nothing at 3σ. At
+   0σ it had Mi≈14 (CPt drn 21, CP drn 9), which TRN2d cannot carry.
+2. With (1) fixed, the measurement was right (0σ Mi≈36), but `dil_enough()`
+   still stopped at 53% coverage as soon as a 0σ plan existed. §8.4.1 sweeps
+   the ladder from the bottom, and noise thins the constellation from the
+   bottom (docs/v90_constellation_selection.md), so half a pass measured the
+   half the noise removes. The builder fell to drn 1 at 1σ. MP decoded, but
+   B1d never did.
+3. The gain was a mean of per-Ucode ratios. It read +2.1 dB on a 0 dB path,
+   and it goes on the wire as CP's TRN1d gain (Table 14 bits 52:67).
+
+Fixes:
+
+- `off_trn1d_level()` measures the spread of |level| over TRN1d itself. A
+  symbol counts toward the exit run only when it is more than 4σ from that
+  mean. With no spread (an exact bearer) this is the codeword test it
+  replaced. A first DIL segment inside the band is still caught by J'd's
+  twelve zeros.
+- `dil_enough()` keeps measuring, up to a full pass, while no plan exists at
+  3σ (`DIL_ENOUGH_SIGMAS`). A clean line still stops at 53%.
+- `v90_dil_measure_levels()` takes the gain as a ratio of level-weighted
+  sums. The large Ucodes decide it, and a real pad still reads as the pad.
+
+Measured (`engine_pair_test --expect V90 --call-env ME_V90_ROLE=analogue
+--loop-noise-to-call N --seconds 90`, µ-law):
+
+| N (loop noise) | before | after |
+|---|---|---|
+| 20 (−36 dBm0) | not measured | 31200/29333, 16.3 s |
+| 25 (−41 dBm0) | `CONNECT 2400` at 69 s | 31200/28000, 16.2 s, gain 0.05 dB, drn 1 at 4σ |
+| 26–28 | V.22bis after the 60 s timeout | 31200/28000–29333, 15.7–17.4 s |
+| 35 (−51 dBm0) | 31200/29333 | same |
+| 60 | 31200/50666 | same |
+
+Every row connects on the first attempt, with no retrain, and the payload
+arrives intact both ways. A-law passes at 20, 26, 28, 30, 35 and 45 dB.
+`tests/fast.list` pins the 25 dB µ-law call.
+
+### Should repeated Phase 4 failures step down, or go to V.34?
+
+V.90 has no step-down rule in its retrain clauses. §9.4.2 requires a
+§9.5.2.1 retrain when B1d has not arrived within 15 s plus five round trips.
+§9.5.2.1 and §9.5.2.2 then return to Phase 2 (§9.2.2.1.4, §9.2.2.1.3). The
+levers are the analogue modem's own:
+
+- **Downstream:** CPt and CP are the analogue modem's choice (§9.4.2.1,
+  §9.4.2.3). We rebuild them from a fresh DIL on every attempt. Once the DIL
+  is measured honestly, that choice is the step-down, and here it got the
+  first attempt through.
+- **Upstream:** §9.4.2.4 takes the highest rate both modems enable at or
+  below MP's maximum. The "3200/31200 every retrain" profile in the log is
+  the upstream, and it was not what failed.
+- **V.34:** every Phase 2, retrains included, ends with the analogue
+  modem's INFO1a, whose bits 37:39 choose V.90 or V.34 (§9.2.2.1.9). The
+  digital modem follows into V.34 as the call modem (§9.2.1.1.8), and "any
+  subsequent retrains shall use Phase 2 of V.90". So after repeated PCM
+  failures, the spec's own way out is V.34 chosen in INFO1a, not V.22bis
+  from a timeout.
+
+Our analogue role cannot do that yet. `prepare_v90_info1a()` in
+`spandsp-master/src/v34tx.c` always builds Table 10 (V.90). Choosing V.34
+would need a Table 11 INFO1a, then V.34 Phase 3 run as the *answer* modem
+(V.34 §11.3.1.2) by the modem that placed the call. The digital side
+already handles that case ("V.90 declined by peer INFO1a"). The V.90
+training timeout still falls back to V.22bis.
+
+Still open:
+
+- **A-law at 25 dB (this seed) misses Ed.** The DIL and plan are sane (gain
+  0.26 dB, drn 2 at 3σ) and MP′ decodes. The caller sends CP′, E and B1, but
+  never sees the digital side's single Ed (§9.4.1.4). The Ed detector wants
+  two whole all-zero CPt frames (`ED_FRAMES`), so one noisy bit loses it.
+  The caller reaches data only after a second retrain (`CONNECT` at 56 s), and the
+  answerer's payload, sent while the caller was retraining, does not arrive.
+- Under noise the DIL reports `RBS slots 0x3F`. The mask only feeds the log,
+  but it reads the noise as robbed bits.
+- A V.90 analogue modem that has failed Phase 4 repeatedly should choose
+  V.34 in INFO1a, as described above.
