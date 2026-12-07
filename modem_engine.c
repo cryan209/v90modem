@@ -8772,6 +8772,8 @@ static void v34_reneg_begin_locked(void)
  * the same knob (ME_V90_ANALOGUE_RATE_RENEGOTIATE_MS) for the same reason.
  * Zero, the default, means never. */
 static int64_t g_v34_data_entry_ms = 0;
+static int64_t g_line_absent_samples;
+static bool    g_line_absent_from_data;
 /* g_rx_audio_samples at the same instant.  The *_AFTER_MS test hooks below
  * are the only way to open a renegotiation or a retrain on a healthy call,
  * and every one of them was measured off trace_now_ms() -- the host's wall
@@ -11288,6 +11290,8 @@ static void cleanup_v34_v90_training_locked(void)
     g_v34_reneg_start_ms = 0;
     g_v34_data_entry_ms = 0;
     g_v34_data_entry_samples = 0;
+    g_line_absent_samples = 0;
+    g_line_absent_from_data = false;
     g_v34_reneg_probe_done = false;
     g_v90_reneg_probe_done = false;
     g_v90_upstream_learnt_cap = 0;
@@ -18877,23 +18881,23 @@ static bool me_fax_tx_g711(uint8_t *codewords, int count)
  * the peer hung up or its carrier left.  2026-11-11: slmodemd sent ATH, no
  * DISC, and our receive RMS was 0.0 from then on, yet the call retrained for
  * three minutes (V.90 9.6 timeout, V.90 training timeout, V.22bis fallback)
- * before the timeouts ended it.  Only exact zero counts, and only a silence
+ * before the timeouts ended it. Only digital idle counts, and only silence
  * that began in ME_DATA: a peer's retrain has silent intervals of its own
- * (V.90 retrain silence, V.34 11.5), which a retrain-time silence would trip
- * (engine-pair row 1066, ME_TX_NOISE_AFTER_MS, 2026-11-11).  Holds and calls
- * that never reached data are left alone.  S10 = 0 or 255 disables it. */
-static int64_t g_line_absent_samples = 0;
-static bool    g_line_absent_from_data = false;
+ * (V.90 retrain silence, V.34 11.5). Holds and calls that never reached data
+ * are left alone. S10 = 0 or 255 disables it. */
 static bool me_data_hold_locked(void);
 
-static void line_signal_absent_check(const int16_t *amp, int len)
+static bool line_signal_absent_check(const int16_t *amp, int len)
 {
     int s10 = di_carrier_loss_delay();
-    int64_t run;
+    /* G.711 A-law's two zero-level codewords decode to +/-8, not 0.
+     * Count them as idle without modifying the stream given to the modem. */
+    int idle_limit = g_rx_from_g711 && g_law == ME_LAW_ALAW ? 8 : 0;
+    bool expired = false;
 
     pthread_mutex_lock(&g_state_mtx);
     for (int i = 0; i < len; i++) {
-        if (amp[i] != 0) {
+        if (abs(amp[i]) > idle_limit) {
             g_line_absent_samples = 0;
         } else {
             /* The silence counts only if it began in ME_DATA: a peer's
@@ -18903,7 +18907,7 @@ static void line_signal_absent_check(const int16_t *amp, int len)
             g_line_absent_samples++;
         }
     }
-    run = g_line_absent_samples;
+    int64_t run = g_line_absent_samples;
     if (s10 >= 1 && s10 <= 254 && run >= (int64_t) s10 * 800
         && g_line_absent_from_data && g_v34_data_entry_ms != 0
         && (g_state == ME_TRAINING || g_state == ME_DATA)
@@ -18915,8 +18919,10 @@ static void line_signal_absent_check(const int16_t *amp, int len)
         v34_reneg_clear_locked();
         g_state = ME_HANGUP;
         g_line_absent_samples = 0;
+        expired = true;
     }
     pthread_mutex_unlock(&g_state_mtx);
+    return expired;
 }
 
 void me_rx_audio(const int16_t *amp, int len)
@@ -19105,6 +19111,12 @@ void me_rx_audio(const int16_t *amp, int len)
         me_drain_rx_to_dte();
         return;
     }
+
+    /* V.250 6.3.12 applies before routing to either PCM or V.34 RX. */
+    if ((mod == ME_MOD_V34 || mod == ME_MOD_V90)
+        && (state == ME_TRAINING || state == ME_DATA)
+        && line_signal_absent_check(amp, len))
+        return;
 
     /* The SIP codeword entry point supplies its network-DAC linear copy
      * here exactly once. Physical 8 kHz linear input uses this same seam. */
@@ -19368,8 +19380,6 @@ skip_8k_codewords:
                 g_training_rx_count  = 0;
             }
         }
-        if (mod == ME_MOD_V34 || mod == ME_MOD_V90)
-            line_signal_absent_check(amp, len);
         /* Feed audio to the appropriate modem receiver.
            Apply notch filter to remove our TX carrier echo from FXS hybrid. */
         if (g_mod == ME_MOD_V34 || g_mod == ME_MOD_V90) {
@@ -23321,6 +23331,8 @@ static void me_v90_analogue_rx_codewords_locked(const uint8_t *codewords, int co
         ME_LOG("[ME] V.90 analogue startup complete after B1d "
                "(upstream V.34 %d bps, downstream PCM %d bps)\n",
                upstream_rate, downstream_rate);
+        g_v34_data_entry_ms = trace_now_ms();
+        g_v34_data_entry_samples = g_rx_audio_samples;
         trace_phase("V90a enter DATA after B1d: upstream=%d downstream=%d%s",
                     upstream_rate, downstream_rate,
                     resumed ? " (link resumed)" : "");

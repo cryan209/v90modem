@@ -300,3 +300,18 @@ payload is still in flight) or read from the code:
   (`ME_V90_RETRAIN_ON_LOSS=0`, `docs/retrain_and_resync.md`). Not measured
   here; the engine pair has no V.90 digital/analogue gap case yet.
 - x2, K56flex and clear channel were not surveyed.
+
+## S10 on the V.90/V.92 analogue PCM receiver
+
+The V.92 analogue receiver returned before the shared V.34/V.90 silence
+check, and the V.90 analogue receiver did not timestamp its DATA entry.
+Both could stay on a silent downstream past S10 (V.250 §6.3.12). The timer
+now runs before dispatch to either PCM or V.34 RX and resets for each call.
+For G.711 A-law, the two zero-level octets decode to ±8, so they now count
+as idle too. This does not change the samples supplied to the modem or
+count low-level noise above the zero-level quantizer step as idle.
+
+Engine-pair tests mute the digital modem during payload transfer. The
+analogue DTE reports NO CARRIER at 1.4 s of silence in V.90 and V.92 µ-law,
+and at 500 ms with S10=5 in V.92 A-law. With S10=255, the A-law pair rides
+out a two-second dropout and delivers 32 KiB byte-exact each way over LAPM.

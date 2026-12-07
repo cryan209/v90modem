@@ -1254,6 +1254,7 @@ it decoded SUVd, with no upper bound. 9.8.2.2.3 caps TRN2u at 16008T
 waits for SUVd. This does not change the normal early transition when SUVd
 is available or the 12000T bound during startup.
 
-The regression silences the downstream for 2.4 s after Rd. In both laws
-SUVu begins at 16008T without SUVd, renegotiation finishes once the signal
-returns, and 64 KiB in each direction arrive byte-exact without a retrain.
+The regression silences the downstream for 2.4 s after Rd with S10
+disabled. In both laws SUVu begins at 16008T without SUVd, renegotiation
+finishes once the signal returns, and 64 KiB in each direction arrive
+byte-exact without a retrain.
