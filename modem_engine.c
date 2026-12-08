@@ -15427,7 +15427,7 @@ static bool me_x2_tx_locked(uint8_t *codewords, int count)
         uint64_t len=(uint64_t)parse_env_int("ME_X2_SERVER_SILENCE_MS",1000)*8;
         uint64_t first=g_x2.tx_samples-(uint64_t)count;
         for(int i=0;i<count;i++)
-            if(first+(uint64_t)i>=from && first+(uint64_t)i<from+len)codewords[i]=0xff;
+            if(first+(uint64_t)i>=from && first+(uint64_t)i<from+len)codewords[i]=pcm_idle();
     }
     if (g_x2_lec) {
         /* The canceller's reference: the codewords as they leave. */
@@ -18955,7 +18955,8 @@ static bool me_fax_tx_g711(uint8_t *codewords, int count)
     return true;
 }
 
-/* V.250 6.3.12 (S10) on the V.32bis, V.34 and V.PCM data paths.  The V.22bis path hangs
+/* V.250 6.3.12 (S10) on the V.32bis, V.34 and asymmetric PCM data paths.
+ * The V.22bis path hangs
  * up after S10 of absent line signal; here a call that has reached data and
  * then receives digital silence for S10 (1.4 s by default) lost its far end:
  * the peer hung up or its carrier left.  2026-11-11: slmodemd sent ATH, no
@@ -18967,23 +18968,21 @@ static bool me_fax_tx_g711(uint8_t *codewords, int count)
  * are left alone. S10 = 0 or 255 disables it. */
 static bool me_data_hold_locked(void);
 
-static bool line_signal_absent_check(const int16_t *amp, int len)
+static bool line_signal_absent_check_locked(const int16_t *amp, const uint8_t *codewords,
+                                            int len, const char *path, bool established,
+                                            bool clear_v34_reneg)
 {
+    if (g_state != ME_DATA && g_state != ME_TRAINING)
+        return false;
     int s10 = di_carrier_loss_delay();
     /* G.711 A-law's two zero-level codewords decode to +/-8, not 0.
-     * Count them as idle without modifying the stream given to the modem. */
+     * On raw input ignore the sign bit instead of converting the bearer. */
     int idle_limit = g_rx_from_g711 && g_law == ME_LAW_ALAW ? 8 : 0;
-    bool expired = false;
-
-    pthread_mutex_lock(&g_state_mtx);
-    bool v32bis = g_mod == ME_MOD_V32BIS;
-    /* V.32bis §3.1: the V.17 power-detector events aren't circuit 109
-     * transitions. Watch continuous bearer idle without treating a short
-     * dropout or a §7 retrain as disconnect. */
-    bool established = v32bis ? g_v32bis_trained && !g_v32bis_in_retrain
-                               : g_v34_data_entry_ms != 0;
+    int idle_word = codewords ? pcm_idle() & 0x7f : 0;
     for (int i = 0; i < len; i++) {
-        if (abs(amp[i]) > idle_limit) {
+        bool idle = codewords ? (codewords[i] & 0x7f) == idle_word : abs(amp[i]) <= idle_limit;
+
+        if (!idle) {
             g_line_absent_samples = 0;
         } else {
             /* The silence counts only if it began in ME_DATA: a peer's
@@ -18995,20 +18994,30 @@ static bool line_signal_absent_check(const int16_t *amp, int len)
     }
     int64_t run = g_line_absent_samples;
     if (s10 >= 1 && s10 <= 254 && run >= (int64_t) s10 * 800
-        && g_line_absent_from_data && established
-        && (g_state == ME_TRAINING || g_state == ME_DATA)
-        && !me_data_hold_locked()) {
-        const char *path = v32bis ? "V.32bis" : "V.34/V.90";
+        && g_line_absent_from_data && established && !me_data_hold_locked()) {
         ME_LOG("[ME] %s: no line signal for %lld ms after data mode "
                "(S10=%d), hanging up\n", path, (long long) (run / 8), s10);
         trace_phase("%s line signal absent for S10 -> hangup", path);
         g_hangup_cause = "Carrier lost (S10)";
-        if (!v32bis)
+        if (clear_v34_reneg)
             v34_reneg_clear_locked();
         g_state = ME_HANGUP;
         g_line_absent_samples = 0;
-        expired = true;
+        return true;
     }
+    return false;
+}
+
+static bool line_signal_absent_check(const int16_t *amp, int len)
+{
+    pthread_mutex_lock(&g_state_mtx);
+    bool v32bis = g_mod == ME_MOD_V32BIS;
+    /* V.32bis §3.1: V.17 power-detector events aren't circuit 109
+     * transitions. Do not treat the silences in a §7 retrain as loss. */
+    bool established = v32bis ? g_v32bis_trained && !g_v32bis_in_retrain
+                             : g_v34_data_entry_ms != 0;
+    bool expired = line_signal_absent_check_locked(amp, NULL, len,
+                          v32bis ? "V.32bis" : "V.34/V.90", established, !v32bis);
     pthread_mutex_unlock(&g_state_mtx);
     return expired;
 }
@@ -19030,6 +19039,16 @@ void me_rx_audio(const int16_t *amp, int len)
     }
 
     pthread_mutex_lock(&g_state_mtx);
+    /* K56flex Phase 2 temporarily uses ME_MOD_NONE on retrain. Keep an
+     * already-running S10 timer through it, but only arm in ME_DATA. */
+    bool k56_line = g_k56_train || (g_k56_startup && g_k56_retrains > 0)
+                 || (g_k56c_active && me_k56c_call());
+    bool x2_linear = !g_rx_from_g711 && g_mod == ME_MOD_X2 && !g_x2.symmetric;
+    if ((k56_line || x2_linear) && line_signal_absent_check_locked(amp, NULL, len,
+                                      k56_line ? "K56flex" : "x2", true, false)) {
+        pthread_mutex_unlock(&g_state_mtx);
+        return;
+    }
     if (g_k56_startup) {
         k56flex_startup_rx(g_k56_startup, amp, len);
         me_k56_startup_progress_locked();
@@ -19201,7 +19220,7 @@ void me_rx_audio(const int16_t *amp, int len)
     }
 
     /* V.250 6.3.12 applies before routing to the individual receivers. */
-    if ((mod == ME_MOD_V34 || mod == ME_MOD_V90 || mod == ME_MOD_V32BIS)
+    if (!k56_line && (mod == ME_MOD_V34 || mod == ME_MOD_V90 || mod == ME_MOD_V32BIS)
         && (state == ME_TRAINING || state == ME_DATA)
         && line_signal_absent_check(amp, len))
         return;
@@ -24719,6 +24738,16 @@ static void me_rx_g711_impl(const uint8_t *codewords, int count)
     pthread_mutex_lock(&g_state_mtx);
     first_sample = g_g711_rx_octets;
     g_g711_rx_octets += (uint64_t)count;
+    /* Asymmetric x2 can consume codewords before me_rx_audio(). Check
+     * first. Raw symmetric DS0 payload has no analogue carrier to time. */
+    if (g_mod == ME_MOD_X2 && !g_x2.symmetric
+        && line_signal_absent_check_locked(NULL, codewords, count, "x2", true, false)) {
+        g_rx_audio_samples += (uint64_t)count;
+        pthread_mutex_unlock(&g_state_mtx);
+        if (g_g711_rx_tap)
+            (void)async_capture_push(g_g711_rx_tap, codewords, (size_t)count);
+        return;
+    }
     if ((g_v90_sd_ja_target >= 0 || (!g_v92_active && v90_sd_adapt_enabled()))
         && g_v90 && v90_get_tx_phase(g_v90) == V90_TX_WAIT_JA) {
         for (int i = 0; i < count; i++) {
@@ -24748,7 +24777,7 @@ static void me_rx_g711_impl(const uint8_t *codewords, int count)
             uint64_t t=g_x2_client_samples-g_x2_client_data_sample;
             uint64_t from=(uint64_t)deaf_at*8,len=(uint64_t)parse_env_int("ME_X2_CLIENT_DEAF_MS",1000)*8;
             if(t>=from && t<from+len) {
-                memset(deaf,0xff,(size_t)count);
+                memset(deaf,pcm_idle(),(size_t)count);
                 x2_client_rx_codewords(&g_x2.cl,deaf,(size_t)count);
             } else x2_client_rx_codewords(&g_x2.cl,codewords,(size_t)count);
         } else x2_client_rx_codewords(&g_x2.cl,codewords,(size_t)count);

@@ -48,11 +48,17 @@ python3 tools/test_x2_rate_capture.py
 ./engine_pair_test --call-at 'AT+MS=X2,0,0,9600,0,0' --answer-at 'AT+MS=X2' --expect X2 --seconds 25
 # Our x2 server retrains when it loses our client's upstream (V.90 9.5.1.1,
 # ME_X2_RETRAIN_ON_LOSS) and the client answers it; the V.42 payload must
-# arrive intact both ways across the retrain.
-./engine_pair_test --both-at 'AT+MS=X2' --call-env ME_X2_CLIENT_SILENCE_AFTER_MS=1000 --call-env ME_X2_CLIENT_SILENCE_MS=1500 --answer-env ME_X2_RETRAIN_ON_LOSS=1 --answer-log 'upstream=31200 (after a retrain)' --call-log '(after the server' --payload-printable RR --payload-reps 400 --expect X2 --seconds 60
+# arrive intact both ways across the retrain. Disable S10 here to exercise
+# retraining rather than the disconnect timer during this 1.5 s mute.
+./engine_pair_test --both-at 'AT+MS=X2' --answer-at ATS10=255 --call-env ME_X2_CLIENT_SILENCE_AFTER_MS=1000 --call-env ME_X2_CLIENT_SILENCE_MS=1500 --answer-env ME_X2_RETRAIN_ON_LOSS=1 --answer-log 'upstream=31200 (after a retrain)' --call-log '(after the server' --payload-printable RR --payload-reps 400 --expect X2 --seconds 60
 # Asymmetric x2 on an A-law bearer, both ends ours: Phase 2 in A-law and
 # every PCM octet ^ 0x2a (Ie030002's DSP command 6b); V.42 text both ways.
 ./engine_pair_test --alaw --both-at 'AT+MS=X2' --both-log 'A-law, PCM ^ 2a' --payload-printable RR --payload-reps 128 --expect X2 --expect-connect 56000 --seconds 40
+# V.250 6.3.12: muted upstream/downstream in asymmetric x2. A loss that
+# started in DATA expires even if the client already started a retrain.
+./engine_pair_test --both-at AT+MS=X2 --both-at AT+DS=0 --answer-at ATS10=5 --gap-ms 2400 --gap-after-ms 0 --gap-hangup-s 0.50 0.54 --expect-hangup --answer-expect 'CONNECT 56000|NO CARRIER' --answer-log 'x2: no line signal for 500 ms' --seconds 36
+./engine_pair_test --alaw --both-at AT+MS=X2 --both-at AT+DS=0 --gap-ms 2400 --gap-to-call --gap-after-ms 0 --gap-hangup-s 1.40 1.44 --expect-hangup --call-expect 'CONNECT 56000|NO CARRIER' --call-log 'X2 client: downstream lost' --call-log 'x2: no line signal for 1400 ms' --seconds 36
+./engine_pair_test --alaw --both-at AT+MS=X2 --payload-printable RR --payload-reps 128 --gap-ms 40 --gap-after-ms 0 --expect X2 --both-absent 'NO CARRIER' --seconds 30
 # x2 over V.14 with each DTE sending on its own CONNECT: the client is in
 # data before our server's DATA_STARTUP ends, and its first text must still
 # reach the server's DTE (it was all dropped, 30 Oct).
@@ -69,6 +75,11 @@ python3 tools/test_x2_rate_capture.py
 ./engine_pair_test --both-at 'AT+MS=X2' --both-at AT+ES=1 --call-env ME_X2_CLIENT_RENEG_AFTER_MS=3100 --call-env ME_X2_CLIENT_RENEG_INDEX=1 --call-log 'X2 client rate change complete: index=1' --answer-log 'X2 rate change complete: index=1' --payload-printable RR --payload-reps 128 --hold-seconds 3 --expect X2 --seconds 40
 ./engine_pair_test --alaw --both-at 'AT+MS=K56' --expect-connect 52000 --both-expect 'CONNECT 52000' --payload-printable X --payload-reps 128 --seconds 60
 ./engine_pair_test --both-at 'AT+MS=K56' --both-at 'AT+ES=1' --expect-connect 52000 --seconds 45
+# K56flex: same S10 policy across the upstream V.34 retrain and the
+# downstream PCM receiver. A 40 ms hit still permits byte-exact recovery.
+./engine_pair_test --alaw --both-at AT+MS=K56 --both-at AT+DS=0 --gap-ms 2400 --gap-after-ms 0 --gap-hangup-s 1.40 1.44 --expect-hangup --answer-expect 'CONNECT 52000|NO CARRIER' --answer-log 'K56flex retrain 1 initiated' --answer-log 'K56flex: no line signal for 1400 ms' --seconds 36
+./engine_pair_test --both-at AT+MS=K56 --both-at AT+DS=0 --call-at ATS10=5 --gap-ms 2400 --gap-to-call --gap-after-ms 0 --gap-hangup-s 0.50 0.54 --expect-hangup --call-expect 'CONNECT 52000|NO CARRIER' --call-log 'K56flex: no line signal for 500 ms' --seconds 36
+./engine_pair_test --alaw --both-at AT+MS=K56 --payload-printable RR --payload-reps 128 --gap-ms 40 --gap-after-ms 0 --expect-connect 52000 --both-absent 'NO CARRIER' --seconds 42
 # K56flex Draft 0.23 4.12 / V.250 6.4.1: AT-only 56/58/60k, both laws,
 # 32 KiB of full-octet pseudorandom payload each way, with default LAPM/V.42bis.
 ./engine_pair_test --call-at 'AT+MS=K56,1,0,31200,56000,56000' --answer-at 'AT+MS=K56,1,56000,56000,0,31200' --both-at ATS2=255 --expect-connect 56000 --payload-random-bytes 32768 --seconds 90

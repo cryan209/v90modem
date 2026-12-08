@@ -294,7 +294,8 @@ payload is still in flight) or read from the code:
   in data either. Retrain-on-loss is off by default for V.90
   (`ME_V90_RETRAIN_ON_LOSS=0`, `docs/retrain_and_resync.md`). Not measured
   here; the engine pair has no V.90 digital/analogue gap case yet.
-- x2, K56flex and clear channel were not surveyed.
+- x2 and K56flex were not surveyed then; see the newer S10 results below.
+  Raw clear channel has no analogue carrier to measure.
 
 ## S10 on the V.90/V.92 analogue PCM receiver
 
@@ -341,3 +342,28 @@ In loopback at 14400 bit/s, a two-second mute previously produced no
 with `S10=5` and 1.4 s on µ-law with the default. With `S10=255`, both
 ends retrain after the two-second A-law mute and deliver the full LAPM
 payload byte-exact. These are software tests, not live SIP or modem interop.
+
+## S10 on asymmetric x2 and K56flex
+
+Sustained digital silence now honors V.250 §6.3.12 on both ends. The x2
+codeword path checks idle before decoding the downstream; the K56flex
+check runs before its linear RX dispatch. In both modes a quiet interval
+that starts in DATA keeps counting even if the modem opens a retrain.
+Silence that starts during training does not arm S10. Raw symmetric x2 is
+not included: the DS0 can carry opaque data, not an analogue carrier.
+
+| Software pair, muted direction | Observed NO CARRIER |
+|---|---:|
+| x2 upstream, µ-law, S10=5 | 500 ms |
+| x2 downstream, A-law, default | 1.4 s, after the client's retrain request |
+| K56flex upstream, A-law, default | 1.4 s, after the server entered V.34 Phase 2 |
+| K56flex downstream, µ-law, S10=5 | 500 ms |
+
+Before the fix the x2 upstream mute with S10=5 first reported NO CARRIER
+at 4.10 s; the K56flex server started a retrain instead of observing the
+500 ms timeout. Both modes still transfer byte-exact payload across a
+40 ms A-law upstream gap. S10=255 still leaves recovery to the datapump:
+the scripted 1.5 s x2 mute recovers, but in a separate two-second
+in-flight upstream mute both ends timed out waiting for Phase 2 tones
+with loss retrain enabled. S10 does not fix that longer retrain failure.
+Hardware peers and live bearer timing were not tested.
