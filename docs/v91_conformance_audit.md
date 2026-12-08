@@ -664,4 +664,5 @@ A-law mute. A sustained mute, or one ending just 100 ms before the
 deadline, both produce NO CARRIER at 10.02 s from the start of the mute
 (one 20 ms media block of granularity). Transparent mode transfers the same
 32 KiB each way through a 1.8 s mute without retraining. The tests check
-§8.5's recovery timer, not V.250 S10 or live SIP or hardware.
+§8.5's recovery timer independently of [V.250 S10](carrier_loss.md#s10-on-framed-v91);
+neither test covers live SIP or hardware.

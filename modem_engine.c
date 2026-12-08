@@ -18996,7 +18996,7 @@ static bool me_fax_tx_g711(uint8_t *codewords, int count)
     return true;
 }
 
-/* V.250 6.3.12 (S10) on the V.32bis, V.34 and asymmetric PCM data paths.
+/* V.250 6.3.12 (S10) on the V.32bis, V.34 and framed PCM data paths.
  * The V.22bis path hangs
  * up after S10 of absent line signal; here a call that has reached data and
  * then receives digital silence for S10 (1.4 s by default) lost its far end:
@@ -19025,26 +19025,25 @@ static bool line_signal_absent_check_locked(const int16_t *amp, const uint8_t *c
 
         if (!idle) {
             g_line_absent_samples = 0;
-        } else {
-            /* The silence counts only if it began in ME_DATA: a peer's
-               retrain has silent intervals of its own (see above). */
-            if (g_line_absent_samples == 0)
-                g_line_absent_from_data = (g_state == ME_DATA && established);
-            g_line_absent_samples++;
+            continue;
         }
-    }
-    int64_t run = g_line_absent_samples;
-    if (s10 >= 1 && s10 <= 254 && run >= (int64_t) s10 * 800
-        && g_line_absent_from_data && established && !me_data_hold_locked()) {
-        ME_LOG("[ME] %s: no line signal for %lld ms after data mode "
-               "(S10=%d), hanging up\n", path, (long long) (run / 8), s10);
-        trace_phase("%s line signal absent for S10 -> hangup", path);
-        g_hangup_cause = "Carrier lost (S10)";
-        if (clear_v34_reneg)
-            v34_reneg_clear_locked();
-        g_state = ME_HANGUP;
-        g_line_absent_samples = 0;
-        return true;
+        /* A peer's retrain can have silent intervals of its own. */
+        if (g_line_absent_samples == 0)
+            g_line_absent_from_data = (g_state == ME_DATA && established);
+        int64_t run = ++g_line_absent_samples;
+        /* Test before later codewords in this block can clear the count. */
+        if (s10 >= 1 && s10 <= 254 && run >= (int64_t) s10 * 800
+            && g_line_absent_from_data && established && !me_data_hold_locked()) {
+            ME_LOG("[ME] %s: no line signal for %lld ms after data mode "
+                   "(S10=%d), hanging up\n", path, (long long) (run / 8), s10);
+            trace_phase("%s line signal absent for S10 -> hangup", path);
+            g_hangup_cause = "Carrier lost (S10)";
+            if (clear_v34_reneg)
+                v34_reneg_clear_locked();
+            g_state = ME_HANGUP;
+            g_line_absent_samples = 0;
+            return true;
+        }
     }
     return false;
 }
@@ -19061,6 +19060,18 @@ static bool line_signal_absent_check(const int16_t *amp, int len)
                           v32bis ? "V.32bis" : "V.34/V.90", established, !v32bis);
     pthread_mutex_unlock(&g_state_mtx);
     return expired;
+}
+
+/* V.91 §8.5 still bounds frame-sync recovery when S10 is disabled.
+ * In transparent mode an idle G.711 word is an ordinary data octet. */
+static void me_v91_rx_locked(const uint8_t *codewords, int count)
+{
+    if (g_mod != ME_MOD_V91)
+        return;
+    if (!g_v91_rx.active_transparent_mode
+        && line_signal_absent_check_locked(NULL, codewords, count, "V.91", true, false))
+        return;
+    v91_live_receive_codewords_locked(codewords, count);
 }
 
 void me_rx_audio(const int16_t *amp, int len)
@@ -19304,7 +19315,7 @@ void me_rx_audio(const int16_t *amp, int len)
             for (int i = 0; i < chunk; i++)
                 codewords[i] = linear_to_pcm(amp[offset + i]);
             pthread_mutex_lock(&g_state_mtx);
-            v91_live_receive_codewords_locked(codewords, chunk);
+            me_v91_rx_locked(codewords, chunk);
             pthread_mutex_unlock(&g_state_mtx);
             offset += chunk;
         }
@@ -24882,7 +24893,7 @@ static void me_rx_g711_impl(const uint8_t *codewords, int count)
     raw_v91 = (g_mod == ME_MOD_V91
                && (g_state == ME_TRAINING || g_state == ME_DATA));
     if (raw_v91)
-        v91_live_receive_codewords_locked(codewords, count);
+        me_v91_rx_locked(codewords, count);
     if (g_v90a_started && g_v90a
         && (g_state == ME_TRAINING || g_state == ME_DATA)) {
         me_v90_analogue_rx_codewords_locked(codewords, count);

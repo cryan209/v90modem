@@ -367,3 +367,30 @@ with x2 loss retrain enabled, a two-second upstream mute exposed a missed
 Phase 2 reversal. With [the V.90 §9.2.2.2.2 retry](x2_implementation.md#retrying-a-lost-tone-a-reversal),
 software pairs again deliver 32 KiB byte-exact each way through that mute.
 Hardware peers and live bearer timing were not tested.
+
+## S10 on framed V.91
+
+V.250 §6.3.12 now applies to the V.91 mapped data mode before the RX
+codewords enter the datapump. Previously a 2.5 s mute with S10=5 could
+recover without ever reporting NO CARRIER, because only V.91 §8.5's
+10 s timer was running. The two timers are independent: a shorter S10
+can disconnect first, signal return clears S10, and S10=255 leaves §8.5
+in force. Transparent mode is excluded: every DS0 octet, including the
+G.711 idle codeword, is valid data.
+
+In software loopback, a sustained mute produced NO CARRIER at 500 ms
+on the A-law answerer with S10=5 and at 1.4 s on the µ-law caller with
+stock S10. The A-law answerer with S10=5 also recovered from a 400 ms
+mute: 32 KiB arrived byte-exact each way after retraining. In transparent
+mode with S10=5, a 1.8 s mute still recovered via LAPM without retraining.
+These tests use exact digital idle; live SIP and physical peers were not
+tested.
+
+## S10 expiring within a media block
+
+The shared detector used to check the length of the idle run only at the
+end of a receive block. A 502 ms mute starting 10 ms into a 20 ms block
+escaped S10=5: the run crossed 500 ms, but returning signal in the same
+block cleared the count before the check. The detector now checks on each
+idle sample. V.91 and V.32bis loopbacks both log expiry at 4000 idle samples
+and report NO CARRIER in the block containing the deadline.

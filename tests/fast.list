@@ -1003,6 +1003,8 @@ sh -c './engine_pair_test --both-env ME_V90_UPSTREAM_3429=0 --expect V90 --call-
 # the existing clause 7 retrain recover the LAPM payload when audio returns.
 ./engine_pair_test --expect V32BIS --expect-connect 14400 --both-env ME_MODE=v32bis --both-at AT+DS=0 --gap-ms 2000 --gap-after-ms 0 --gap-hangup-s 1.40 1.44 --expect-hangup --answer-log 'V.32bis: no line signal for 1400 ms' --answer-expect 'CONNECT 14400|NO CARRIER' --seconds 17
 ./engine_pair_test --alaw --expect V32BIS --expect-connect 14400 --both-env ME_MODE=v32bis --both-at AT+DS=0 --answer-at ATS10=5 --gap-ms 2000 --gap-after-ms 0 --gap-hangup-s 0.50 0.54 --expect-hangup --answer-log 'V.32bis: no line signal for 500 ms' --answer-expect 'CONNECT 14400|NO CARRIER' --seconds 17
+# S10 expires inside a block even when the same block also carries returning signal.
+./engine_pair_test --expect V32BIS --both-env ME_MODE=v32bis --both-at AT+DS=0 --answer-at ATS10=5 --gap-ms 502 --gap-after-ms 30 --gap-hangup-s 0.49 0.54 --expect-hangup --answer-log 'V.32bis: no line signal for 500 ms' --answer-expect 'CONNECT 14400|NO CARRIER' --seconds 17
 ./engine_pair_test --alaw --expect V32BIS --expect-connect 14400 --both-env ME_MODE=v32bis --both-env V32BIS_TRACE=1 --both-at AT+DS=0 --payload-printable X --payload-reps 128 --gap-ms 2000 --gap-after-ms 0 --answer-at ATS10=255 --answer-log 'line signal back' --both-log 'V.32bis retrain complete' --both-absent 'NO CARRIER' --seconds 35
 # An INSERTED gap (--gap-insert): a fixed jitter buffer underruns, plays
 # fill, then plays the late packet, so the stream after it is late for good
@@ -1094,9 +1096,14 @@ V91_SIM_ROBBED_LSB=2 ./vpcm_loopback_test --robbed-tests
 ./engine_pair_test --alaw --both-env ME_MODE=v91 --both-env ME_V8_ADVERTISE_V91=1 --both-at ATS10=255 --payload-random-bytes 32768 --gap-ms 2000 --gap-after-ms 0 --expect V91 --answer-log 'frame sync lost in silence' --answer-log 'retrain #1: line signal returned' --both-log 'V91 retrain complete' --both-absent 'NO CARRIER' --seconds 35
 ./engine_pair_test --both-env ME_MODE=v91 --both-env ME_V8_ADVERTISE_V91=1 --both-at ATS10=255 --payload-random-bytes 32768 --gap-ms 12000 --gap-after-ms 0 --expect-hangup --gap-hangup-s 9.98 10.08 --answer-log 'V91 idle loss timer expired' --answer-expect 'CONNECT 52000|NO CARRIER' --seconds 30
 ./engine_pair_test --both-env ME_MODE=v91 --both-env ME_V8_ADVERTISE_V91=1 --both-at ATS10=255 --payload-random-bytes 32768 --gap-ms 9900 --gap-after-ms 0 --expect-hangup --gap-hangup-s 9.98 10.08 --answer-log 'V91 retrain #1: line signal returned' --answer-log 'V91 retrain timer expired' --answer-expect 'CONNECT 52000|NO CARRIER' --seconds 30
+# V.250 §6.3.12: on a framed V.91 bearer S10 may expire before §8.5.
+./engine_pair_test --alaw --both-env ME_MODE=v91 --both-env ME_V8_ADVERTISE_V91=1 --both-at 'AT\N0' --answer-at ATS10=5 --gap-ms 2500 --gap-after-ms 0 --gap-hangup-s 0.50 0.54 --expect-hangup --answer-expect 'CONNECT 52000|NO CARRIER' --answer-log 'V.91: no line signal for 500 ms' --seconds 25
+./engine_pair_test --both-env ME_MODE=v91 --both-env ME_V8_ADVERTISE_V91=1 --both-at 'AT\N0' --gap-ms 2500 --gap-to-call --gap-after-ms 0 --gap-hangup-s 1.40 1.44 --expect-hangup --call-expect 'CONNECT 52000|NO CARRIER' --call-log 'V.91: no line signal for 1400 ms' --seconds 25
+./engine_pair_test --alaw --both-env ME_MODE=v91 --both-env ME_V8_ADVERTISE_V91=1 --answer-at ATS10=5 --gap-ms 400 --gap-after-ms 0 --payload-random-bytes 32768 --expect V91 --both-log 'V91 retrain complete' --both-absent 'NO CARRIER' --seconds 30
+./engine_pair_test --both-env ME_MODE=v91 --both-env ME_V8_ADVERTISE_V91=1 --both-at 'AT\N0' --answer-at ATS10=5 --gap-ms 502 --gap-after-ms 30 --gap-hangup-s 0.49 0.54 --expect-hangup --answer-log 'V.91: no line signal for 500 ms' --answer-expect 'CONNECT 52000|NO CARRIER' --seconds 20
 # In transparent V.91 these codewords are opaque bearer data, not a loss
 # of PCM framing. LAPM can recover the missing bytes without a retrain.
-./engine_pair_test --both-env ME_MODE=v91 --both-env ME_V8_ADVERTISE_V91=1 --both-env ME_V91_TRANSPARENT=1 --payload-random-bytes 32768 --gap-ms 1800 --gap-after-ms 0 --expect V91 --expect-connect 64000 --both-nolog 'V91 retrain #' --seconds 35
+./engine_pair_test --both-env ME_MODE=v91 --both-env ME_V8_ADVERTISE_V91=1 --both-env ME_V91_TRANSPARENT=1 --both-at ATS10=5 --payload-random-bytes 32768 --gap-ms 1800 --gap-after-ms 0 --expect V91 --expect-connect 64000 --both-nolog 'V91 retrain #' --seconds 35
 # The coupled analogue<->digital Phase 2 harness.  It is the only in-tree
 # check that both halves of the §9.2.1.1/§9.2.2.1 tone choreography mesh,
 # and it costs ~0.1 s, so it runs by default rather than staying behind
