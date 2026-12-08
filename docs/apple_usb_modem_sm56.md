@@ -4625,3 +4625,35 @@ to 19200.
 Next: sweep `ME_V34_TX_DBM0` between -20 and -14 to find the knee and keep
 upstream as high as possible. With about 60 dB in data mode, the downstream
 ceiling becomes our own DIL plan (receiver dispersion 0.005), not the line.
+
+#### TX level sweep and the bench default (2026-12-09)
+
+One call per level, in mixed order, with the same settings and scoring as
+the A/B above. Busy tone from v90d's number (480+620 Hz) and no-answer calls
+were retried 60 s apart and are not counted.
+
+| ME_V34_TX_DBM0 | TX tap | Upstream | B1d bit errors | PPP | Data SNR | Excess over silent |
+|---:|---:|---:|---:|---|---:|---:|
+| -20 (x2) | -26.2 dBFS | 19200 | 3, 3 | exact | 60.3, 59.6 dB | 0 dB |
+| -19 | -25.2 dBFS | 21600 (2nd training) | 3 | exact | 56.6 dB | 0 dB |
+| -18 | -24.3 dBFS | 21600 | 3 | exact | 53.8 dB | +5 dB |
+| -17 (x2) | -23.3 dBFS | 24000 | 3, 3 | exact | 51.5, 48.0 dB | +7, +11 dB |
+| -16 | -22.3 dBFS | 24000 | 3 | exact | 44.3 dB | +15 dB |
+| -15 | -21.3 dBFS | 24000 | 6 | 7 LCP frames, no exact echo | 39.4 dB | +17 dB |
+| -14 (x2) | -20.3 dBFS | 26400 | 24, 9 | fails | 34.7, 34.7 dB | +24, +25 dB |
+
+The overload starts between -19 and -18 dBm0 and grows steadily from
+there. -17 keeps 24000 upstream with about 50 dB of downstream SNR, so the
+HT802 bench now defaults to it. `apple-native-call.c` sets
+`ME_V34_TX_DBM0=-17` with `setenv(..., 0)`, so an explicit value still wins.
+It was rebuilt with `C_INCLUDE_PATH=/usr/include/libusb-1.0` because the
+container has no pkg-config. `txlevel_ab.sh` now needs `-14` passed to
+reproduce the old level. This is a bench setting, not an engine default:
+the knee belongs to this Apple DAA and line. The default was checked on a
+live call: 24000/32000, 3 B1d bit errors, exact PPP echo.
+
+Phase 3 Ja deadlines (no reply from the digital modem) hit 2 of 3 calls at
+-17, and 0 of 7 at the other reduced levels. They are not level-specific:
+bench logs at -14 show the same deadline about 9 times in roughly 35 live
+calls. The -19 call also retrained once, from Phase 4 Ri, before reaching
+data.
