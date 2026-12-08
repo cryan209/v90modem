@@ -4718,7 +4718,7 @@ Bench reliability, separate from rate:
   input while on-hook". It mostly follows a call that got busy or no answer.
   A USBDEVFS_RESET from inside the container recovers it and keeps device
   number 005, which LXC 100's `dev1` entry is pinned to.
-- **Phase 2 stalls cluster after a reset.** On 5 of the 9 first calls after
-  a reset, we never decoded the peer's INFO0, stayed in Tone A, and reached
-  no data (one was a Ja deadline whose retrain then stalled). No call
-  without a preceding reset did this.
+- **Startup failures cluster after a reset.** Of 11 first calls after a
+  reset, 4 never decoded the peer's INFO0 (Phase 2 stuck in Tone A) and 2
+  more hit the Ja deadline with a retrain that then stalled. Only 5 reached
+  data. All 4 answered calls without a preceding reset reached data.
