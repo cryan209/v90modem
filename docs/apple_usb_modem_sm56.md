@@ -4521,3 +4521,77 @@ comparison, both failed call directories and executable SHA provenance).
 SIP captures include authentication digests and must not be bulk-added to Git.
 The next investigation remains our own transmitted upstream training and
 peer acquisition; this trial does not justify global DSP or codec changes.
+
+### HT802 downstream ceiling: a TX-induced floor at the Apple end (2026-12-09, offline)
+
+Bench: Apple modem on tinyprox USB, LXC 100 `/root/ht802-bench`, dialling the
+digital server through a Grandstream HT802 FXS. Downstream settles at 28000.
+At 32000 B1d carries 15-19 bit errors and LAPM dies on invalid N(R). At
+40000-56000 B1d carries 437-747 errors.
+
+Method: our receiver's own codeword dump (`V90A_RX_CODEWORD_DUMP`), upsampled
+to the 9600 Hz codec grid, is regressed against the RX tap. The model has a
+128-256-tap downstream channel plus a 64 ms echo FIR on the TX tap. The
+HT802 clock runs +45 ppm against the Apple. Without that correction, 0.5 s
+blocks read about 18 dB. With it, the fit is 20 dB from 0.5 s to 19 s
+blocks. The reference is our own decisions, so a decision error shows up as
+residual (see the substitution test below).
+
+In-band (300-3500 Hz) residual, 32000 call (`speed-32-wide-ppp`), downstream
+-18 to -19 dBFS:
+
+| Window | Our TX | Residual | Bursts |
+|---|---:|---:|---:|
+| TRN1d, TX silent | off | -79 dBFS | 0/s |
+| DIL (multi-level), TX silent | off | -82 dBFS | 0/s |
+| Jd, we send S | -21 dBFS | -55 dBFS | 0/s |
+| data | -20.3 dBFS | -52.5 dBFS (-55 burst-free) | 17-21/s |
+
+- **The line and the HT802 are clean.** With our TX silent, the in-band SNR is
+  about 60 dB. RBS slots read 0x00. A free per-codeword level fit lands on the
+  G.711 values once DC is removed, and gains 0 dB. Per-slot channels differ by
+  0.3 dB or less and gain nothing.
+- **Our transmit raises the floor by about 25 dB, to about -32 dB below our TX
+  level.** The auto call (-20.3 dBFS TX) and the 28k call's Ri window show the
+  same -50 to -53.5 dBFS, whatever the downstream level or content. On Ri the
+  residual sits off its spectral lines, not on them.
+- **The linear echo is small and steady.** It peaks 42.3-42.5 ms after the tap
+  (about 32 ms of that is the bench's 4x8 ms USB queue). It drifts less than
+  0.04 samples per 0.25 s block, and cancelling it gains about 4 dB. Far-echo
+  windows (150-260 ms) gain nothing. A stable 178 ms correlation peak with
+  alternating-sign neighbours is a near-Nyquist artefact.
+- **What remains is not linear in our TX.** Odd and even polynomial terms of
+  TX gain 1.5 dB. The residual does not grow with instantaneous |TX|. It is
+  not cyclostationary at 1, 5, 8, 10, 20 or 32 ms (every phase within 1 dB).
+  It is flat in-band, so it is not sample-timing jitter. There is no
+  clipping: data-mode RX peaks at 12358.
+- **It is created at the Apple end.** At 4350 Hz, relative to each signal's
+  own 1-3 kHz level, the HT802 downstream is down 62 dB (its DAC filter) and
+  our TX is down 60 dB. The TX-induced excess is down only 19 dB and reaches
+  about 4.4 kHz, the Apple ADC's band edge at 9600 Hz. It never passed
+  through the HT802 DAC.
+- **The bursts are real.** In data there are 17-31 bursts per second. They
+  last 3-5 ms, peak about 27 dB over the residual, and carry 60% of its
+  energy. They do not lock to USB or RTP periods. Greedy codeword substitution
+  finds 7 wrong decisions per 1000 codewords, mostly the closest top pair,
+  ±4860 and ±5372. Fixing those removes only 1.4 dB, and the bursts remain
+  (kurtosis 19.7 before, 24 after).
+
+At -19 dBFS downstream this floor leaves about 33 dB in-band SNR. That is
+marginal for 32000 and clean for 28000, which matches the live results. The
+"wide" constellation runs at about 4 dB more downstream power than "auto"
+(-17.5 against -23.2 dBFS). That is why they reach 32000 at all.
+
+The Phase 3 plan is a separate limit. Its sigma is our receiver's DIL
+codeword-flip rate (`v90_dil_codec_flip_sigma`), measured while our TX is
+silent. In those windows the raw line is about 60 dB clean, but our
+equaliser reports dispersion 0.005 (about 23 dB). Raising the plan alone
+would run straight into the data-mode floor above, so the floor binds first.
+
+Not settled offline: whether the TX-induced floor comes from the Apple DAA's
+transmit path (distortion or coupling) or from analogue line nonlinearity,
+and how it scales with TX level. Every recorded call ran at -20.3 dBFS, so
+the recordings can't tell. Next is a live A/B with the upstream 6 dB lower:
+a linear coupling drops 6 dB, a third-order one drops 18 dB. Repeating the
+TX-on/TX-silent residual measurement on the direct Apple pair would show
+whether the floor follows the Apple rather than the HT802.
