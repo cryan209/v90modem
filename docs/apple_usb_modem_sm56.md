@@ -4595,3 +4595,33 @@ the recordings can't tell. Next is a live A/B with the upstream 6 dB lower:
 a linear coupling drops 6 dB, a third-order one drops 18 dB. Repeating the
 TX-on/TX-silent residual measurement on the direct Apple pair would show
 whether the floor follows the Apple rather than the HT802.
+
+#### Live A/B: the floor is an overload threshold in our TX level (2026-12-09)
+
+Four bounded calls on the same bench, in alternating order. Settings: the
+32000 "wide" plan (`APPLE_BENCH_CP6_WIDE=1 APPLE_BENCH_DATA_DRN=4
+APPLE_BENCH_DATA_LEVEL=5500`). The only variable was `ME_V34_TX_DBM0`:
+default -14, or -20. Runner: `txlevel_ab.sh` in the bench tree. One -20 call
+got no answer tone, failed before we transmitted anything, and was rerun.
+All four calls are scored on the same windows: TRN1d with our TX silent,
+and 0.9 s of data starting 3.55 s after TRN1d. Clock +45 ppm on every call.
+
+| Call | TX tap | Up/down | B1d bit errors | PPP | Silent resid | Data resid (echo cancelled) | Data SNR |
+|---|---:|---|---:|---|---:|---:|---:|
+| A1 (-14) | -20.3 dBFS | 26400/32000 | 24 | fails | -78.3 | -54.0 | 34.6 dB |
+| B1 (-20) | -26.2 dBFS | 19200/32000 | 3 | exact echo | -78.9 | -79.5 | 60.3 dB |
+| A2 (-14) | -20.3 dBFS | 26400/32000 | 9 | fails | -79.3 | -54.2 | 34.8 dB |
+| B2 (-20) | -26.2 dBFS | 19200/32000 | 3 | exact echo | -78.6 | -79.0 | 59.6 dB |
+
+With TX 6 dB lower, the TX-induced floor is **gone**. The leftover echo is
+linear and cancels down to the silent floor, a 25 dB SNR swing for 6 dB of
+level. Neither a linear coupling (6 dB) nor a cubic one (18 dB) moves that
+far. It is an overload knee between -26.2 and -20.3 dBFS at the tap,
+somewhere in the Apple's analogue transmit path. The tap itself peaks
+around 9700 of 32767, so the clipping happens after the tap. 32000
+downstream then runs as clean as 28000 did, but upstream falls from 26400
+to 19200.
+
+Next: sweep `ME_V34_TX_DBM0` between -20 and -14 to find the knee and keep
+upstream as high as possible. With about 60 dB in data mode, the downstream
+ceiling becomes our own DIL plan (receiver dispersion 0.005), not the line.
