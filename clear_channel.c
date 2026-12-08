@@ -727,6 +727,10 @@ static void lf_rx(clear_channel_t *cc, const uint8_t *pkt, int len)
         return;
     }
     if ((ctl & 0x01) == 0) {                       /* I frame */
+        /* Q.922 5.5.1 / Q.921 5.5.1.1: ignore numbered frames while
+         * establishment is pending. In particular, don't refuse with DM. */
+        if (cc->lf_state == CC_LF_SETUP)
+            return;
         if (len < 5 || !cc->v120_ack || cc->lf_state != CC_LF_UP) {
             cc->rx_unsupported++;
             if (cc->lf_state != CC_LF_UP) {         /* Q.922: DM when no link */
@@ -818,6 +822,8 @@ static void lf_rx(clear_channel_t *cc, const uint8_t *pkt, int len)
     }
     switch (ctl & ~0x10) {                         /* U frames */
     case 0x6F:                                     /* SABME */
+        if (!cmd || len != 3)
+            return;
         if (!cc->v120_ack) {                       /* Q.922: refuse with DM */
             cc->lf_pend_dm = true;
             cc->lf_pend_dm_f = (ctl & 0x10) != 0;
@@ -834,13 +840,15 @@ static void lf_rx(clear_channel_t *cc, const uint8_t *pkt, int len)
         }
         break;
     case 0x63:                                     /* UA */
-        if (cc->lf_state == CC_LF_SETUP) {
+        /* Q.921 5.5.1.2: we sent SABME(P=1), so only a final response
+         * confirms establishment or refusal. U frames have no payload here. */
+        if (cc->lf_state == CC_LF_SETUP && !cmd && ctl == 0x73 && len == 3) {
             lf_reset_vars(cc);
             cc->lf_state = CC_LF_UP;
         }
         break;
     case 0x0F:                                     /* DM */
-        if (cc->lf_state == CC_LF_SETUP) {
+        if (cc->lf_state == CC_LF_SETUP && !cmd && ctl == 0x1F && len == 3) {
             cc->lf_state = CC_LF_UI;               /* refused: UI frames */
             cc->lf_t200_on = false;
             cc->lf_fallbacks++;
@@ -857,6 +865,15 @@ static void lf_rx(clear_channel_t *cc, const uint8_t *pkt, int len)
         } else {
             cc->lf_pend_dm = true;                 /* 5.5.4: no established link */
             cc->lf_pend_dm_f = (ctl & 0x10) != 0;
+        }
+        break;
+    case 0x87:                                     /* FRMR */
+        /* Q.922 5.8.6 / Q.921 5.8.6: a peer frame reject requires
+         * re-establishment, not retransmission. Figure 6 has a five-octet
+         * information field for modulo-128 operation. */
+        if (!cmd && len == 8 && cc->lf_state == CC_LF_UP) {
+            cc->lf_resets++;
+            cc->lf_state = CC_LF_DOWN;          /* next TX resets variables and sends SABME */
         }
         break;
     case 0xAF:                                     /* XID (4.2.2, 4.2.3, Annex C) */
@@ -887,7 +904,7 @@ static void lf_rx(clear_channel_t *cc, const uint8_t *pkt, int len)
         }
         break;
     default:
-        cc->rx_unsupported++;                      /* FRMR and the rest */
+        cc->rx_unsupported++;                      /* other unsupported U frames */
         break;
     }
 }

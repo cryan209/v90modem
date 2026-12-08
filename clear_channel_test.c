@@ -1118,6 +1118,124 @@ static void v120_spy_pump(clear_channel_t *cc, hdlc_rx_state_t *spy, int blocks)
     }
 }
 
+/* Q.922 5.5.1 / Q.921 5.5.1: only a final response to SABME can
+ * confirm or refuse setup. Inject frames independently of the link engine. */
+static void test_v120_setup_confirmation(void)
+{
+    static const struct {
+        const char *frame;
+        int len;
+        const char *desc;
+    } ignored[] = {
+        {"\x0A\x01\x63", 3, "UA with F=0"},
+        {"\x08\x01\x73", 3, "UA encoded as a command"},
+        {"\x0A\x01\x73\x00", 4, "UA with an information field"},
+        {"\x0A\x01\x0F", 3, "DM with F=0"},
+        {"\x08\x01\x1F", 3, "DM encoded as a command"},
+        {"\x0A\x01\x1F\x00", 4, "DM with an information field"},
+        {"\x0A\x01\x7F", 3, "SABME encoded as a response"},
+        {"\x08\x01\x7F\x00", 4, "SABME with an information field"},
+        {"\x08\x01\x00\x01\x83" "X", 6, "I command received during setup"},
+        {"\x08\x01\x01\x01", 4, "RR command received during setup"}
+    };
+    end_t *e = calloc(1, sizeof(*e));
+    hdlc_tx_state_t *peer = hdlc_tx_init(NULL, false, 2, false, NULL, NULL);
+    hdlc_rx_state_t *spy = hdlc_rx_init(NULL, false, true, 1, ack_spy_frame, NULL);
+    uint8_t line[160];
+
+    printf("V.120 acknowledged setup confirmation (Q.922 5.5.1):\n");
+    for (int refuse = 0; refuse < 2; refuse++) {
+        clear_channel_t cc;
+        uint64_t deadline;
+
+        memset(e, 0, sizeof(*e));
+        memset(ack_ctl_seen, 0, sizeof(ack_ctl_seen));
+        cc_init_v120(&cc, false, true, end_pull, end_push, e);
+        cc_v120_set_ack(&cc, true);
+        e->src = (const uint8_t *)"A";
+        e->src_len = 1;
+        v120_spy_pump(&cc, spy, 1);
+        check(ack_ctl_seen[0x7F] == 1, "SABME transmitted with P=1");
+        deadline = cc.lf_t200_at;
+        hdlc_tx_flags(peer, 2);
+        for (size_t i = 0; i < sizeof(ignored) / sizeof(ignored[0]); i++) {
+            put_frame(peer, line, 0, sizeof(line), ignored[i].frame, ignored[i].len);
+            cc_rx(&cc, line, sizeof(line));
+            check(cc.lf_state == CC_LF_SETUP && cc.lf_t200_on && cc.lf_t200_at == deadline,
+                  ignored[i].desc);
+            v120_spy_pump(&cc, spy, 1);
+        }
+        check(e->dst_len == 0 && e->src_pos == 0 && ack_ctl_seen[0x1F] == 0
+              && ack_ctl_seen[0x01] == 0 && ack_ctl_seen[0x73] == 0,
+              "no data or replies to ignored frames during setup");
+        v120_spy_pump(&cc, spy, 76);
+        check(ack_ctl_seen[0x7F] == 2, "T200 retransmitted SABME");
+        put_frame(peer, line, 0, sizeof(line), refuse ? "\x0A\x01\x1F" : "\x0A\x01\x73", 3);
+        cc_rx(&cc, line, sizeof(line));
+        check(cc.lf_state == (refuse ? CC_LF_UI : CC_LF_UP) && !cc.lf_t200_on,
+              refuse ? "DM with F=1 selects UI fallback" : "UA with F=1 establishes the link");
+        v120_spy_pump(&cc, spy, 1);
+        check(e->src_pos == 1 && ack_ctl_seen[refuse ? 0x03 : 0x00] == 1,
+              "queued data left in the confirmed mode");
+        cc_release(&cc);
+    }
+    hdlc_rx_free(spy);
+    hdlc_tx_free(peer);
+    free(e);
+}
+
+/* Q.922 5.8.6 / Q.921 5.8.6: FRMR means that a replay of the same
+ * I-frame won't help. A valid response forces a new SABME exchange. */
+static void test_v120_frmr_recovery(void)
+{
+    end_t *e = calloc(1, sizeof(*e));
+    hdlc_tx_state_t *peer = hdlc_tx_init(NULL, false, 2, false, NULL, NULL);
+    hdlc_rx_state_t *spy = hdlc_rx_init(NULL, false, true, 1, ack_spy_frame, NULL);
+    clear_channel_t cc;
+    uint8_t line[160];
+
+    printf("V.120 peer FRMR (Q.922 5.8.6):\n");
+    memset(ack_ctl_seen, 0, sizeof(ack_ctl_seen));
+    cc_init_v120(&cc, false, true, end_pull, end_push, e);
+    cc_v120_set_ack(&cc, true);
+    v120_spy_pump(&cc, spy, 1);
+    hdlc_tx_flags(peer, 2);
+    put_frame(peer, line, 0, sizeof(line), "\x0A\x01\x73", 3);
+    cc_rx(&cc, line, sizeof(line));
+    e->src = (const uint8_t *)"AB";
+    e->src_len = 1;
+    v120_spy_pump(&cc, spy, 1);
+    check(ack_ctl_seen[0] == 1 && cc.lf_va == 0 && cc.lf_vnew == 1,
+          "first I-frame is outstanding");
+
+    put_frame(peer, line, 0, sizeof(line), "\x08\x01\x87\x00\x00\x00\x00\x08", 8);
+    cc_rx(&cc, line, sizeof(line));
+    put_frame(peer, line, 0, sizeof(line), "\x0A\x01\x87\x00\x00\x00\x00", 7);
+    cc_rx(&cc, line, sizeof(line));
+    v120_spy_pump(&cc, spy, 1);
+    check(cc.lf_state == CC_LF_UP && cc.lf_resets == 0 && ack_ctl_seen[0x7F] == 1,
+          "a command or a truncated FRMR does not reset the link");
+
+    e->src_len = 2;
+    put_frame(peer, line, 0, sizeof(line), "\x0A\x01\x87\x00\x00\x00\x00\x08", 8);
+    cc_rx(&cc, line, sizeof(line));
+    v120_spy_pump(&cc, spy, 1);
+    check(cc.lf_state == CC_LF_SETUP && cc.lf_resets == 1 && ack_ctl_seen[0x7F] == 2,
+          "FRMR response starts SABME immediately, without waiting for T200");
+    check(e->src_pos == 1 && cc.lf_vnew == 0 && ack_ctl_seen[0] == 1,
+          "old I-frame discarded; fresh DTE data waits for UA");
+    put_frame(peer, line, 0, sizeof(line), "\x0A\x01\x73", 3);
+    cc_rx(&cc, line, sizeof(line));
+    v120_spy_pump(&cc, spy, 1);
+    check(cc.lf_state == CC_LF_UP && e->src_pos == 2 && ack_ctl_seen[0] == 2
+          && ack_ctl_seen[2] == 0 && cc.lf_vnew == 1,
+          "fresh data sent with N(S)=0, no replay of rejected I-frame");
+    cc_release(&cc);
+    hdlc_rx_free(spy);
+    hdlc_tx_free(peer);
+    free(e);
+}
+
 static void test_v120_peer_busy(void)
 {
     end_t *e = calloc(1, sizeof(*e));
@@ -2530,6 +2648,8 @@ int main(void)
     test_v110_flow();
     test_v110_sync();
     test_v120_ack();
+    test_v120_setup_confirmation();
+    test_v120_frmr_recovery();
     test_v120_peer_busy();
     test_v120_i_final();
     test_v120_release();

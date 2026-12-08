@@ -142,8 +142,19 @@ what is still open (V120-5, break -- since done at the framing level, see below)
   the retry limit. UI or unestablished links still hang up immediately.
   This tests the link and engine, not live SIP teardown. Q.931 logical-link
   release signalling is not part of this SIP bearer profile.
-  Still not implemented: FRMR and the V.42-style "mode collision" handling
-  of 4.2.3.
+  **Setup (Q.922 §5.5.1 / Q.921 §5.5.1):** only a correctly addressed UA
+  or DM response with F=1 and no information field resolves our SABME(P=1).
+  Numbered frames received during setup are ignored. Independent wire tests
+  confirm that non-final or malformed replies leave T200 running, causing
+  another SABME; valid UA selects acknowledged mode and valid DM selects UI.
+  **Peer FRMR (Q.922 §5.8.6 / Q.921 §§5.7, 5.8.6):** an extended FRMR
+  response in acknowledged mode is counted as a link reset and starts a new
+  SABME exchange without waiting for T200. The wire test leaves one I-frame
+  outstanding: it is discarded, and fresh data waits for UA and resumes at
+  N(S)=0. This is link recovery, not lossless delivery of rejected data.
+  Still not implemented: optional FRMR transmission and the V.42-style
+  "mode collision" handling of 4.2.3. The setup and FRMR tests inject
+  independent HDLC frames, not live SIP or hardware traffic.
 - **Break (audit V120-5).** Both directions exist at the framing level:
   `cc_send_break()` sends a frame with BR = 1 after every character already
   pulled (3.1.1.2, 7.2.2), holds the DTE's data for the break's length and
