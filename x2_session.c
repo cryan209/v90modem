@@ -521,6 +521,12 @@ void x2_session_upstream_s_bar(x2_session_t *s)
     if(s && s->stage==X2_J)s->s_bar_seen=1;
     if(s && s->stage==X2_PAYLOAD)begin_renegotiation(s);
 }
+static void phase2_b_rearm(x2_session_t *s)
+{
+    s->b_reversed=s->b_present=s->b_stable=0;
+    s->b_samples=s->b_position=s->b_crossing_valid=0;
+    s->b_reference_re=s->b_reference_im=0;
+}
 int x2_session_client_retrain(x2_session_t *s)
 {
     if(!s || !s->client || s->stage!=X2_CLIENT)return -1;
@@ -529,10 +535,8 @@ int x2_session_client_retrain(x2_session_t *s)
      * (the answering branch of x2_session_tx's TONE_A). A retrain sends no
      * INFO0 (9.5.1.1 continues at 9.2.1.1.3), so it is not waited for. */
     s->answering=1;s->peer_info_valid=1;
-    s->a_reversals=s->b_reversed=s->b_present=s->b_stable=0;
-    s->b_samples=s->b_position=s->b_crossing_valid=0;
-    s->b_reference_re=s->b_reference_im=0;
-    s->second_a_tx_sample=0;s->sign=0;
+    phase2_b_rearm(s);
+    s->a_reversals=0;s->first_a_tx_sample=s->second_a_tx_sample=0;s->sign=0;
     s->probe_loud=s->probe_quiet=s->probe_ended=0;s->probe_energy=0;
     /* The marker as the other role reads it: x2_marker_parse() checks the
      * second index for 6 on the non-answering side, the first on the
@@ -605,8 +609,20 @@ size_t x2_session_tx(x2_session_t *s,uint8_t *octets,size_t count)
         case X2_INFO0:
         case X2_TONE_A: {
             if(s->stage==X2_TONE_A) {
+                /* V.90 9.2.2.2.2: if Tone B hasn't reversed within
+                   2000 ms, qualify B again and repeat 9.2.2.1.3. Keep
+                   sending A at its current polarity until we hear B;
+                   resetting the sign here would create a false reversal.
+                   The existing stage deadline still bounds this retrain. */
+                if(s->client && s->retrains && s->answering && s->a_reversals==1
+                   && !s->b_reversed && s->tx_samples-s->first_a_tx_sample>=16000) {
+                    phase2_b_rearm(s);
+                    s->a_reversals=0;
+                    ++s->a_reversal_retries;
+                }
                 if(s->answering && !s->a_reversals && n>=400 && s->peer_info_valid && s->b_present) {
                     s->sign^=1;s->a_reversals=1;
+                    s->first_a_tx_sample=s->tx_samples;
                     s->b_crossing_valid=0;
                 }
                 if(((s->answering && s->a_reversals==1) || (!s->answering && !s->a_reversals)) && s->b_reversed && s->tx_samples>=s->second_a_tx_sample) {

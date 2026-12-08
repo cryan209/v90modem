@@ -362,8 +362,8 @@ not included: the DS0 can carry opaque data, not an analogue carrier.
 Before the fix the x2 upstream mute with S10=5 first reported NO CARRIER
 at 4.10 s; the K56flex server started a retrain instead of observing the
 500 ms timeout. Both modes still transfer byte-exact payload across a
-40 ms A-law upstream gap. S10=255 still leaves recovery to the datapump:
-the scripted 1.5 s x2 mute recovers, but in a separate two-second
-in-flight upstream mute both ends timed out waiting for Phase 2 tones
-with loss retrain enabled. S10 does not fix that longer retrain failure.
+40 ms A-law upstream gap. S10=255 leaves recovery to the datapump:
+with x2 loss retrain enabled, a two-second upstream mute exposed a missed
+Phase 2 reversal. With [the V.90 §9.2.2.2.2 retry](x2_implementation.md#retrying-a-lost-tone-a-reversal),
+software pairs again deliver 32 KiB byte-exact each way through that mute.
 Hardware peers and live bearer timing were not tested.

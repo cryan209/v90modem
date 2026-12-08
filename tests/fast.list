@@ -51,6 +51,10 @@ python3 tools/test_x2_rate_capture.py
 # arrive intact both ways across the retrain. Disable S10 here to exercise
 # retraining rather than the disconnect timer during this 1.5 s mute.
 ./engine_pair_test --both-at 'AT+MS=X2' --answer-at ATS10=255 --call-env ME_X2_CLIENT_SILENCE_AFTER_MS=1000 --call-env ME_X2_CLIENT_SILENCE_MS=1500 --answer-env ME_X2_RETRAIN_ON_LOSS=1 --answer-log 'upstream=31200 (after a retrain)' --call-log '(after the server' --payload-printable RR --payload-reps 400 --expect X2 --seconds 60
+# V.90 9.2.2.2.2 during x2 retrain: a 2 s upstream mute masks the first
+# Tone A reversal. Retry it within the same retrain and resume existing LAPM.
+./engine_pair_test --both-at AT+MS=X2 --both-at ATS2=255 --answer-at ATS10=255 --answer-env ME_X2_RETRAIN_ON_LOSS=1 --payload-random-bytes 32768 --gap-ms 2000 --gap-after-ms 0 --expect X2 --call-log 'A reversal retries=1' --answer-log 'upstream=31200 (after a retrain)' --both-absent 'NO CARRIER' --seconds 60
+./engine_pair_test --alaw --both-at AT+MS=X2 --both-at ATS2=255 --answer-at ATS10=255 --answer-env ME_X2_RETRAIN_ON_LOSS=1 --payload-random-bytes 32768 --gap-ms 2000 --gap-after-ms 0 --expect X2 --call-log 'A reversal retries=1' --answer-log 'upstream=31200 (after a retrain)' --both-absent 'NO CARRIER' --seconds 60
 # Asymmetric x2 on an A-law bearer, both ends ours: Phase 2 in A-law and
 # every PCM octet ^ 0x2a (Ie030002's DSP command 6b); V.42 text both ways.
 ./engine_pair_test --alaw --both-at 'AT+MS=X2' --both-log 'A-law, PCM ^ 2a' --payload-printable RR --payload-reps 128 --expect X2 --expect-connect 56000 --seconds 40

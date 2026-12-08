@@ -415,6 +415,40 @@ static void server_retrain(void)
     printf("  Tone A in data: answered with a retrain while one is left, else the call ends\n");
 }
 
+/* The first A reversal falls inside a one-way mute. The server sees
+ * only the new polarity and must not guess that there was a reversal.
+ * V.90 9.2.2.2.2 lets the client qualify B again and repeat the edge. */
+static void retrain_lost_first_reversal(void)
+{
+    static x2_session_t srv, cli;
+    const unsigned unmute = 8000;
+    unsigned first = 0, retry = 0;
+
+    CHECK(!x2_session_init(&srv));
+    CHECK(!x2_session_init_client(&cli,0x7fff,0x1fff,5));
+    srv.stage=X2_PAYLOAD;cli.stage=X2_CLIENT;
+    CHECK(!x2_session_server_retrain(&srv));
+    for(unsigned n=0;n<32000 && srv.stage!=X2_UPSTREAM_WAIT;++n) {
+        uint8_t a,b;
+        unsigned sign=cli.sign;
+        CHECK(x2_session_tx(&srv,&a,1)==1 && x2_session_tx(&cli,&b,1)==1);
+        if(!first && cli.a_reversals==1)first=n;
+        if(!retry && cli.a_reversal_retries) {
+            retry=n;
+            CHECK(cli.sign==sign && !cli.b_present && !cli.a_reversals);
+        }
+        if(n==960)CHECK(!x2_session_client_retrain(&cli));  /* 50 ms of B */
+        int16_t to_cli=(int16_t)ulaw_to_linear(a);
+        int16_t to_srv=n<unmute ? 0 : (int16_t)ulaw_to_linear(b);
+        x2_session_rx(&cli,&to_cli,1);x2_session_rx(&srv,&to_srv,1);
+        if(!retry)CHECK(!srv.b_reversed);
+        CHECK(srv.stage!=X2_FAILED && cli.stage!=X2_FAILED);
+    }
+    CHECK(first && first<unmute && retry==first+16000 && cli.a_reversal_retries==1);
+    CHECK(srv.retrains==1 && cli.retrains==1 && srv.stage==X2_UPSTREAM_WAIT && srv.marker==0x69);
+    printf("  lost Tone A reversal: repeated within one retrain after a 2000 ms wait for B\n");
+}
+
 /* A-law (Ie030002 DSP command 6b): the A-law server's every octet outside
  * the Phase 2 tones is exactly the µ-law server's ^ 0x2a, through B, J, C,
  * D, E, the record and data; and an A-law client decodes it bit-exact. */
@@ -483,6 +517,7 @@ int main(void)
     tone_b();
     retrain_answer();
     server_retrain();
+    retrain_lost_first_reversal();
     alaw_downstream();
     printf("x2 client: downstream record/final/payload at four ceilings, upstream MP/E and in-data rate changes passed\n");
     return 0;

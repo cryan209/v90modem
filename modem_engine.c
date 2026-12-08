@@ -15326,8 +15326,8 @@ static void me_x2_client_progress_locked(void)
 static void me_x2_progress_locked(void)
 {
     if(g_x2.a_reversals!=g_x2_last_reversals || g_x2.b_reversed!=g_x2_last_b_reversed) {
-        trace_phase("X2 Phase2: A reversals=%u B reversed=%u B present=%u second A sample=%llu",
-            g_x2.a_reversals,g_x2.b_reversed,g_x2.b_present,
+        trace_phase("X2 Phase2: A reversals=%u, A reversal retries=%u, B reversed=%u B present=%u second A sample=%llu",
+            g_x2.a_reversals,g_x2.a_reversal_retries,g_x2.b_reversed,g_x2.b_present,
             (unsigned long long)g_x2.second_a_tx_sample);
         g_x2_last_reversals=g_x2.a_reversals;g_x2_last_b_reversed=g_x2.b_reversed;
     }

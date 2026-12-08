@@ -1559,6 +1559,24 @@ side's Tone A. It is in `tests/slow.list`.
 9.5.1.2, and a 400-line V.42 payload arrives exact both ways
 (`tests/fast.list`).
 
+### Retrying a lost Tone A reversal
+
+A two-second upstream mute with `S10=255` and `ME_X2_RETRAIN_ON_LOSS=1`
+used to deadlock the two engines in Phase 2. On the byte-exact taps,
+the client first reversed its 2400 Hz Tone A at about 16.70 s, inside
+silence at the server from 15.28 to 17.28 s. The server heard only the
+reversed polarity and kept sending unreversed Tone B. Both eventually
+hit their 10 s tone-stage timeout.
+
+Apply V.90 §9.2.2.2.2 in the x2 client retrain: 2000 ms after the
+unanswered Tone A reversal, reacquire Tone B and repeat the reversal
+(§9.2.2.1.3). Keep transmitting Tone A without changing polarity until
+B qualifies. This does not consume another retrain attempt or extend the
+Phase 2 deadline. `x2_client_test` checks the 16000-sample wait; the engine
+pair sees one retry and transfers 32 KiB byte-exact each way through the
+same two-second mute in both laws. This is loopback, not a hardware or SIP
+qualification of the new recovery path.
+
 ## First live x2 calls, through Asterisk (30 October 2026)
 
 Until now every x2 result came from byte-exact offline harnesses. The open

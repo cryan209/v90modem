@@ -58,7 +58,8 @@ typedef struct {
     unsigned b_position, b_samples, b_stable, b_present;
     unsigned a_reversals, b_reversed, b_crossing_valid;
     double b_reference_re, b_reference_im;
-    uint64_t b_crossing_sample, second_a_tx_sample;
+    uint64_t b_crossing_sample, first_a_tx_sample, second_a_tx_sample;
+    unsigned a_reversal_retries;   /* V.90 9.2.2.2.2, within Phase 2 */
     x2_info_hypothesis_t info_rx[40];
     int16_t s_window[40];
     unsigned s_position, s_samples, s_stable, s_missing;
