@@ -4657,3 +4657,68 @@ Phase 3 Ja deadlines (no reply from the digital modem) hit 2 of 3 calls at
 bench logs at -14 show the same deadline about 9 times in roughly 35 live
 calls. The -19 call also retrained once, from Phase 4 Ri, before reaching
 data.
+
+#### Downstream above 32000 at -17 dBm0 (2026-12-09)
+
+The 32000 on this bench is not something the planner chose. The 8.5.2 plan
+from the DIL is drn 1 (28000) at 4 sigma. The bench's rate staircase
+overrides it (`APPLE_BENCH_DATA_DRN`): it aims for evenly spaced linear
+targets from 400 up to `APPLE_BENCH_DATA_LEVEL` (at most 5500) and snaps
+each one to the nearest u-law code.
+
+**The first 34667 attempt failed on the snapped levels, not on the line.**
+At drn 6 (11 levels per slot) the top two levels landed on 5116 and 5372,
+one u-law step (256) apart. The closest pair at 32000 is 4860/5372 (512),
+which was already the pair carrying most of 32000's few wrong decisions.
+The result was 144 bit errors in B1d (3 at 32000) and no LAPM.
+
+The bench now takes an explicit list, `APPLE_BENCH_DATA_UCODES` (ascending
+Ucodes, one per level; ignored unless the count matches). Each list here
+maximises the minimum gap: the smallest set whose levels are at least g
+apart (the lowest at least g/2 from zero), with g as large as the 8.5.2
+power the digital modem announced allows (16192576 here, computed exactly
+as `v90_dil_constellation_power`):
+
+| drn | bit/s | levels | min gap | Ucodes | top level |
+|---:|---:|---:|---:|---|---:|
+| 4 | 32000 | 8 | 784 | 32,52,64,71,78,82,86,90 | 6652 |
+| 5 | 33333 | 9 | 704 | 30,51,62,69,75,80,83,86,89 | 6396 |
+| 6 | 34667 | 11 | 584 | 26,47,57,65,70,75,80,83,86,89,92 | 7164 |
+| 7 | 36000 | 12 | 520 | 24,44,54,63,68,73,78,81,84,87,90,93 | 7420 |
+| 8 | 37333 | 13 | 512 | 24,44,54,62,67,71,75,79,82,84,86,88,90 | 6652 |
+
+These sets carry about 1-2 dB more downstream power than the snapped sets
+(-17 against -19 dBFS in-band).
+
+Live calls at -17 dBm0, all in data mode. Scoring uses the method above
+(0.9 s window from TRACE DATA, echo cancelled). "Wrong decisions" are
+single-codeword substitutions that each remove a residual spike, counted
+over about 7160 codewords:
+
+| Rate | Set | Calls | Up | B1d bit errors | Data SNR | Wrong decisions /1000 |
+|---|---|---:|---|---|---|---|
+| 32000 | snapped (old) | 1 | 24000 | 3 | 48.0 dB | 0.14 |
+| 33333 | max-gap | 2 | 24000, 21600 | 3, 3 | 58.4, 56.4 dB | 0, 0 |
+| 34667 | snapped | 1 | 24000 | 144 | 36.2 dB | -- (no LAPM) |
+| 34667 | max-gap | 2 | 24000, 21600 | 3, 26 | 51.5, 52.9 dB | 0, 0.14 |
+| 36000 | max-gap | 3 | 21600 | 3, 3, 32 | 46.7, 45.9, 45.0 dB | 1.26, 0.84, 1.12 |
+| 37333 | max-gap | 1 | 21600 | 129 | 41.5 dB | 3.2 |
+
+Every call that reached data mode echoed PPP exactly, but that check is a
+few LCP frames in about 1 s, so it can't separate these rates. The decision
+counts can. **34667 is the clean ceiling at -17**: as clean as 32000 was.
+36000 runs about 1 wrong decision per 1000 codewords, roughly one LAPM
+frame in three at 256 octets, and its errors sit in the low levels
+(780/260, 1308/780), where the gap is 520. 37333 is worse. 38667 and 40000
+gave no data: one Phase 2 stall, and one Phase 3 Ja deadline whose retrain
+stalled.
+
+Bench reliability, separate from rate:
+- **The Apple's USB input dies.** Every few calls the next one finds "No USB
+  input while on-hook". It mostly follows a call that got busy or no answer.
+  A USBDEVFS_RESET from inside the container recovers it and keeps device
+  number 005, which LXC 100's `dev1` entry is pinned to.
+- **Phase 2 stalls cluster after a reset.** On 5 of the 9 first calls after
+  a reset, we never decoded the peer's INFO0, stayed in Tone A, and reached
+  no data (one was a Ja deadline whose retrain then stalled). No call
+  without a preceding reset did this.
