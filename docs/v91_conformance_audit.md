@@ -640,3 +640,28 @@ cause was our B1 calibration: D-Modem's B1 turns to data after 8 mapping
 frames (`dmodem_interop.md`, 1 December). Since that fix, the escape rows and
 the `v34` row carry 20/20 lines each way at 33600, and every row is graded on
 its lines.
+
+## Retrain after a muted bearer (§8.5)
+
+A 100 ms one-way digital mute in DATA used to lose the whole call. The
+muted receiver failed a data decode and immediately sent INFO; the other
+end answered and advanced to INFO' and DIL while its transmit direction
+was still muted. The first end then had no peer INFO', and the other ran
+out of SCR waiting for the peer's DIL.
+
+When a failed data block ends in at least three idle codewords, the receiver clamps
+104 and waits for signal return before beginning the §8.4 INFO exchange.
+The first non-idle codeword is fed to the retrain receiver, not discarded:
+it could start the peer's own INFO. This is a bearer interruption, not a
+reason to step down the data rate. The original §8.5 deadline remains in
+force after signal return. Idle detection ignores sign and masks a known
+robbed LSB only at its negotiated receive cadence. Transparent data has no
+PCM framing to lose and is not subject to this wait.
+
+Loopback tests deliver 32 KiB byte-exact each way after a 100 ms mute in
+µ-law and in A-law with a simulated robbed LSB, and after a two-second
+A-law mute. A sustained mute, or one ending just 100 ms before the
+deadline, both produce NO CARRIER at 10.02 s from the start of the mute
+(one 20 ms media block of granularity). Transparent mode transfers the same
+32 KiB each way through a 1.8 s mute without retraining. The tests check
+§8.5's recovery timer, not V.250 S10 or live SIP or hardware.

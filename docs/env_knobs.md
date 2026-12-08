@@ -203,7 +203,7 @@ or the makefile, `s` a script, `d` a current doc, `h` `docs/project_history.md`
 | `ME_V91_CONTROL_CHANNEL` | modem_engine.c |  | sd | 6.4: optional; on by default, it gives slip detection and in-band |
 | `ME_V91_SPECIFY_DIL` | modem_engine.c |  | sd | what changes is the start-up sequence (Figures 2 and 3/V.91). |
 | `ME_V91_STEPDOWN_WINDOW_MS` | modem_engine.c |  | d | V.91 repeat-failure window: ms of data after which a second receive failure keeps the rate (0 = neve |
-| `ME_V91_TRANSPARENT` | modem_engine.c |  | sd | 28 unless a step-down lowered it |
+| `ME_V91_TRANSPARENT` | modem_engine.c |  | tsd | 28 unless a step-down lowered it |
 | `ME_V92_B1U_DEADLINE_MS` | modem_engine.c | 5000 | d | acknowledgement.  ME_V92_B1U_DEADLINE_MS (diagnostic): 0 disables. |
 | `ME_V92_CPD_DEADLINE_MS` | modem_engine.c | 5000 | d | either wait holds and is not reset by repeated CPds or unacknowledged |
 | `ME_V92_ENABLE` | modem_engine.c | 0 | td | under the ME_V92_ENABLE compatibility alias.  False for an unknown name. |

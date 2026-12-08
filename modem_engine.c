@@ -2281,6 +2281,7 @@ static bool g_v91_rx_data_live;           /* our receiver is past the peer's B1 
 static bool g_v91_retraining;             /* startup re-run from data mode (8.4) */
 static int g_v91_retrain_count;
 static long long g_v91_retrain_deadline;  /* TX clock: 10 s retrain timer */
+static long long g_v91_idle_loss_deadline; /* frame sync lost in a bearer mute, awaiting signal */
 static long long g_v91_startup_t0;        /* TX clock when INFO sending begins (8.2.1.2) */
 static long long g_v91_test_escape_abs;   /* V91_TEST_ESCAPE_AFTER_MS, codewords from t0, 0 = off */
 static long long g_v91_test_retrain_abs;  /* V91_TEST_RETRAIN_AFTER_MS from entering data, 0 = off */
@@ -2525,6 +2526,7 @@ static void v91_live_reset(void)
     g_v91_ez_run = 0;
     g_v91_data_tx_pos = V91_LIVE_DATA_CODEWORDS;
     g_v91_data_rx_pos = 0;
+    g_v91_idle_loss_deadline = 0;
     g_v91_data_tx_bytes = 0;
     g_v91_data_rx_bytes = 0;
     g_v91_peer_cp_valid = false;
@@ -3094,6 +3096,12 @@ static bool v91_live_generate_codewords_locked(uint8_t *out, int len)
     base = g_v91_tx_abs_pos;
     g_v91_tx_abs_pos = base + len;
     memset(out, v91_idle_codeword(g_v91_tx.law), (size_t)len);
+    if (g_state == ME_DATA && g_v91_idle_loss_deadline && base >= g_v91_idle_loss_deadline) {
+        ME_LOG("[ME] V.91 frame sync loss: no line signal within 10 s (8.5)\n");
+        trace_phase("V91 idle loss timer expired");
+        g_state = ME_HANGUP;
+        return true;
+    }
     if (g_state == ME_TRAINING) {
         /* Check elapsed bearer time, not the end of the packet we have yet
          * to transmit. Otherwise a 20 ms packet expires a deadline early. */
@@ -3667,11 +3675,33 @@ static void v91_live_rx_training_codeword_locked(uint8_t cw, long long abs_pos)
     }
 }
 
+static bool v91_live_idle_word(uint8_t cw, long long abs_pos)
+{
+    if (g_v91_rx_robbed_phase >= 0 && abs_pos % 6 == g_v91_rx_robbed_phase)
+        cw |= 1;                /* idle's LSB is 1 before the trunk robs it */
+    return (cw & 0x7F) == (v91_idle_codeword(g_v91_rx.law) & 0x7F);
+}
+
 static void v91_live_receive_chunk_locked(const uint8_t *in, int len, long long base)
 {
     int pos = 0;
 
     while (pos < len && g_mod == ME_MOD_V91) {
+        if (g_state == ME_DATA && g_v91_idle_loss_deadline) {
+            /* 8.5: circuit 104 is clamped. Waiting for the bearer to
+             * return avoids sending INFO' and DIL during the outage.
+             * Keep the original 10 s deadline, not a new one on return. */
+            if (v91_live_idle_word(in[pos], base + pos)) {
+                pos++;
+                continue;
+            }
+            long long deadline = g_v91_idle_loss_deadline;
+            v91_live_retrain_locked("line signal returned");
+            if (g_state != ME_TRAINING)
+                return;
+            g_v91_retrain_deadline = deadline;
+            /* This very sample could be the start of a peer's INFO. */
+        }
         if (g_state == ME_TRAINING && !g_v91_rx_data_live) {
             v91_live_rx_training_codeword_locked(in[pos], base + pos);
             pos++;
@@ -3711,6 +3741,17 @@ static void v91_live_receive_chunk_locked(const uint8_t *in, int len, long long 
                                     i + 1 == V91_LIVE_DATA_CODEWORDS ? "\n" : " ");
                     }
                     v91_note_frame_sync_loss(&g_v91_rx);
+                    /* One idle level can occur in damaged data; require a
+                     * run at the end of the failed block to infer a mute. */
+                    if (g_state == ME_DATA && !g_v91_cleardown_pending && !g_v91_cleardown_cp_req
+                        && v91_live_idle_word(g_v91_data_rx[V91_LIVE_DATA_CODEWORDS - 1], base + pos - 1)
+                        && v91_live_idle_word(g_v91_data_rx[V91_LIVE_DATA_CODEWORDS - 2], base + pos - 2)
+                        && v91_live_idle_word(g_v91_data_rx[V91_LIVE_DATA_CODEWORDS - 3], base + pos - 3)) {
+                        g_v91_data_rx_pos = 0;
+                        g_v91_idle_loss_deadline = g_v91_tx_abs_pos + 80000;
+                        trace_phase("V91 frame sync lost in silence; waiting for line signal (8.5)");
+                        continue;
+                    }
                     v91_live_rx_failure_retrain_locked("frame decode failed");
                     return;
                 }
