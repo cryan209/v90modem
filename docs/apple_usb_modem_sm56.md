@@ -5113,18 +5113,48 @@ maximise the minimum gap under v90d's 8.5.2 power limit (16192576):
 | 11 | 41333 | 18 | 320 | 18,35,45,52,57,62,66,69,72,75,78,80,82,84,86,88,90,92 |
 
 Above 41333 the u-law grid holds the minimum gap at 256 (42667-45333), then
-192, 160 and 128 (49333). That is the next probe.
+192, 160 and 128 (49333).
 
-**Open: why the raw recording is cleaner with the canceller enabled.** The
-receive tap is written before `near_echo_rx`, yet every call with
-`APPLE_BENCH_EC` set reads a floor of -73 to -74.6 dBFS. Every call without
-it reads -67 to -68.6, even after trimming the error spikes. That holds even
-for e4, whose window missed the echo. The cancellation can't change the tap,
-so enabling it changes something else. Clock fits are identical (-44.2 to
--44.6 ppm), as are TX level and the CM duplex reading. The canceller's
-worker thread may change USB timing, and with it the Apple's transmit
-artefacts. `APPLE_BENCH_EC_DRY=1` (run the canceller, subtract nothing)
-is built for that A/B.
+**Off, dry and on at 37333; rates to 48000 (same day, batch g).** Nineteen
+calls, all at -17 dBm0, all reaching data with exact PPP except g2 (dry).
+The arms were interleaved. Dry (`APPLE_BENCH_EC_DRY=1`) runs the canceller
+and its worker thread but subtracts nothing:
+
+| Rate | Arm | Calls | Wrong decisions /1000 | Floor (trimmed 85%) |
+|---|---|---|---|---|
+| 37333 | off | g1, g5, g8 | 4.19, 2.51, 1.96 | -64.6 to -68.3 dBFS |
+| 37333 | dry | g2, g4, g7 | 2.93, 3.91, 2.37 | -65.5 to -66.8 dBFS |
+| 37333 | on | g3, g6, g9 | 0, 0, 0 | -74.6 to -75.0 dBFS |
+| 42667 | on | g10, g15 | 0, 0 | -76.5, -76.3 dBFS |
+| 44000 | on | g11, g16 | 0, 0 | -75.8, -75.9 dBFS |
+| 45333 | on | g12, g17 | 0, 0 | -74.8, -75.0 dBFS |
+| 46667 | on | g13, g18 | 0.14, 0 | -74.9, -75.3 dBFS |
+| 48000 | on | g14, g19 | 0, 0.56 | -74.6 dBFS |
+
+The 48000 and 46667 level sets use the max-gap lists from the same
+generator (min gap 160 and 192):
+
+- 46667: 12,26,35,41,47,51,54,57,60,63,65,67,69,71,73,75,77,79,80,81,82,83,84,85,86,87,88,89,90
+- 48000: 10,23,33,38,43,48,51,54,57,60,63,65,67,69,71,73,75,77,79,80,81,82,83,84,85,86,87,88,89,90,91,92
+
+**45333 is clean with the canceller, and 48000 shows its first errors:**
+0.56 per 1000 on one of two calls. Upstream stayed at 21600 or 24000
+throughout. The CX93001 gets 50667-52000 on this line, so the downstream
+gap is now about 4-6 kbit/s instead of 16.
+
+**The dry arm matches off**, so the worker thread is not what matters: the
+subtraction is. The raw-floor difference is also not a cleaner line. On
+g1/g4 (off/dry) against g3/g6/g9 (on), the residual is the same in every
+arm in TRN1d (-72.9 to -74.3 dBFS) and in Phase 4 (-74.1 to -74.9). In 0.15 s
+sub-windows it steps from -72 to -56..-59 at the start of data, and only in
+off/dry. The step is flat across 300-4000 Hz (+10 to +13 dB). The
+4.0-4.4 kHz band, where the Apple's transmit overload shows, matches across
+arms to 0.7 dB. So the excess sits in the downstream band and begins exactly
+when our live decisions become the scoring reference (data mode). Most
+likely our own data-mode decision stream degrades without the canceller, by
+more than the single-substitution search isolates, so the scorer's error
+counts for off and dry are lower bounds. Not proven: a second, independent
+slicer on the raw tap would settle it.
 
 The bench program, its engine hooks and the soak scripts are in
 `tools/ht802_bench/` (README there).
