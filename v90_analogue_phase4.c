@@ -653,6 +653,7 @@ static int r_frame_polarity(const v90_analogue_phase4_t *s,
     for (int i = 0; i < 6; i++) {
         int constellation = constellations->dfi[i];
         int highest = -1;
+        int next_highest = -1;
         int ucode;
         int sign;
 
@@ -661,13 +662,28 @@ static int r_frame_polarity(const v90_analogue_phase4_t *s,
             return -1;
         for (int u = VPCM_CP_MASK_BITS - 1; u >= 0; u--) {
             if (vpcm_cp_mask_get(constellations->masks[constellation], u)) {
-                highest = u;
-                break;
+                if (highest < 0)
+                    highest = u;
+                else {
+                    next_highest = u;
+                    break;
+                }
             }
         }
         sign = codeword_sign(s, s->frame[i], &ucode);
-        if (ucode != highest)
-            return -1;
+        if (ucode != highest) {
+            /* V.90 §8.6.4 uses the outer point of each interval for
+             * Rd/Rt. Accept its decision region on a noisy line, as
+             * for data symbols. Keep the exact six-sign pattern and
+             * the repeated frames that qualify the §9.6 transition. */
+            if (!p4_level_tolerant(s) || next_highest < 0)
+                return -1;
+            double top = p4_ucode_level(s, highest);
+            double half_spacing = (top - p4_ucode_level(s, next_highest))/2.0;
+
+            if (fabs(p4_ucode_level(s, ucode) - top) > half_spacing)
+                return -1;
+        }
         if (i == 0)
             first_sign = sign;
         if (sign != ((i < 3) ? first_sign : !first_sign))

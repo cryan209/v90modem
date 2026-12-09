@@ -21590,7 +21590,10 @@ static void prepare_v90_analogue_phase3_locked(void)
                    "unavailable; CP power cap disabled\n");
         }
     }
-    cfg.scr_during_dil = parse_env_int("ME_V90_ANALOGUE_SCR", 0) != 0;
+    /* V.90 §9.3.2.9 permits SCR during DIL. Measure the downstream
+       constellation while transmitting, so the DIL sees the same hybrid
+       echo that arrives during the duplex part of the call. */
+    cfg.scr_during_dil = parse_env_int("ME_V90_ANALOGUE_SCR", 1) != 0;
     /*
      * §5.4.5's Sr, which this side chooses and Phase 4's CPt/CP carry.  The
      * default is 0 — spectral shaping disabled — because it is the only value

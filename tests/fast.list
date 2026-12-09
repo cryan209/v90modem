@@ -827,6 +827,10 @@ PAIR_RETRAIN=answer ME_DATA_FRAMING=lapm ./v32bis_engine_pair_test alaw v8
 # pass, so Phase 4 never decoded and the call fell to V.22bis at 69 s
 # (docs/v90_analogue_role.md, "The DIL started inside Jd on a noisy loop").
 ./engine_pair_test --expect V90 --call-env ME_V90_ROLE=analogue --loop-noise-to-call 25 --seconds 90 --call-expect "CONNECT 31200" --call-nolog "Phase 4 failure/deadline" --call-nolog "none at a 3-sigma"
+# V.90 9.3.2.9: measure DIL while transmitting so CP accounts for self-echo.
+# The µ-law row also drives Rd/R-bar-d through the echo (8.6.4, 9.6.2.2).
+./engine_pair_test --expect V90 --both-env ME_MODE=v90 --call-env ME_V90_ROLE=analogue --loop-echo-db 30 --loop-echo-delay 144 --both-at ATS2=255 --both-log "V.42 LAPM connected" --answer-env ME_V90_RENEG_AFTER_MS=3500 --answer-log "Rate renegotiation 1: downstream data mode resumed after B1d" --seconds 95 --hold-seconds 14 --payload-random-bytes 6528 --payload-on-connect --payload-first
+./engine_pair_test --alaw --expect V90 --both-env ME_MODE=v90 --call-env ME_V90_ROLE=analogue --loop-echo-db 30 --loop-echo-delay 144 --both-at ATS2=255 --both-log "V.42 LAPM connected" --seconds 95 --hold-seconds 6 --payload-random-bytes 6528 --payload-on-connect --payload-first
 # V.90 9.4.2 / V.42 7.2.1: the digital answerer hears B1 on both attempts
 # while the caller still waits for B1d. Both PTYs send on their own CONNECT.
 # Use a short payload so the noisy V.34 downstream can carry it in one I frame.

@@ -1532,7 +1532,7 @@ static int build_mp_type1(uint8_t *bits, uint8_t max_drn, bool acknowledge)
     return 188;
 }
 
-static void test_phase4_receive(int sr)
+static void test_phase4_receive(int sr, bool noisy_rd)
 {
     v90_analogue_phase4_config_t cfg;
     v90_analogue_phase4_t *rx;
@@ -1558,8 +1558,8 @@ static void test_phase4_receive(int sr)
     const int r_bar_reps = 4;            /* §8.6.4: exactly four */
     const int ucode = 40;
 
-    printf("§9.4.2 receive against a v90.c-generated Phase 4 downstream (Sr=%d)\n",
-           sr);
+    printf("§9.4.2 receive against a v90.c-generated Phase 4 downstream (Sr=%d%s)\n",
+           sr, noisy_rd ? ", noisy Rd" : "");
 
     vpcm_cp_init(&cpt);
     cpt.v90_compatibility = false;       /* Table 14 bit 19: 0 = CPt */
@@ -1577,6 +1577,12 @@ static void test_phase4_receive(int sr)
     for (int i = 0; i < VPCM_CP_FRAME_INTERVALS; i++)
         cpt.dfi[i] = 0;
 
+    if (noisy_rd) {
+        /* Leave a gap below Rd's outer level so one codec step is still in
+         * its decision region. Move Rd and R-bar-d by that step. */
+        for (int u = 124; u <= 126; u++)
+            vpcm_cp_mask_set(cpt.masks[0], u, false);
+    }
     cp = cpt;
     cp.v90_compatibility = true;
     cp.drn = 1;                         /* D=21, valid data-mode CP for init */
@@ -1647,10 +1653,10 @@ static void test_phase4_receive(int sr)
 
     /* Digital-modem-initiated rate renegotiation (§9.6.1.1/§9.6.2.2). */
     put_r_pattern(stream + (r_reps + r_bar_reps)*6 + n,
-                  64, V90_LAW_ULAW, 127, false);       /* Rd: 384T */
+                  64, V90_LAW_ULAW, noisy_rd ? 126 : 127, false);  /* Rd: 384T */
     n += 64*6;
     put_r_pattern(stream + (r_reps + r_bar_reps)*6 + n,
-                  4, V90_LAW_ULAW, 127, true);         /* R̄d: 24T */
+                  4, V90_LAW_ULAW, noisy_rd ? 126 : 127, true);    /* R̄d: 24T */
     n += 4*6;
     rr_mapping = cp;
     rr_mapping.v90_compatibility = false;
@@ -1694,6 +1700,7 @@ static void test_phase4_receive(int sr)
     cfg.u_info = 48;
     cfg.cpt = cpt;
     cfg.cp = cp;
+    cfg.level_tolerance = noisy_rd ? 0.35 : 0.0;
     if ((rx = v90_analogue_phase4_init(&cfg)) == NULL) {
         printf("  FAIL: Phase 4 receiver did not initialise\n");
         failures++;
@@ -2628,7 +2635,8 @@ int main(int argc, char *argv[])
     test_fse_dil_measurement();
     test_dil_stage();
     for (int sr = 0; sr <= 3; sr++)
-        test_phase4_receive(sr);
+        test_phase4_receive(sr, false);
+    test_phase4_receive(0, true);
     test_phase4_foreign_downstream();
     test_phase4_one_step_noise();
     test_phase4_cp_from_measurement();

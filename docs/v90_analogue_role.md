@@ -41,8 +41,8 @@ descriptor to request (`measurement` by default, or `none`, `default-ja`,
 `courier-style`, `smartlink-adi`, `smartlink-adi-qc`);
 `ME_V90_ANALOGUE_UINFO` sets the preferred U_INFO (78 by default; values below
 67 are rejected and INFO0d's power limit may clamp it further);
-`ME_V90_ANALOGUE_SCR=1` transmits SCR rather than silence during DIL
-(§9.3.2.9 permits either).  For a controlled §9.6 interoperability run,
+The analogue modem transmits SCR during DIL by default (§9.3.2.9).
+`ME_V90_ANALOGUE_SCR=0` selects silence for comparison. For a controlled §9.6 interoperability run,
 `ME_V90_ANALOGUE_RATE_RENEGOTIATE_MS=<ms>` initiates renegotiation that long
 after B1d; `ME_V90_ANALOGUE_RATE_RENEGOTIATE_SILENCE=1` selects the CPs echo-
 reconditioning path.  Both are off by default.
@@ -1862,11 +1862,40 @@ took 58.18 s to deliver the downstream payload after CONNECT, against
 downstream transfer remained incomplete at 145 s and the A-law call dropped.
 These are modeled whole-engine measurements.
 
-Run the bilateral 18 ms / 30 dB µ-law test with the command below.
+Repeat the original silent-DIL control with the command below.
 
 ```sh
 ./engine_pair_test --loop-echo-db 30 --loop-echo-delay 144 \
-  --both-env ME_MODE=v90 --call-env ME_V90_ROLE=analogue --both-at ATS2=255 \
+  --both-env ME_MODE=v90 --call-env ME_V90_ROLE=analogue \
+  --call-env ME_V90_ANALOGUE_SCR=0 --both-at ATS2=255 \
   --expect V34 --both-log 'V.42 LAPM connected' --seconds 95 --hold-seconds 6 \
   --payload-random-bytes 6528 --payload-on-connect --payload-first
 ```
+
+### Train the V.90 constellation while transmitting
+
+With silence during DIL, the analogue receiver measured the downstream
+while its own transmitter was quiet. The 18 ms hybrid returned the
+analogue transmit signal during CPt/CP and data, after the constellation
+had already been selected. The DIL then overestimated what the downstream
+could carry. Sending SCR during DIL, as V.90 §9.3.2.9 permits, puts that echo
+into the measurement used to build CPt and CP. The analogue receiver also
+accepts the nearest-point decision region around each outer symbol of
+Rd/R̄d or Rt/R̄t (V.90 §§8.6.4, 9.6.2). It still requires the repeated
+six-symbol sign pattern and the polarity reversal.
+
+On the bilateral 18 ms / 30 dB loop, the old silent-DIL control fell back
+to V.34 at 24000/28800 in both laws at 85 s. With SCR, both calls established
+V.90 on the first attempt at 28000/31200 and passed all 6528 octets each way.
+The analogue DTE reported CONNECT at 16.70 s in µ-law and 15.62 s in A-law.
+The downstream payload completed 6.02 s after CONNECT in µ-law and
+40.92 s after CONNECT in A-law. A separate run forced a §9.6 change 3.5 s
+into data in each law. Both returned through B1d and delivered the full
+payload. The clean control still carried 56000/31200 in both laws.
+
+At 18 ms / 40 and 50 dB the new runs also completed in V.90 in both laws.
+At 20 dB, µ-law delivered both payloads over V.34 16800/28800 and A-law
+reached V.90 29333/26400 with the downstream transfer incomplete at 95 s.
+At 267 ms / 30 dB, µ-law delivered both payloads over V.90 28000/28800
+and A-law connected at the same rates with the downstream transfer
+incomplete at 95 s. These results use the modeled bearer.
