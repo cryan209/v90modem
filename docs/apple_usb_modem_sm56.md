@@ -5203,10 +5203,44 @@ calls at 34666 down, alternating `APPLE_BENCH_EC=1` and `=0` call by call,
   fraction of 0.000-0.002 and a held-out score of at most 0.06 for the
   whole of Phase 3. That includes q-off10, which had no canceller. So v90d
   sends no Sd after our Ja, as on p-23, and the canceller is not hiding it.
-  The cause is at v90d's end or in what it hears of our Ja. It is still open.
+  Why v90d is silent is the next section.
 - **B1d bit errors:** every canceller-on call that reached data had 3 B1d
   bit errors (out of 48 frames), which is the floor seen in soak p. Six of
   the 19 canceller-off calls that reached data had 17.
+
+**Why v90d sends no Sd: the Apple is bursting while we train it.** While
+we send TRN and Ja, v90d is silent, so the receive tap should hold only
+the linear echo of our transmit. On the five Ja-deadline calls of soaks p
+and q, it does not:
+
+| Over our TRN+Ja | Good calls (6) | Ja-deadline calls (5) |
+|---|---|---|
+| Residual after a 5-55 ms linear echo fit | -75.6 to -78.8 dBFS | -52.0 to -63.6 dBFS |
+| Receive energy above 3.9 kHz | -94.5 to -94.9 dBFS | -63.1 to -74.8 dBFS |
+
+Above 3.9 kHz is past the HT802's DAC edge, so this is the Apple's own
+transmit bursting, as in the CM failures of 2026-12-09. Here it starts
+after the CM guard has passed: at the end of INFO1 or at TRN, with v90d
+already quiet. Once started it continues through Phase 3.
+
+Across all 408 bench calls with taps that reached TRN, mean energy above
+3.9 kHz over our TRN+Ja predicts the deadline almost exactly:
+
+| Mean HF over TRN+Ja | Calls | No Sd |
+|---|---:|---:|
+| below -85 dBFS | 373 | 1 (soak-k-6) |
+| -85 to -75 | 2 | 1 |
+| above -75 | 33 | 31 |
+
+The two exceptions with Sd above -75 are the `oct-clock-9k` runs, which
+used another codec clock. 32 of the 33 Ja deadlines on this bench are
+bursting sessions. The bursts are a session state, not a level overload:
+they persist on calls whose Phase 3 TX was cut to -33 dBFS (soaks j and k,
+10 dB guard cut). So v90d cannot train on, or decode, a TRN and Ja buried
+in our own broadband bursts, and it never answers. Nothing at v90d's end
+is involved. The CM guard sees only the sessions that burst by the end of
+V.8; the same test, applied over our TRN (v90d silent, a clean call reads
+below -85 dBFS), would catch the rest about 3 s before the deadline.
 
 The bench program, its engine hooks and the soak scripts are in
 `tools/ht802_bench/` (README there).
