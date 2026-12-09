@@ -4881,14 +4881,14 @@ failures (j-19, j-20) read clean (-56.2 dB) and ended in Ja deadlines.
 
 What j-10, j-19 and j-20 share is that the USB IN stream was silent
 before dialling and had to be re-armed. The engine's `usb_bad` count is
-1400 or more on every such call. Over all 113 answered soak calls:
+1400 or more on every such call. Over all 107 answered soak calls:
 
 | USB IN at start | Answered | To PPP |
 |---|---:|---:|
-| Delivered audio (`usb_bad` 0-1) | 85 | 81 |
+| Delivered audio (`usb_bad` 0-1) | 86 | 81 (82 to data) |
 | Silent, re-armed (`usb_bad` >= 1400) | 21 | 11 |
 
-(The other 7 answered calls are not in the table.) The re-arm restores
+The re-arm restores
 receive audio but not a good transmit path. It is known before dialling,
 so it is the better trigger: the next step is a full USB reset and reopen
 whenever IN starts silent, instead of dialling on the re-armed session.
