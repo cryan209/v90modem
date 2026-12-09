@@ -4862,5 +4862,36 @@ engine default: the bursts belong to this Apple front end, and the
 measurement needs the receive band above 3.9 kHz, which an 8 kHz SIP bearer
 does not have.
 
+**The guard acts during V.8 now, and the re-arm is the stronger marker.**
+The guard measures over our CM +0.5 to +1.5 s, so it acts about 2.5 s
+after ANS while v90d is still listening to CM. Offline over 64 calls,
+that window reads -56.1 dB or lower on good calls and -49.5 dB or higher
+on failing ones, so the threshold is -53 dB. Soak j ran 30 calls on the
+defaults with no environment set: 20 answered, 16 to PPP. The guard fired
+on 3 calls:
+
+- j-2 (-44.5 dB): saved, PPP at 12000/34666.
+- j-10 (-43.7 dB): lost.
+- j-12 (-41.2 dB): lost in V.8; v90d never sent JM.
+
+In j-10's taps, our own Tone A in the retrain, 12 dB below CM, with v90d
+silent, still put the band above 3.9 kHz 24 dB over the quiet line. So in
+a bad session the bursts do not need both directions loud. Two more
+failures (j-19, j-20) read clean (-56.2 dB) and ended in Ja deadlines.
+
+What j-10, j-19 and j-20 share is that the USB IN stream was silent
+before dialling and had to be re-armed. The engine's `usb_bad` count is
+1400 or more on every such call. Over all 113 answered soak calls:
+
+| USB IN at start | Answered | To PPP |
+|---|---:|---:|
+| Delivered audio (`usb_bad` 0-1) | 85 | 81 |
+| Silent, re-armed (`usb_bad` >= 1400) | 21 | 11 |
+
+(The other 7 answered calls are not in the table.) The re-arm restores
+receive audio but not a good transmit path. It is known before dialling,
+so it is the better trigger: the next step is a full USB reset and reopen
+whenever IN starts silent, instead of dialling on the re-armed session.
+
 The bench program, its engine hooks and the soak scripts are in
 `tools/ht802_bench/` (README there).
