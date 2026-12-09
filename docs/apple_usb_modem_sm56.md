@@ -4772,3 +4772,92 @@ the receive tap normally cancels linearly to -86 dBFS. In that call it
 left -57 to -60 dBFS from the INFO1 exchange onward, with no USB gap or
 queue event. The receive path was not the linear function of our transmit
 that it is on good calls. One failure so far; not diagnosed.
+
+#### What the failing calls share: transmit bursts once both directions are loud (2026-12-09)
+
+Four more soaks (c-f, 60 s gaps) at the 34667 default, with the TX tap
+restarted on each USB re-arm so re-armed calls stay sample-aligned.
+
+**The INFO0a resend works live (1178e75f).** It fired on 5 calls, and all 5
+reached data. Every one was a retrain v90d itself started (Tone B from Phase
+4 Ri or from data mode) that then stalled in Phase 2: v90d held Tone B
+through our 9.2.2.2.2 re-reversals, then reversed 2.2-8.5 s after a resend.
+Two calls needed both resends. 9.5.1.1/9.5.2.2 omit INFO0 from a retrain,
+and we follow them (`v34_v90_start_analogue_retrain`), so v90d is the one
+off-spec here: after its own retrain it waits for an INFO0a before
+reversing Tone B. The resend is the recovery for that; the retrain path
+needs no change.
+
+**One measurement separates the failing calls, and it comes before Phase
+2.** Take the receive tap over the last second of V.8 (our CM, v90d's JM)
+and compare the energy above 3.9 kHz with the 1.4-2.2 kHz band. Across 57
+aligned calls:
+
+| Band ratio | Calls | Reached data |
+|---|---:|---:|
+| -55 to -63 dB | 47 | 46 (the exception: soak-a-5, a Ja deadline at -56.3) |
+| -42 to -47 dB | 10 | 1 (soak-b-3, a re-armed call with suspect alignment) |
+
+Both kinds of failure are in the high group: the Phase 2 stalls of the
+earlier sweeps, and the Phase 3 Ja deadlines. Over 4.0-4.6 kHz the
+failing calls carry a broadband floor 20-25 dB above good ones, and good
+calls roll off at the HT802's 3.6 kHz DAC edge. During v90d's Tone B the
+floor sits 24-32 dB below the tone on failing calls, against 57-58 dB on
+good ones.
+
+**It is the Apple transmit path, and it only appears after answer.**
+- With v90d's ANSam loud and our TX silent, the floor is -67 dB relative
+  to the tone on every call, failing ones included. The receive path is
+  clean.
+- v90d's held Tone B on stall calls has 0.02 degrees of phase jitter. The
+  IN stream does not slip.
+- During our DTMF (TX on, line quiet) every call reads the same. An
+  off-hook probe (2400 Hz under the HT802 dial tone, 8 sessions, 3 of them
+  re-armed) never showed it.
+- Stepping the OUT 9/10 packet pattern through all 5 phases within one
+  session changed nothing.
+- On failing calls it starts about 1 s into CM, when JM arrives, and
+  persists. soak-a-5's Phase 3 TRN, with v90d silent, cancels only to -57
+  dBFS (-86 on good calls).
+- Line registers (hook, status, sense, aux) never change during a call,
+  failing or good, and the clock fits match (-44.8 to -45.4 ppm).
+
+These are the same 3-5 ms bursts found earlier in data mode at -14 dBm0
+(above). On a failing call they appear at levels that are clean on other
+calls: CM at -20.1 dBFS, against 34.7 dB data SNR. The bursts reach the
+line too, which is why v90d misses our INFO0a and cannot train on our TRN.
+
+**Most failing calls follow a USB re-arm.** In soak c, every call without
+a re-arm reached PPP (9 of 9). Re-armed calls that were answered reached
+it only 2 times in 6. But soak e's failing call (e-19) was not re-armed,
+and the dial-tone probe could not tell re-armed sessions apart, so the
+bad state cannot be screened before dialling.
+
+**A 10 dB cut cures a failing call; smaller cuts do not.** A bench guard
+(`APPLE_BENCH_DUPLEX_GUARD=<dB>`, `APPLE_BENCH_DUPLEX_DB`) measures the
+band ratio live, 2.0-3.0 s after ANS. Its 6th-order elliptic high-pass is
+needed because a 2nd-order bandpass leaks enough JM to hide the bursts.
+Above the threshold, it cuts our TX by the set amount from then on. With
+the threshold at -50 dB the live readings matched the offline table: good
+calls read -56.7 to -63.4 dB.
+
+| Cut | Failing call | Reading | Floor after the cut | Result |
+|---|---|---:|---|---|
+| 3 dB | e-19 | -43.0 dB | up through Phase 2 and 3 | Ja deadline |
+| 6 dB | g-1 | -42.5 dB | lower, still up through Phase 3 | Ja deadline |
+| 8 dB | h-11 | -46.8 dB | not reached | V.8 failed: v90d never sent JM |
+| 10 dB | f-14 | -42.6 dB | gone 0.2 s after Tone A | PPP, 12000/34666 (2 INFO0a resends) |
+| 10 dB | i-8 | -46.1 dB | gone | PPP, 12000/34666 |
+
+The 3 dB cut did reach the line (Tone A at -19.1 dBFS against -16.1).
+h-11 tests the threshold more than the cut: the bursts were there from the
+first second of CM, the guard acted at 3.0 s, and four more seconds of CM
+8 dB down still got no JM. A guard that acts earlier, on the first second
+of CM, would cover that case.
+
+The cost is upstream: 12000 instead of 21600-24000, on about 1 call in 15.
+**The guard is the bench default** (`apple-native-call.c` sets -50 dB and
+10 dB with `setenv(..., 0)`, so explicit values still win). It is not an
+engine default: the bursts belong to this Apple front end, and the
+measurement needs the receive band above 3.9 kHz, which an 8 kHz SIP bearer
+does not have.
