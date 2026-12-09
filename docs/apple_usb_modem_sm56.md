@@ -5004,5 +5004,19 @@ cannot be checked there. The one loss, m-21, read -54.1 dB in CM, just
 under the -53 dB threshold, and hit the Ja deadline. Good calls have read
 -56.0 dB or lower, so -55 dB is worth trying as the threshold.
 
+**Guard at -55 dB: soak n, 29 of 30 to PPP.** No reading fell between -55
+and -53 dB, so this soak neither confirms nor refutes the lower threshold.
+Clean calls read -55.8 to -58.0 dB; the closest (n-6, -55.8 dB) reached PPP
+only 0.8 dB under the new threshold. Bursting sessions read -42.3 to -47.0
+dB. The gap between the two groups is wide, but a threshold much above -56
+dB has little margin. Five calls burst: four redialled clean and reached
+PPP (n-17, n-23, n-24, n-25).
+
+The loss, n-8, burst at -45.3 dB after a reset. It was redialled and
+misdialled, then redialled again and burst at -44.9 dB. Only one burst
+redial is allowed, so it took the 10 dB cut, and V.8 failed. A bursting
+state can outlast a reset and two redials. `BURST_REDIALS=2` would have
+given it another try.
+
 The bench program, its engine hooks and the soak scripts are in
 `tools/ht802_bench/` (README there).

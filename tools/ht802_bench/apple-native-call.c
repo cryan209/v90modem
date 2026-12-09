@@ -343,8 +343,12 @@ int main(int argc,char **argv){
     downstream SNR, -17 gives 51.5 dB with 24000 upstream).  An explicit
     ME_V34_TX_DBM0 still wins. */
  setenv("ME_V34_TX_DBM0","-17",0);
- /* Duplex guard on by default (2026-12-09): bad calls (>3.9 kHz bursts above -53 dB re 1.4-2.2 kHz, CM+0.5-1.5 s) need TX 10 dB down; 3/6/8 dB each lost their call, 10 dB saved 2 of 2. */
- setenv("APPLE_BENCH_DUPLEX_GUARD","-53",0); setenv("APPLE_BENCH_DUPLEX_DB","10",0);
+ /* Duplex guard on by default (2026-12-09): a session whose TX bursts reads
+    >3.9 kHz above -55 dB re 1.4-2.2 kHz over CM+0.5-1.5 s (good calls -56.0 dB
+    or lower; -54.1 dB lost m-21 under the old -53).  With
+    APPLE_BENCH_BURST_HANGUP the call hangs up and is redialled; otherwise TX
+    drops 10 dB (3/6/8 dB never saved a call, 10 dB saved 3 of 9). */
+ setenv("APPLE_BENCH_DUPLEX_GUARD","-55",0); setenv("APPLE_BENCH_DUPLEX_DB","10",0);
  number=getenv("APPLE_BENCH_NUMBER");
  if(!number||!*number||strspn(number,"0123456789")!=strlen(number)||strlen(number)>20){fprintf(stderr,"set APPLE_BENCH_NUMBER to the number to dial (digits only)\n");return 2;}
  const char *replay_path=getenv("APPLE_BENCH_REPLAY");
