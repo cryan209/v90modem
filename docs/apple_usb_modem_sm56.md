@@ -4861,3 +4861,6 @@ The cost is upstream: 12000 instead of 21600-24000, on about 1 call in 15.
 engine default: the bursts belong to this Apple front end, and the
 measurement needs the receive band above 3.9 kHz, which an 8 kHz SIP bearer
 does not have.
+
+The bench program, its engine hooks and the soak scripts are in
+`tools/ht802_bench/` (README there).

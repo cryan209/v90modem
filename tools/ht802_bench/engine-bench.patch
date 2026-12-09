@@ -1,0 +1,232 @@
+--- a/modem_engine.c
++++ b/modem_engine.c
+@@ -1259,6 +1259,12 @@
+             int tx_k, rx_k, tx_n401, rx_n401;
+ 
+             v250_ctl_link_params(&cfg, &tx_k, &rx_k, &tx_n401, &rx_n401);
++            /* The isolated Apple line bench can ask for shorter LAPM frames. */
++            const char *bench_n401=getenv("APPLE_BENCH_V42_N401");
++            if(bench_n401){
++                int n401=atoi(bench_n401);
++                if(n401>=16&&n401<=128)rx_n401=tx_n401=n401;
++            }
+             if (v42_set_link_parameters(g_data_stack.v42, tx_k, rx_k, tx_n401, rx_n401) != 0)
+                 result = -1;
+         }
+@@ -23884,10 +23890,13 @@
+     if (g_v90a_pr4 == NULL  ||  g_v90a == NULL)
+         return false;
+     if (!v90a_pr4_trained(g_v90a_pr4)) {
+-        if (!g_v90a_pr4_training
+-            &&  v90a_fse_ls_solved(g_v90a_fse) >= 2
++        int fits = parse_env_int("APPLE_BENCH_PR4_FITS", 2);
++        if (!g_v90a_pr4_training
++            &&  v90a_fse_ls_solved(g_v90a_fse) >= fits
+             &&  v90_analogue_phase3_rx_stage(g_v90a) == V90A_RX_TRN1D) {
+-            v90a_pr4_train(g_v90a_pr4, V90A_PR4_TRAIN);
++            int ntrain = parse_env_int("APPLE_BENCH_PR4_TRAIN", V90A_PR4_TRAIN);
++            fprintf(stderr, "[BENCH] PR4 training armed, fits %d, window %d, TRN1d %dT\n", v90a_fse_ls_solved(g_v90a_fse), ntrain, v90_analogue_rx_trn1d_symbols(v90_analogue_phase3_rx_state(g_v90a)));
++            v90a_pr4_train(g_v90a_pr4, ntrain);
+             g_v90a_pr4_training = true;
+         }
+         v90a_pr4_symbol(g_v90a_pr4, decision);
+--- a/v90_analogue_phase3.c
++++ b/v90_analogue_phase3.c
+@@ -382,6 +382,101 @@
+             fflush(dump);
+         }
+     }
++    /* Isolated physical bench option: a small training alphabet with wide
++     * spacing. The remote has advertised 4-point Jd training in this call. */
++    if (getenv("APPLE_BENCH_CPT4") != NULL && s->law == V90_LAW_ULAW) {
++        static const int u[4] = {44, 67, 79, 85};
++        vpcm_cp_frame_t train = s->cpt;
++        train.drn = 10;             /* D=18; K=12; 4^6 = 2^12 */
++        train.constellation_count = 6;
++        train.trn1d_gain_q3_13 = 8192;
++        memset(train.masks, 0, sizeof(train.masks));
++        for (int j=0;j<6;j++) {
++            train.dfi[j]=j;
++            for (int i=0;i<4;i++) vpcm_cp_mask_set(train.masks[j],u[i],true);
++        }
++        if (vpcm_cp_validate(&train,NULL,0) &&
++            v90_analogue_phase4_cp_k(&train) == 12)
++            s->cpt = train;
++    }
++    /* Bench only: one evenly spaced, wire-legal 28k alphabet for both
++     * training and data. Match the peer's announced mean power ceiling. */
++    if (getenv("APPLE_BENCH_CP6") && s->law == V90_LAW_ULAW
++        && s->cp.shaping_redundancy == 0) {
++        const int low[6]={35,51,61,67,72,77}, high[6]={41,59,69,76,82,85}; const int *u=getenv("APPLE_BENCH_CP6_WIDE")?high:low;
++        const int mi[6]={6,6,6,6,6,6};
++        vpcm_cp_frame_t cp=s->cp, cpt=s->cpt;
++        cp.drn=1;cpt.drn=13;
++        cp.constellation_count=cpt.constellation_count=6;
++        memset(cp.masks,0,sizeof(cp.masks));memset(cpt.masks,0,sizeof(cpt.masks));
++        for(int j=0;j<6;j++) {
++            cp.dfi[j]=cpt.dfi[j]=j;
++            for(int i=0;i<6;i++) {
++                vpcm_cp_mask_set(cp.masks[j],u[i],true);
++                vpcm_cp_mask_set(cpt.masks[j],u[i],true);
++            }
++        }
++        double limit=v90_dil_power_limit(s->digital_max_tx_dbm0);
++        double power=v90_dil_constellation_power((const uint8_t (*)[VPCM_CP_MASK_BYTES])cp.masks,mi,15,s->law);
++        if((limit <= 0 || power <= limit) && vpcm_cp_validate(&cp,NULL,0)
++           && vpcm_cp_validate(&cpt,NULL,0) && v90_analogue_phase4_cp_k(&cp)==15
++           && v90_analogue_phase4_cp_k(&cpt)==15) {
++            s->cp=cp;s->cpt=cpt;
++            fprintf(stderr,"[BENCH] Equal-spaced shared CPt/CP, power %.0f limit %.0f\n",power,limit);
++        }
++    }
++    /* Bench-only rate staircase. Keep the six-point CPt that was already
++     * verified, then ask for a different CP only for the data constellation. */
++    const char *staircase=getenv("APPLE_BENCH_DATA_DRN");
++    if(staircase && s->law==V90_LAW_ULAW && s->cp.shaping_redundancy==0) {
++        int drn=atoi(staircase), k=drn+14;
++        int count=1;
++        while(drn>=1&&drn<=22&&pow((double)count,6)<ldexp(1.0,k))count++;
++        if(drn>=1&&drn<=22) {
++            vpcm_cp_frame_t cp=s->cp;
++            int levels[64], prev=0, mi[6];
++            double ceiling=5400;
++            const char *e=getenv("APPLE_BENCH_DATA_LEVEL");
++            if(e && atoi(e)>=2000 && atoi(e)<=5500)ceiling=atoi(e);
++            for(int i=0;i<count;i++){
++                double target=400+(ceiling-400)*i/(count-1);
++                double best_error=1e6;
++                int best=prev+1, limit=85-(count-1-i);
++                for(int u=prev+1;u<=limit;u++){
++                    /* Magnitude of G.711 u-law Ucode 0..127, signed-16 scale. */
++                    int x=(((u&15)*8+132)<<(u>>4))-132;
++                    if(fabs(x-target)<best_error){best=u;best_error=fabs(x-target);}
++                }
++                levels[i]=prev=best;
++            }
++            /* Bench: an explicit Ucode list (ascending, one per level) replaces
++             * the snapped even spacing, whose top pair can land one u-law step
++             * apart (34667: 5116/5372).  Used only if it has exactly count codes. */
++            const char *ul=getenv("APPLE_BENCH_DATA_UCODES");
++            if(ul){int tmp[64],nn=0;const char *q=ul;char *end;
++                while(*q&&nn<64){long v=strtol(q,&end,10);if(end==q)break;tmp[nn++]=(int)v;q=*end?end+1:end;}
++                if(nn==count){memcpy(levels,tmp,sizeof(int)*nn);fprintf(stderr,"[BENCH] data Ucodes from APPLE_BENCH_DATA_UCODES (%d)\n",nn);}
++                else fprintf(stderr,"[BENCH] APPLE_BENCH_DATA_UCODES has %d codes, need %d; ignored\n",nn,count);
++            }
++            if (drn==4 && count==8 && getenv("APPLE_BENCH_32_GAP")){
++                const int rank[8]={49,58,66,73,78,82,86,89};
++                memcpy(levels,rank,sizeof rank);
++            }
++            cp.drn=drn;cp.constellation_count=6;
++            memset(cp.masks,0,sizeof(cp.masks));
++            for(int j=0;j<6;j++){
++                cp.dfi[j]=j;mi[j]=count;
++                for(int i=0;i<count;i++)vpcm_cp_mask_set(cp.masks[j],levels[i],true);
++            }
++            double limit=v90_dil_power_limit(s->digital_max_tx_dbm0);
++            double power=v90_dil_constellation_power((const uint8_t (*)[VPCM_CP_MASK_BYTES])cp.masks,mi,k,s->law);
++            if((limit<=0||power<=limit)&&vpcm_cp_validate(&cp,NULL,0)&&v90_analogue_phase4_cp_k(&cp)==k){
++                s->cp=cp;
++                fprintf(stderr,"[BENCH] data target %0.f bps, %d levels/slot, power %.0f of %.0f\n",
++                       (drn+20)*8000.0/6,count,power,limit);
++            }else fprintf(stderr,"[BENCH] rejected data target drn %d, power %.0f of %.0f\n",drn,power,limit);
++        }
++    }
+     /* This attempt's CP is the one §9.6 renegotiates from (see
+      * redesign_rr_cp), so a retrain's new plan replaces the last one. */
+     s->cp_phase3 = s->cp;
+--- a/v90_analogue_phase4.c
++++ b/v90_analogue_phase4.c
+@@ -56,6 +56,7 @@
+ /* §8.6.2 and §8.6.1 have exact whole-data-frame lengths. */
+ #define ED_FRAMES           2
+ #define B1D_FRAMES          48
++#define BENCH_B1_WINDOW      8
+ #define DATA_BIT_QUEUE      16384
+ 
+ struct v90_analogue_phase4_s {
+@@ -113,6 +114,12 @@
+     int      ed_zero_frames;
+ 
+     /* §8.6.1/data mode uses CP, with state reset independently of CPt. */
++    struct {
++        unsigned frames, errors;
++        uint32_t reg;
++        int sign;
++    } bench_b1[BENCH_B1_WINDOW];
++    unsigned bench_b1_slot;
+     int      b1d_frames;
+     int      b1d_bit_errors;
+     uint8_t  data_bits[DATA_BIT_QUEUE];
+@@ -609,6 +616,8 @@
+     s->ones_run = 0;
+     s->mp_candidate = -1;
+     s->ed_zero_frames = 0;
++    memset(s->bench_b1,0,sizeof(s->bench_b1));
++    s->bench_b1_slot=0;
+     s->trn2d_symbols = 0;
+     s->trn2d_ones = 0;
+     s->trn2d_broke = false;
+@@ -766,6 +775,41 @@
+         return events;
+     }
+ 
++    /* Bench-only: confirm the prescribed CP-mapped B1d ones after a valid
++     * acknowledged MP, independently of the easily missed 12-symbol Ed.
++     * This neither emits Ed nor reports data without all 48 B1d frames. */
++    if (s->stage == V90A4_RX_MP && s->mp_valid && s->mp.acknowledge
++        && !s->control_handler && !s->silence_cycle && !s->renegotiation_training
++        && !s->cfg.cp.shaping_redundancy && p4_level_tolerant(s)
++        && getenv("APPLE_BENCH_B1_CONFIRM")) {
++        unsigned slot=(s->bench_b1_slot++)%BENCH_B1_WINDOW;
++        memset(&s->bench_b1[slot],0,sizeof(s->bench_b1[slot]));
++        s->bench_b1[slot].frames=1;
++        uint8_t decided[P4_FRAME_LEN];
++        slice_frame(s,&s->cfg.cp,decided);
++        for(unsigned i=0;i<BENCH_B1_WINDOW;i++) {
++            if(!s->bench_b1[i].frames)continue;
++            n=v90_demap_mapped_frame(s->cfg.law,&s->cfg.cp,s->cfg.cp.drn+20,
++                    &s->bench_b1[i].reg,&s->bench_b1[i].sign,decided,out);
++            if(n<=0) {s->bench_b1[i].frames=0;continue;}
++            for(int j=0;j<n;j++)s->bench_b1[i].errors+=(out[j]==0);
++            if(s->bench_b1[i].errors> (s->bench_b1[i].frames<=2 ? 4u : 8u)) {
++                s->bench_b1[i].frames=0;
++                continue;
++            }
++            if(s->bench_b1[i].frames++==BENCH_B1_WINDOW) {
++                start_data_mapper(s);
++                s->descramble_reg=s->bench_b1[i].reg;
++                s->prev_sign=s->bench_b1[i].sign;
++                s->b1d_frames=BENCH_B1_WINDOW;
++                s->b1d_bit_errors=s->bench_b1[i].errors;
++                fprintf(stderr,"[BENCH] B1d confirmed from CP with %d bit errors in %d frames at %lldT\n",
++                        s->b1d_bit_errors,s->b1d_frames,(long long)s->index);
++                return V90A4_RX_EVENT_B1D;
++            }
++        }
++    }
++
+     data_mode = (s->stage == V90A4_RX_B1D || s->stage == V90A4_RX_DATA);
+     mapping = data_mode ? &s->cfg.cp
+                         : s->renegotiation_training ? &s->rr_training : &s->cfg.cpt;
+@@ -817,6 +861,21 @@
+         return 0;
+     }
+     /*endif*/
++    {
++        static FILE *trace;
++        static int attempted;
++        if(!attempted) {
++            attempted=1;
++            const char *name=getenv("APPLE_BENCH_P4_BITS");
++            if(name)trace=fopen(name,"w");
++        }
++        if(trace) {
++            int weight=0;
++            unsigned v=0;
++            for(int i=0;i<n;i++) {weight+=(out[i]!=0); v=(v<<1)|(out[i]!=0);}
++            fprintf(trace,"%lld %d %d %d %x\n",(long long)s->index,(int)s->stage,n,weight,v);
++        }
++    }
+     if (s->stage == V90A4_RX_B1D) {
+         for (int i = 0; i < n; i++) {
+             if (!out[i])

@@ -1,0 +1,455 @@
+#include <unistd.h>
+#include <fcntl.h>
+#include <stdint.h>
+#include <math.h>
+#include <time.h>
+#include <signal.h>
+#include <sys/time.h>
+#define main apple_original_main
+#include "apple_usb_modem_probe.c"
+#undef main
+#include "modem_engine.h"
+#include "data_interface.h"
+#include "apple_rs.h"
+#include "near_echo.h"
+static struct resamp r8,r16,rtx;
+static unsigned rate=9600;
+static void init_rates(void){
+ if(getenv("APPLE_BENCH_9000"))rate=9000;
+ if(rate==9000){rs_init(&r8,8,9);rs_init(&r16,16,9);rs_init(&rtx,9,8);}
+ else{rs_init(&r8,5,6);rs_init(&r16,5,3);rs_init(&rtx,6,5);}
+}
+static int16_t r8buf[80]; static unsigned r8n;
+static double dc_prev,dc_out;
+static int tone_consecutive; static int dial_ready;
+static unsigned rfpos;
+#define N 8
+#define SLOTS 4
+#define Q 4096
+static const char *number;  /* APPLE_BENCH_NUMBER: the digital modem to dial */
+static int16_t q[Q];
+static unsigned qr,qw,ns,nb,txsamples,skip,empty,nerr,rx_total,rx_pkts;
+static unsigned rxlen[13];
+static int start,mode,dying,fail,active,claimed3,claimed4,changed;
+static volatile sig_atomic_t interrupted;
+static FILE *audio;
+static FILE *tx_tap;
+static near_echo_t *ec;
+static double fit_phase, fit_re, fit_im, fit_e;
+static double sw,st,stt,sp,stp,spp,prev;
+static double phase_delta[100];static int last_tone_block;
+static int clock_on, fit_fill, fit_block, fit_hits, fit_miss,fit_done;
+static void bench_apply_ppm(double ppm) {
+ double a=1+ppm*1e-6;
+ rs_set_factor(&r8,a); rs_set_factor(&r16,a); rs_set_factor(&rtx,1/a);
+}
+static void bench_clock_feed(int16_t x) {
+ if(!clock_on||!mode||fit_done)return;
+ fit_re+=x*cos(fit_phase);fit_im-=x*sin(fit_phase);fit_e+=(double)x*x;
+ fit_phase+=2*M_PI*2100/rate;if(fit_phase>=2*M_PI)fit_phase-=2*M_PI;
+ if(++fit_fill<(int)rate/50)return;
+ double a=fit_re,b=fit_im,w=a*a+b*b;
+ if(w>0.15*(rate/50)*fit_e && fit_e>(rate/50)*2500.0) {
+  double p=atan2(2*a*b,a*a-b*b),t=(fit_block+0.5)*0.02;
+  if(fit_hits){
+   while(p-prev>M_PI)p-=2*M_PI;while(p-prev< -M_PI)p+=2*M_PI;
+   phase_delta[fit_hits]=(p-prev)/(fit_block-last_tone_block);
+  }
+  last_tone_block=fit_block;
+  prev=p;w=sqrt(w);sw+=w;st+=w*t;stt+=w*t*t;sp+=w*p;stp+=w*t*p;spp+=w*p*p;
+  fit_hits++;fit_miss=0;
+ } else if(fit_hits)fit_miss++;
+ fit_re=fit_im=fit_e=0;fit_fill=0;fit_block++;
+ if(fit_hits>=100||fit_miss>=5||fit_block>=250) {
+  fit_done=1;
+  if(fit_hits<35){fprintf(stderr,"Clock fit skipped: %d good tone blocks\n",fit_hits);return;}
+  double slope=(sw*stp-st*sp)/(sw*stt-st*st), i=(sp-slope*st)/sw;
+  double residual=sqrt(fmax(0,(spp-2*i*sp-2*slope*stp+i*i*sw+2*i*slope*st+slope*slope*stt)/sw));
+  double ppm=(2100.0/(2100.0+slope/(4*M_PI))-1)*1e6;
+  fprintf(stderr,"Clock fit: %.2f ppm, %d blocks, %.4f rad residual\n",ppm,fit_hits,residual);
+  if(fabs(ppm)<=1000&&residual<0.15)bench_apply_ppm(ppm);
+  else if(rate==9000){
+   double step[100]; int n=0;
+   for(int i=1;i<fit_hits;i++)if(fabs(phase_delta[i])<0.15)step[n++]=phase_delta[i];
+   for(int i=1;i<n;i++){double x=step[i];int k=i;while(k&&step[k-1]>x){step[k]=step[k-1];k--;}step[k]=x;}
+   if(n>35 && n>=0.90*(fit_hits-1)&&step[(n*9)/10]-step[n/10]<0.04){
+    double robust=(2100.0/(2100.0+step[n/2]/(0.02*4*M_PI))-1)*1e6;
+    fprintf(stderr,"Clock fit (robust 9k): %.2f ppm, %d/%d consistent steps\n",robust,n,fit_hits-1);
+    bench_apply_ppm(robust);
+   }
+  }
+ }
+}
+
+typedef struct {struct libusb_transfer *t; unsigned char buf[24*N]; int rx,live;} slot;
+static slot slots[2*SLOTS];
+static double seconds(void){struct timespec a;clock_gettime(CLOCK_MONOTONIC,&a);return a.tv_sec+1e-9*a.tv_nsec;}
+static void sig(int n){(void)n;interrupted=1;}
+static apple_modem_line_t health(void){
+ apple_modem_line_t a;
+ a.hook=reg_read(5);a.status=reg_read(12);a.sense=reg_read(29);a.revision=reg_read(11);a.auxiliary=reg_read(19);return a;
+}
+static void queue(int16_t v){if(qw-qr==Q){qr++;skip++;}q[qw++%Q]=v;}
+static unsigned dial_slow;
+static double probe_seg, probe_hz=1000; static unsigned long probe_pk; static int probe_phase; static double probe_ph;
+static int16_t next(void){
+ if(!dial_ready) return 0;
+ if(probe_seg>0){int16_t v=(int16_t)(3000*sin(probe_ph));probe_ph+=2*M_PI*probe_hz/9600;if(probe_ph>2*M_PI)probe_ph-=2*M_PI;return v;}
+ const unsigned pos=(unsigned)((uint64_t)txsamples++*9600/rate);
+ const unsigned wait=dial_slow?11520:7680, stride=dial_slow?2880:1824;
+ const unsigned tone=dial_slow?1440:960;
+ if(pos<wait)return 0;
+ unsigned off=pos-wait,d=off/stride,k=off%stride;
+ if(d<strlen(number)){
+  if(k>=tone)return 0;
+  const char *keys="123A456B789C*0#D",*p=strchr(keys,number[d]);
+  int j=(int)(p-keys);
+  const double lo[]={697,770,852,941},hi[]={1209,1336,1477,1633};
+  double env=k<32?k/32.0:k>tone-33?(tone-1-k)/32.0:1;
+  return (int16_t)(5500*env*(sin(2*M_PI*lo[j/4]*k/9600)+sin(2*M_PI*hi[j%4]*k/9600)));
+ }
+ if(off<strlen(number)*stride+tone)return 0;
+ start=1;
+ if(!mode) return 0;
+ static int ready=0;
+ if(!ready){if(qw-qr<240)return 0;ready=1;}
+ if(qr==qw){empty++;return 0;}
+ return q[qr++%Q];
+}
+static void fill(slot *s){
+ unsigned bytes=0;
+ for(int k=0;k<N;k++){
+  if(probe_seg>0&&dial_ready){int want=(int)(probe_pk++/(unsigned long)(probe_seg*1000))%5;
+   while(probe_phase!=want){rfpos=(rfpos+200)%1000;probe_phase=(probe_phase+1)%5;}}
+  unsigned count=(rfpos+rate)/1000; rfpos=(rfpos+rate)%1000;
+  s->t->iso_packet_desc[k].length=2*count;
+  int16_t samples[12];
+  for(unsigned j=0;j<count;j++){samples[j]=next();uint16_t v=(uint16_t)samples[j];s->buf[bytes++]=v&255;s->buf[bytes++]=v>>8;}
+  if(ec)near_echo_tx(ec,samples,count);
+  if(tx_tap)fwrite(samples,2,count,tx_tap);
+ }
+ s->t->length=bytes;
+}
+/* Duplex guard (bench): on some calls the Apple transmit path throws 3-5 ms
+   broadband bursts (reaching 4.4 kHz, past the HT802 DAC) once both directions
+   are loud.  Measure the 4.0-4.6 kHz band against the 1.4-2.2 kHz band over the
+   2.0-3.0 s after ANS (our CM against the peer JM); APPLE_BENCH_DUPLEX_GUARD=<dB>
+   drops our TX by APPLE_BENCH_DUPLEX_DB (default 3) when the ratio exceeds it. */
+static void dg_check(void);
+static double tx_gain=1.0, dg_e1, dg_e2; static int dg_done;
+static double dg_z[5][2];
+static double dg_bq(int i,const double *c,double x){double y=c[0]*x+dg_z[i][0];dg_z[i][0]=c[1]*x-c[4]*y+dg_z[i][1];dg_z[i][1]=c[2]*x-c[5]*y;return y;}
+static const double dg_hf1[6]={0.000964088478806,-0.00106738295971,0.000964088478806,1,1.62563911947,0.68384679831},dg_hf2[6]={1,0.65217382628,1,1,1.59360214454,0.795738207966},dg_hf3[6]={1,1.0870155289,1,1,1.60065550148,0.932512669349};
+static const double dg_jm1[6]={0.0494899562687,0.0989799125374,0.0494899562687,1,-0.34556538504,0.670074561764},dg_jm2[6]={1,-2,1,1,-0.953769366279,0.712744935153};
+/* Window: our CM +0.5 to +1.5 s (CM start taken from the engine TX output).
+   Offline over 64 calls: good <= -56.1 dB, bad >= -49.5 dB. */
+static long dg_t, dg_cm=-1; static int dg_cm_seen;
+static void dg_feed(double x){
+ double h=dg_bq(4,dg_hf3,dg_bq(1,dg_hf2,dg_bq(0,dg_hf1,x))), m=dg_bq(3,dg_jm2,dg_bq(2,dg_jm1,x));
+ dg_t++;
+ if(dg_cm<0||dg_done)return;
+ if(dg_t>=dg_cm+4800&&dg_t<dg_cm+14400){dg_e1+=h*h;dg_e2+=m*m;}
+ else if(dg_t>=dg_cm+14400)dg_check();
+}
+static void dg_tx_block(const int16_t *o,int n){
+ if(dg_cm>=0)return; double e=0; for(int i=0;i<n;i++)e+=(double)o[i]*o[i];
+ if(e>n*1000.0*1000.0){if(++dg_cm_seen>=3){dg_cm=dg_t;fprintf(stderr,"[DUPLEX] CM start at %.2f s after ANS\n",dg_t/9600.0);}}else dg_cm_seen=0;
+}
+static void dg_check(void){
+ if(dg_done)return; dg_done=1;
+ double a=dg_e1,b=dg_e2;
+ double rel=10*log10((a+1e-9)/(b+1e-9));
+ const char *g=getenv("APPLE_BENCH_DUPLEX_GUARD"), *d=getenv("APPLE_BENCH_DUPLEX_DB");
+ double db=d?atof(d):3.0; int act=g&&rel>atof(g);
+ if(act)tx_gain=pow(10,-db/20);
+ fprintf(stderr,"[DUPLEX] CM+0.5-1.5 s: >3.9 kHz %.1f dB re 1.4-2.2 kHz%s\n",rel,act?" -> bursts; TX lowered":"");
+ if(act)fprintf(stderr,"[DUPLEX] TX gain %.3f (-%.1f dB)\n",tx_gain,db);
+}
+static void rx_native(int16_t *b,int count){
+   if(ec)near_echo_rx(ec,b,count);
+   for(int j=0;j<count;j++){
+    int16_t wave[8]; double w[8];
+    double x=b[j];bench_clock_feed(b[j]);if(mode)dg_feed(x);
+    double ac=x-dc_prev+0.97416*dc_out;dc_prev=x;dc_out=ac;
+    int z=rs_put(&r16,ac,w,8);
+    for(int k=0;k<z;k++)wave[k]=clip16(w[k]);
+    if(mode)me_rx_v90a_16k(wave,z);
+    z=rs_put(&r8,ac,w,8);
+    for(int k=0;k<z;k++)r8buf[r8n++]=clip16(w[k]);
+    if(r8n==80){
+     r8n=0;
+     if(start&&!mode){
+      double s1=0,s2=0,p=0,co=2*cos(2*M_PI*2100/8000);
+      for(int k=0;k<80;k++){double v=r8buf[k]+co*s1-s2;s2=s1;s1=v;p+=(double)r8buf[k]*r8buf[k];}
+      double tone=s1*s1+s2*s2-co*s1*s2;
+      if(p>80*400.0*400.0&&tone>p*12.0)tone_consecutive++;
+      else tone_consecutive=0;
+      if(tone_consecutive>=7){mode=1;me_on_sip_connected();fprintf(stderr,"ANS detected: engine running at native %u with T/2 PCM\n",rate);}
+     }
+     if(mode){
+      int16_t out[80];
+      me_rx_audio(r8buf,80);me_tx_audio(out,80);dg_tx_block(out,80);
+      for(int k=0;k<80;k++){z=rs_put(&rtx,out[k],w,8);for(int a=0;a<z;a++)queue(clip16(w[a]*tx_gain));}
+      ns+=80;
+     }
+    }
+   }
+}
+static int pty_fd=-1;
+static char ptydir[]="/tmp/apple-v90-bench.XXXXXX";
+static int bench_dte_open(void) {
+ char path[128];
+ if(!mkdtemp(ptydir))return -1;
+ snprintf(path,sizeof(path),"%s/modem",ptydir);
+ if(di_open(path)<0){rmdir(ptydir);return -1;}
+ pty_fd=open(path,O_RDONLY|O_NOCTTY|O_NONBLOCK|O_CLOEXEC);
+ if(pty_fd<0){di_close();rmdir(ptydir);return -1;}
+ return 0;
+}
+static void bench_dte_close(void) {if(pty_fd>=0)close(pty_fd);di_close();rmdir(ptydir);}
+static int replay(const char *name,const char *offer){
+ FILE *f=fopen(name,"rb"); if(!f)return 2;
+ if(getenv("APPLE_BENCH_EC")) {fclose(f);return 2;}
+ clock_on=getenv("APPLE_BENCH_CLOCK")!=0;
+ init_rates();
+ me_set_verbose(1);me_init();me_set_law(ME_LAW_ULAW);me_set_analogue_network_access(true);
+ if(bench_dte_open()<0){fclose(f);me_destroy();return 2;}
+ if(me_set_modulation_offer(offer,0)<0){fclose(f);bench_dte_close();me_destroy();return 2;}
+ me_dial(number);
+ int16_t b[12]; unsigned phase=0;
+ int seen_data=0,full=getenv("APPLE_BENCH_FULL_REPLAY")!=NULL;
+ while(1){
+  unsigned n=(phase+rate)/1000;phase=(phase+rate)%1000;
+  if(fread(b,2,n,f)!=n)break;
+  rx_total+=n;if(rx_total>3*rate)start=1;
+  rx_native(b,n);qr=qw;
+  if(!seen_data && me_get_state()==ME_DATA) {
+   seen_data=1;
+   fprintf(stderr,"REPLAY_RESULT: DATA %s at %.3f s\n",me_modulation_to_str(me_get_modulation()),rx_total/(double)rate);
+   if(!full) break;
+  }
+ }
+ if(!seen_data) fprintf(stderr,"REPLAY_RESULT: no data\n");
+ bench_dte_close();me_destroy();fclose(f);return 0;
+}
+static unsigned bad_run; static double bad_t0;
+static void LIBUSB_CALL cb(struct libusb_transfer *t){
+ slot *s=t->user_data;s->live=0;active--;
+ if(dying)return;
+ if(t->status!=LIBUSB_TRANSFER_COMPLETED){fprintf(stderr,"USB transfer status %d\n",t->status);fail=1;return;}
+ if(s->rx){
+  int16_t b[12];
+  for(int k=0;k<N;k++){
+   struct libusb_iso_packet_descriptor z=t->iso_packet_desc[k];
+   const unsigned char *p=s->buf+24*k;
+   if(z.status!=LIBUSB_TRANSFER_COMPLETED||!z.actual_length||z.actual_length>24||z.actual_length%2){nerr++;if(!bad_run++)bad_t0=seconds();continue;}
+   if(bad_run){fprintf(stderr,"[USBGAP] %u empty/bad IN packets ending at rx sample %u (%.3f s into stream), mode %d engine state %d\n",bad_run,rx_total,rx_total/(double)rate,mode,mode?me_get_state():-1);bad_run=0;}
+   int count=z.actual_length/2;rxlen[count]++;rx_pkts++;rx_total+=count;
+   for(int j=0;j<count;j++)b[j]=(int16_t)(p[j*2]|p[j*2+1]<<8);
+   if(audio)fwrite(b,2,count,audio);
+   rx_native(b,count);
+  }
+ }else fill(s);
+ if(libusb_submit_transfer(t)<0)fail=1;
+ else{s->live=1;active++;}
+}
+static unsigned ppp_fcs(const uint8_t *p,unsigned n)
+{
+ unsigned crc=0xffff;
+ while(n--){crc^=*p++;for(int k=0;k<8;k++)crc=(crc>>1)^((crc&1)?0x8408:0);}
+ return crc;
+}
+static int ppp_send(const uint8_t *p,unsigned n)
+{
+ uint8_t raw[512],wire[1026];unsigned w=0;
+ if(n>sizeof(raw)-6)return 0;
+ memcpy(raw,"\xff\x03\xc0\x21",4);memcpy(raw+4,p,n);
+ n+=4;unsigned crc=ppp_fcs(raw,n)^0xffff;raw[n++]=crc&255;raw[n++]=crc>>8;
+ wire[w++]=0x7e;
+ for(unsigned i=0;i<n;i++){
+   unsigned x=raw[i];
+   if(x<32||x==0x7d||x==0x7e){wire[w++]=0x7d;x^=0x20;}
+   wire[w++]=(uint8_t)x;
+ }
+ wire[w++]=0x7e;
+ if(me_put_space()<(int)w)return 0;
+ return me_put_data(wire,w)==(int)w;
+}
+static const uint8_t ppp_request[]={1,0x4e,0,10,5,6,0x24,0x67,0x4b,0xdd};
+static const uint8_t ppp_echo[]={9,0x4f,0,16,0x24,0x67,0x4b,0xdd,0,0xff,0x7d,0x7e,0xad,0xee,0x11,0x80};
+static int ack_peer,ack_me,checked_echo;
+static unsigned ppp_all_valid,ppp_lcp_rx,ppp_bad;
+static void ppp_feed(const uint8_t *b,int n)
+{
+ static uint8_t msg[8192];
+ static unsigned len=0,escape=0,overflow=0;
+ for(int i=0;i<n;i++) {
+   unsigned x=b[i];
+   if(x==0x7e){
+    if(!overflow&&!escape&&len>=6&&ppp_fcs(msg,len)==0xf0b8){
+      ppp_all_valid++;
+      unsigned a=(msg[0]==0xff&&msg[1]==3)?2:0;
+      if(len>=a+8&&msg[a]==0xc0&&msg[a+1]==0x21){
+       uint8_t *v=msg+a+2;unsigned m=(v[2]<<8)|v[3];
+       if(m>=4&&m==len-(a+4)){
+        ppp_lcp_rx++;
+        if(ppp_lcp_rx<45)fprintf(stderr,"LCP valid code=%u id=%u len=%u\n",v[0],v[1],m);
+        if(v[0]==1){v[0]=2;ack_peer|=ppp_send(v,m);}
+        else if(v[0]==2&&m==sizeof(ppp_request)&&!memcmp(v+1,ppp_request+1,m-1))ack_me=1;
+        else if(v[0]==10&&m==sizeof(ppp_echo)&&v[1]==ppp_echo[1]&&!memcmp(v+8,ppp_echo+8,m-8))checked_echo=1;
+       }
+      }
+    } else if(len>5) ppp_bad++;
+    len=escape=overflow=0;
+   }else if(escape||x!=0x7d){
+    if(len==sizeof(msg))overflow=1;
+    else msg[len++]=(uint8_t)(x^(escape?0x20:0));
+    escape=0;
+   } else escape=1;
+ }
+}
+
+int main(int argc,char **argv){
+ if(argc<2||argc>3)return 2;
+ signal(SIGINT,sig);signal(SIGTERM,sig);setenv("ME_V90_ROLE","analogue",1);
+ /* Bench default upstream level: the Apple DAA transmit path starts to overload
+    between -19 and -18 dBm0 on the HT802 line (sweep 2026-12-09: -14 gives 35 dB
+    downstream SNR, -17 gives 51.5 dB with 24000 upstream).  An explicit
+    ME_V34_TX_DBM0 still wins. */
+ setenv("ME_V34_TX_DBM0","-17",0);
+ /* Duplex guard on by default (2026-12-09): bad calls (>3.9 kHz bursts above -53 dB re 1.4-2.2 kHz, CM+0.5-1.5 s) need TX 10 dB down; 3/6/8 dB each lost their call, 10 dB saved 2 of 2. */
+ setenv("APPLE_BENCH_DUPLEX_GUARD","-53",0); setenv("APPLE_BENCH_DUPLEX_DB","10",0);
+ number=getenv("APPLE_BENCH_NUMBER");
+ if(!number||!*number||strspn(number,"0123456789")!=strlen(number)||strlen(number)>20){fprintf(stderr,"set APPLE_BENCH_NUMBER to the number to dial (digits only)\n");return 2;}
+ const char *replay_path=getenv("APPLE_BENCH_REPLAY");
+ if(replay_path)return replay(replay_path,argv[1]);
+ if(libusb_init(NULL)<0)return 2;
+ h=libusb_open_device_with_vid_pid(NULL,VID,PID);
+ if(!h){libusb_exit(NULL);return 2;}
+ int result=2,p=-1,engine=0,v=-1,dte=0;unsigned char hz[]={0x80,0x25,0};
+ init_rates();hz[0]=rate&255;hz[1]=rate>>8;
+ if(claim_command_path()<0)goto done;
+ apple_modem_line_t a=health();v=a.hook;p=reg_read(17);
+ if(!apple_line_valid(&a)||v<0||(v&1)||p<0)goto done;
+ if(libusb_claim_interface(h,3)<0)goto done;claimed3=1;
+ if(libusb_claim_interface(h,4)<0)goto done;claimed4=1;
+ if(libusb_set_interface_alt_setting(h,3,1)<0||libusb_set_interface_alt_setting(h,4,1)<0)goto done;
+ if(libusb_control_transfer(h,0x22,1,0x100,0x82,hz,3,600)!=3||libusb_control_transfer(h,0x22,1,0x100,0x03,hz,3,600)!=3)goto done;
+ if(argc==3 && !(audio=fopen(argv[2],"wb")))goto done;
+ const char *f=getenv("APPLE_BENCH_TX_TAP");
+ if(f&&!(tx_tap=fopen(f,"wb")))goto done;
+ clock_on=getenv("APPLE_BENCH_CLOCK")!=0;
+ dial_slow=getenv("APPLE_BENCH_DTMF_SLOW")!=0;
+ if(getenv("APPLE_BENCH_PROBE_HZ"))probe_hz=atof(getenv("APPLE_BENCH_PROBE_HZ"));if(getenv("APPLE_BENCH_PHASE_PROBE"))probe_seg=atof(getenv("APPLE_BENCH_PHASE_PROBE"));
+ if(getenv("APPLE_BENCH_EC")){
+  ec=near_echo_init(240,768,4800);
+  if(!ec||near_echo_set_threaded(ec,1)<0)goto done;
+ }
+ me_set_verbose(1);me_init();engine=1;me_set_law(ME_LAW_ULAW);me_set_analogue_network_access(true);
+ if(bench_dte_open()<0)goto done;
+ dte=1;
+ if(me_set_modulation_offer(argv[1],0)<0)goto done;
+ me_dial(number);
+ unsigned wanted=(rate==9000?150:1);
+ /* After a call, the Apple often streams only zero-length IN packets for the
+    whole of the next audio session; closing that session and opening another
+    restores it (2026-12-09: dead for all of a 10 s session, then live 7 ms into
+    the next).  So re-arm the alternate settings in place, up to 3 times. */
+ for(int arm=0;arm<4;arm++){
+  if(arm){
+   fprintf(stderr,"USB input silent; re-arming audio interfaces (attempt %d)\n",arm);
+   dying=1;
+   for(int i=0;i<2*SLOTS;i++)if(slots[i].live)libusb_cancel_transfer(slots[i].t);
+   while(active){struct timeval t={0,30000};libusb_handle_events_timeout(NULL,&t);}
+   dying=0;fail=0;
+   /* The dead session sent only pre-dial zeros; restart the TX tap so it stays
+      sample-aligned with the RX file, which got nothing from that session. */
+   if(tx_tap){fflush(tx_tap);if(ftruncate(fileno(tx_tap),0)==0)rewind(tx_tap);}
+   libusb_set_interface_alt_setting(h,3,0);libusb_set_interface_alt_setting(h,4,0);
+   usleep(200000);
+   if(libusb_set_interface_alt_setting(h,3,1)<0||libusb_set_interface_alt_setting(h,4,1)<0)goto done;
+   if(libusb_control_transfer(h,0x22,1,0x100,0x82,hz,3,600)!=3||libusb_control_transfer(h,0x22,1,0x100,0x03,hz,3,600)!=3)goto done;
+  }
+  for(int i=0;i<2*SLOTS;i++){
+   slot *s=&slots[i];s->rx=i<SLOTS;
+   if(!s->t)s->t=libusb_alloc_transfer(N);
+   if(!s->t)goto done;
+   libusb_fill_iso_transfer(s->t,h,s->rx?0x82:0x03,s->buf,24*N,N,cb,s,500);
+   if(s->rx)libusb_set_iso_packet_lengths(s->t,24); else fill(s);
+   if(libusb_submit_transfer(s->t)<0)goto done;s->live=1;active++;
+  }
+  double until=seconds()+1.4;
+  while(!interrupted&&!fail&&rx_pkts<wanted&&seconds()<until){
+   struct timeval tv={0,25000};libusb_handle_events_timeout(NULL,&tv);
+  }
+  if(rx_total||interrupted)break;
+ }
+ if(!rx_total||interrupted||fail){fprintf(stderr,"No USB input while on-hook; no call placed\n");goto done;}
+ if(rate==9000 && (rx_pkts<wanted||fabs((double)rx_total/rx_pkts-9.0)>0.13)){
+  fprintf(stderr,"9k capture has wrong packet cadence: %u samples in %u packets; no call placed\n",rx_total,rx_pkts);
+  goto done;
+ }
+ 
+ changed=1;
+ if(reg_write(17,p&~8)<0||reg_write(5,v|9)<0)goto done;
+ {int r=reg_read(5);if(r<0||!(r&1))goto done;}
+ usleep(25000);
+ if(reg_write(17,p|8)<0)goto done;
+ usleep(150000);
+ a=health();
+ fprintf(stderr,"Off hook: hook=%d, status=%d, sense=%d, aux=%d\n",a.hook,a.status,a.sense,a.auxiliary);
+ if(!apple_line_seized(&a))goto done;
+ dial_ready=1;
+
+ double begin=seconds(),last=begin,hit=0,lcp_next=0;
+ int old=-1;
+ result=1;
+ while(!interrupted&&!fail&&seconds()-begin<55){
+  struct timeval tv={0,30000};
+  if(libusb_handle_events_timeout(NULL,&tv)<0){if(interrupted)break;fail=1;break;}
+  double now=seconds();
+  if(probe_seg>0&&now-begin>10*probe_seg+0.5)break;
+  if(now-begin>1.5&&!rx_total){fprintf(stderr,"USB did not start RX; no valid call\n");break;}
+  if(now-last>1.0){last=now;a=health();{static int ph=-1,ps=-1,pse=-1,pa=-1,pr=-1;if(a.hook!=ph||a.status!=ps||a.sense!=pse||a.auxiliary!=pa||a.revision!=pr){fprintf(stderr,"[LINE] %.2fs hook=%d status=%d sense=%d aux=%d rev=%d\n",now-begin,a.hook,a.status,a.sense,a.auxiliary,a.revision);ph=a.hook;ps=a.status;pse=a.sense;pa=a.auxiliary;pr=a.revision;}}if(!apple_line_seized(&a)){fprintf(stderr,"Loop lost\n");fail=1;break;}}
+  int state=me_get_state();
+  if(state!=old){fprintf(stderr,"Engine state %d, modulation %s at %.2fs\n",state,me_modulation_to_str(me_get_modulation()),now-begin);old=state;}
+  if(state==ME_DATA){
+   if(!hit)hit=now;
+   uint8_t b[256];int n;
+   while((n=read(pty_fd,b,sizeof b))>0){nb+=n;ppp_feed(b,n);}
+
+   if(checked_echo){result=0;break;}
+   if(now>=lcp_next){
+    if(!ack_me)ppp_send(ppp_request,sizeof(ppp_request));
+    else if(ack_peer)ppp_send(ppp_echo,sizeof(ppp_echo));
+    lcp_next=now+0.9;
+   }
+   if(now-hit>21.0)break;
+  } else if(state==ME_HANGUP) {break;
+  }
+ }
+ fprintf(stderr,"PPP verified: acknowledged_peer=%d our_request_acked=%d exact_echo_cookie=%d valid_frames=%u lcp_frames=%u bad_fcs=%u\n",ack_peer,ack_me,checked_echo,ppp_all_valid,ppp_lcp_rx,ppp_bad);
+ fprintf(stderr,"MODE_RESULT %s state=%d ppp_octets=%u modem_samples=%u rx_samples=%u rx_packets=%u usb_bad=%u queue_skip=%u queue_empty=%u\n",me_modulation_to_str(me_get_modulation()),me_get_state(),nb,ns,rx_total,rx_pkts,nerr,skip,empty);
+done:
+ dying=1;
+ for(int i=0;i<2*SLOTS;i++)if(slots[i].live)libusb_cancel_transfer(slots[i].t);
+ while(active){struct timeval t={0,30000};libusb_handle_events_timeout(NULL,&t);}
+ if(changed){int r=apple_line_release(reg_read,reg_write);fprintf(stderr,"On-hook confirmed: %s\n",r==0?"yes":"no");if(r!=0)result=2;}
+ if(dte)bench_dte_close();
+ if(engine)me_destroy();
+ if(rx_pkts){
+  fputs("USB RX lengths (samples):",stderr);
+  for(unsigned i=1;i<13;i++)if(rxlen[i])fprintf(stderr," %u=%u",i,rxlen[i]);
+  fputc('\n',stderr);
+ }
+ if(audio)fclose(audio);
+ if(tx_tap)fclose(tx_tap);
+ if(ec){fprintf(stderr,"Echo estimate: rms %.2f of %.2f, fits %d from %ld blocks\n",
+   near_echo_rms_echo(ec),near_echo_rms_in(ec),near_echo_solved(ec),near_echo_blocks_used(ec));near_echo_free(ec);}
+ for(int i=0;i<2*SLOTS;i++)if(slots[i].t)libusb_free_transfer(slots[i].t);
+ if(claimed4){libusb_set_interface_alt_setting(h,4,0);libusb_release_interface(h,4);}
+ if(claimed3){libusb_set_interface_alt_setting(h,3,0);libusb_release_interface(h,3);}
+ libusb_close(h);libusb_exit(NULL);
+ return result;
+}
+
