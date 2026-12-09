@@ -1787,3 +1787,33 @@ Still open, all found on the noisy runs:
   Neither 10 dB default run exposed V.14 or put junk ahead of the LAPM
   payload. The long downstream transfers still incurred LAPM retransmissions
   after CONNECT. Hardware interop was not measured for this change.
+
+### V.34 rate direction after Table 11 fallback
+
+The 10 dB fallback settled on 12000 bit/s downstream and 31200 upstream.
+The analogue DCE is the V.34 **answer** modem (V.90 §9.2.2.1.9), even
+though it originates the call and remains the V.42 caller. The engine used
+the call direction to read the MP rates. At 12.3 dB it therefore compared the
+downstream B1 measurement against 31200 and asked for an unnecessary §11.6
+renegotiation. The rate checks, loss backoff and renegotiation now use the
+same datapump direction as the MP encoder (V.34 §10.1.3.9). The same 12.3 dB
+check reads 12000 and skips the rate change.
+
+The V.34 receive callback also passed the RX rate to the LAPM clock. The
+digital side counted out 31200 bits for a one-second timer while actually
+sending at 12000 bit/s (2.6 s). The analogue side ran the reciprocal error.
+After the fix the V.42 logs give 12000 for the digital transmitter and
+31200 for the analogue transmitter. A rate change preserves the remaining
+timer duration (V.42 §§9.2.1, 9.2.6), and the answerer's T400 receive budget
+still runs on the received bits (§7.2.1.3).
+
+With both fixes and 16-octet LAPM frames in both directions, the 64-line
+burst was exact both ways by 81.84 s in µ-law and 111.36 s in A-law.
+With the default 128-octet frames, both runs delivered all 64 upstream
+lines, but only 7 downstream in µ-law and 11 in A-law by 150 s. The bytes
+received were an exact prefix. In a separate build, changing only the
+analogue modem's Table 11 V.34 receive MP ceiling to 9600 bit/s preserved
+the 31200 bit/s upstream and both V.90 retrains. With default LAPM frames
+that build delivered all 64 lines each way by 61.94 s in µ-law and
+62.06 s in A-law. The default rate policy still selects 12000 bit/s on
+this loop.

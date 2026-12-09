@@ -2200,6 +2200,11 @@ SPAN_DECLARE(int) v42_set_bit_rate(v42_state_t *s, int bit_rate)
 {
     if (s == NULL  ||  bit_rate <= 0)
         return -1;
+    /* V.42 §9.2.1 and §9.2.6 specify timer durations, but the running
+       countdown is in transmit bits. Preserve its duration over a rate
+       change (e.g. V.34 §11.6). */
+    if (s->bit_timer > 0  &&  s->tx_bit_rate > 0  &&  bit_rate != s->tx_bit_rate)
+        s->bit_timer = (int) (((int64_t) s->bit_timer*bit_rate + s->tx_bit_rate - 1)/s->tx_bit_rate);
     s->tx_bit_rate = bit_rate;
     return 0;
 }

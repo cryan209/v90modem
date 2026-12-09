@@ -830,8 +830,8 @@ PAIR_RETRAIN=answer ME_DATA_FRAMING=lapm ./v32bis_engine_pair_test alaw v8
 # V.90 9.4.2 / V.42 7.2.1: the digital answerer hears B1 on both attempts
 # while the caller still waits for B1d. Both PTYs send on their own CONNECT.
 # Use a short payload so the noisy V.34 downstream can carry it in one I frame.
-./engine_pair_test --expect V34 --call-env ME_V90_ROLE=analogue --loop-noise-to-call 10 --seconds 100 --payload-lines 1 --payload-on-connect --payload-first --call-log "retrain attempt=2" --both-log "V.42 LAPM connected" --answer-nolog "no error-control peer"
-./engine_pair_test --alaw --expect V34 --call-env ME_V90_ROLE=analogue --loop-noise-to-call 10 --seconds 100 --payload-lines 1 --payload-on-connect --payload-first --call-log "retrain attempt=2" --both-log "V.42 LAPM connected" --answer-nolog "no error-control peer"
+./engine_pair_test --expect V34 --call-env ME_V90_ROLE=analogue --loop-noise-to-call 10 --seconds 100 --payload-lines 1 --payload-on-connect --payload-first --both-env V42_STATS=2 --call-log "retrain attempt=2" --both-log "V.42 LAPM connected" --answer-nolog "no error-control peer" --call-log "negotiated 12000 bps" --call-log "V42STAT] caller rate=31200" --answer-log "V42STAT] answerer rate=12000"
+./engine_pair_test --alaw --expect V34 --call-env ME_V90_ROLE=analogue --loop-noise-to-call 10 --seconds 100 --payload-lines 1 --payload-on-connect --payload-first --both-env V42_STATS=2 --call-log "retrain attempt=2" --both-log "V.42 LAPM connected" --answer-nolog "no error-control peer" --call-log "negotiated 12000 bps" --call-log "V42STAT] caller rate=31200" --answer-log "V42STAT] answerer rate=12000"
 # Shorter I frames on the same µ-law channel also carry the full 64-line burst.
 ./engine_pair_test --expect V34 --call-env ME_V90_ROLE=analogue --loop-noise-to-call 10 --seconds 130 --both-at AT+EFRAM=16,16 --payload-printable "line " --payload-reps 64 --payload-on-connect --payload-first --call-log "retrain attempt=2" --both-log "V.42 LAPM connected" --answer-nolog "no error-control peer"
 # Appendix I.3 b): a non-EC caller can send during the extended answerer

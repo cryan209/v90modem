@@ -10150,7 +10150,7 @@ static void v34_tx_get_mp_rates_unbounded(v34_state_t *s, int *bit_rate_a_to_c, 
 /* Which MP rate field is this modem's receive direction: answer-to-call for
    the call modem (and for a V.90 call fallen back to V.34, where the digital
    modem is the V.34 call modem, 9.2.1.1.8). */
-static bool mp_rx_is_a_to_c(const v34_state_t *s)
+SPAN_DECLARE(bool) v34_mp_rx_is_a_to_c(const v34_state_t *s)
 {
     return s->calling_party  ||  s->tx.v90_v34_fallback;
 }
@@ -10166,7 +10166,7 @@ static void v34_tx_get_mp_rates(v34_state_t *s, int *bit_rate_a_to_c, int *bit_r
     if (!bit_rate_a_to_c  ||  !bit_rate_c_to_a)
         return;
     /*endif*/
-    rx = mp_rx_is_a_to_c(s)  ?  bit_rate_a_to_c  :  bit_rate_c_to_a;
+    rx = v34_mp_rx_is_a_to_c(s)  ?  bit_rate_a_to_c  :  bit_rate_c_to_a;
     tx = (rx == bit_rate_a_to_c)  ?  bit_rate_c_to_a  :  bit_rate_a_to_c;
     /* In V.90 proper only the upstream (call-to-answer) is V.34; the
        downstream is PCM, whose rate is Jd's mask and CP's business. */

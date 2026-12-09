@@ -7870,9 +7870,7 @@ static void v34_rx_rate_backoff_locked(void)
         return;
     if (v34_get_negotiated_mp_rates(g_v34, &a_to_c, &c_to_a) != 0)
         return;
-    /* "A to C" is answerer-to-caller, so the field that describes what the
-       far end sends US is the one named for our own role. */
-    ours = (g_calling_party || g_v90_fallback_v34_logged) ? &a_to_c : &c_to_a;
+    ours = v34_mp_rx_is_a_to_c(g_v34) ? &a_to_c : &c_to_a;
     /* Two N per attempt, not one.  The lattice spacing is always 2, so at a
        fixed line SNR the distance to the grid scales with the square root of
        the constellation power, and one 2400 bit/s step at 3200 baud is only
@@ -8140,10 +8138,11 @@ static bool v34_b1_rate_check_locked(void)
     rx_code = v34_get_rx_baud_rate(g_v34);
     if (rx_code < 0 || rx_code >= 6)
         return false;
-    /* Our receive direction is answer-to-call when we are the V.34 call
-       modem: the caller on a plain V.34 call, and always on a V.90 call that
-       fell back to V.34 (V.90 9.2.1.1.8), whichever end placed it. */
-    ours = (g_calling_party || g_v90_fallback_v34_logged) ? &a_to_c : &c_to_a;
+    /* V.34 §10.1.3.9 MP fields follow the datapump roles. After a Table 11
+       fallback the digital modem is the V.34 call modem and the analogue
+       modem is the V.34 answer modem (V.90 §§9.2.1.1.8, 9.2.2.1.9).
+       The actual call direction still governs V.42. */
+    ours = v34_mp_rx_is_a_to_c(g_v34) ? &a_to_c : &c_to_a;
     /* TRN picked the rate we asked for; B1 re-reads the same SNR a moment
        later and the two differ by a few tenths of a dB on an identical line
        (engine_pair_test, 3200 baud: TRN 32.3 dB -> 24000, B1 31.7 dB -> 21600,
@@ -8464,7 +8463,7 @@ static bool v34_fall_forward_check_locked(void)
         return false;
     if (v34_get_negotiated_mp_rates(g_v34, &a_to_c, &c_to_a) != 0)
         return false;
-    ours = (g_calling_party || g_v90_fallback_v34_logged) ? &a_to_c : &c_to_a;
+    ours = v34_mp_rx_is_a_to_c(g_v34) ? &a_to_c : &c_to_a;
     cur = *ours;
     margin = me_v34_ff_margin_db();
     now = trace_now_ms();
@@ -8705,7 +8704,7 @@ static void v34_answer_reneg_ask_locked(void)
     if (!g_v34 || g_state != ME_DATA
         || v34_get_negotiated_mp_rates(g_v34, &a_to_c, &c_to_a) != 0)
         return;
-    ours = (g_calling_party || g_v90_fallback_v34_logged) ? &a_to_c : &c_to_a;
+    ours = v34_mp_rx_is_a_to_c(g_v34) ? &a_to_c : &c_to_a;
     cur = *ours;
     if (v34_data_carrier_lost(g_v34)
         || v34_get_data_snr_db(g_v34, &snr, &symbols) != 0) {
@@ -13506,6 +13505,20 @@ static unsigned me_x2_hold_drop_from(uint64_t onset)
     return dropped;
 }
 
+/* V.34 §10.1.3.9 permits asymmetric rates. Keep the answerer's T400 receive
+ * budget (V.42 §7.2.1.3) on the RX clock and time LAPM on the TX clock
+ * (V.42 §9.2). The scalar CONNECT rate still follows the receive rate. */
+static int me_v34_lapm_clock_rate(int fallback_rate)
+{
+    int a_to_c;
+    int c_to_a;
+
+    if (!g_data_stack.v42
+        || v34_get_negotiated_mp_rates(g_v34, &a_to_c, &c_to_a) != 0)
+        return fallback_rate;
+    return (v34_mp_rx_is_a_to_c(g_v34) ? c_to_a : a_to_c)*2400;
+}
+
 static void v34_put_bit_cb(void *user_data, int bit)
 {
     (void)user_data;
@@ -13557,8 +13570,9 @@ static void v34_put_bit_cb(void *user_data, int bit)
                (2026-11-30) spent its last response LR into the renegotiation
                and fell back to no error control 1.5 s after it.  The status
                also arrives once at the first entry to data, where it restarts
-               nothing; rates stay with the paths that already carry them. */
-            ds_line_restored(&g_data_stack, 0);
+               nothing. The V.90 PCM path refreshes its rates separately. */
+            ds_line_restored(&g_data_stack,
+                             g_mod == ME_MOD_V34 ? me_v34_lapm_clock_rate(0) : 0);
         }
         if (bit == SIG_STATUS_CARRIER_UP || bit == SIG_STATUS_TRAINING_SUCCEEDED) {
             if (g_state == ME_TRAINING) {
@@ -13619,12 +13633,13 @@ static void v34_put_bit_cb(void *user_data, int bit)
                     } else if (g_retrain_from_data) {
                         g_retrain_from_data = false;
                         g_data_connect_rate = rate;
-                        ds_line_restored(&g_data_stack, rate);
+                        ds_line_restored(&g_data_stack, me_v34_lapm_clock_rate(rate));
                         ME_LOG("[ME] V.34 retrain complete; resuming the "
                                "existing data link (%d bps)\n", rate);
                     } else {
                         data_stack_start_online(rate, g_calling_party);
                     }
+                    ds_set_line_bit_rate(&g_data_stack, me_v34_lapm_clock_rate(0));
                     g_state = ME_DATA;
                     g_phase_start_ms = 0;
                     g_v34_data_entry_ms = trace_now_ms();

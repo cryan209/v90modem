@@ -223,6 +223,9 @@ SPAN_DECLARE(void) v34_tx_power(v34_state_t *s, float power);
     \return ??? */
 SPAN_DECLARE(int) v34_get_current_bit_rate(v34_state_t *s);
 
+/*! Which directional MP rate describes this modem's receive channel. */
+SPAN_DECLARE(bool) v34_mp_rx_is_a_to_c(const v34_state_t *s);
+
 /*! Change the operating mode of a V.34 half-duplex modem.
     PRIMARY_CHANNEL requests 12.6.3's four-symbol control turn-off and
     12.5's S/S-bar/PP/B1 primary start. CONTROL_CHANNEL from primary mode
