@@ -5034,5 +5034,21 @@ at 24000 up and 16 at 21600 up; no call ran at the cut's 12000.
 | n | 29 | guard threshold -55 dB |
 | o | 30 | burst: redial twice |
 
+**CX93001 again, same day (batch c, 12 calls of 25 s).** All 12 connected
+first try in 21.1-23.5 s with LAPM and PPP frames from v90d, no retrains.
+Downstream 52000 on 9 and 50667 on 3; upstream 28800 on 8 and 26400 on 4.
+Against soak o on the same HT802 and v90d:
+
+| | Apple + our analogue role (soak o) | CX93001 (batch c) |
+|---|---|---|
+| Reached PPP | 30 of 30 | 12 of 12 |
+| Resets and redials | 11 resets, 7 burst redials on 6 calls | none |
+| Downstream | 34666 on all | 52000 x9, 50667 x3 |
+| Upstream | 24000 x14, 21600 x16 | 28800 x8, 26400 x4 |
+
+The line still carries 50-52k down and 26-29k up. The Apple's remaining
+gap is about 16 kbit/s down and 4-7 kbit/s up, and the reliability now
+comes from the bench's resets and redials, not from the Apple itself.
+
 The bench program, its engine hooks and the soak scripts are in
 `tools/ht802_bench/` (README there).
