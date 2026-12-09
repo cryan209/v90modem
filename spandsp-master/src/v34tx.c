@@ -852,6 +852,16 @@ static void info1_baud_init(v34_state_t *s);
 static int info1a_repeats(v34_state_t *s);
 static int info1d_copies(v34_state_t *s);
 
+/* ME_V90_ANALOGUE_INFO0A_RESEND=0: on an unanswered Tone A reversal only
+   reverse again (9.2.2.2.2), never resend INFO0a (see FIRST_NOT_A). */
+static bool v90_analogue_info0a_resend(void)
+{
+    const char *env = getenv("ME_V90_ANALOGUE_INFO0A_RESEND");
+
+    return !(env  &&  env[0] == '0');
+}
+/*- End of function --------------------------------------------------------*/
+
 /* ME_V90_INFO0A_REPEAT_CHECK=0: take every reported first Tone A reversal at
    its word, as before 2026-11-16. */
 static bool v90_info0a_repeat_check(void)
@@ -4160,6 +4170,46 @@ static complex_sig_t get_initial_fdx_a_not_a_baud(v34_state_t *s)
                modem missed or set aside our reversal (ours does, for one that
                follows an INFO0a frame by under 120 ms, 9.2.1.2.1 recovery)
                both sides waited for each other until the call timed out. */
+            if (s->tx.v90_mode  &&  s->tx.calling_party  &&  s->rx.info0_received
+                &&  (++s->tx.v90_tone_b_rev_timeouts % 2) == 0
+                &&  s->tx.v90_tone_b_rev_timeouts <= 4
+                &&  v90_analogue_info0a_resend())
+            {
+                /* Every second expiry, resend INFO0a instead.  A digital
+                   modem holding steady Tone B through our reversals is in
+                   9.2.1.2.2 or never got our INFO0a; one that missed INFO0a
+                   and skips 9.2.1.2.1 (repeat INFO0d) waits for it forever,
+                   and every reversal we add is lost on it.  Measured on the
+                   Apple/HT802 bench to v90d, 2026-12-09: on each Phase 2
+                   stall (11 of ~40 calls) Tone B stayed up, unreversed, for
+                   the full 10 s of retries, while our INFO0a bits were
+                   identical to good calls'.  Bit 28 is set: we hold its
+                   INFO0d, and 9.2.1.2.1 has a digital modem that gets INFO0a
+                   with bit 28 set condition for Tone A and its reversal and
+                   go to Tone B.  One INFO0a, then Tone A (INITIAL_A's 50 ms),
+                   then the 9.2.2.1.3 reversal again: info0_retry_count at the
+                   cap makes INFO0_RETRY switch to Tone A after this one. */
+                V34_TX_LOG(&s->logging, SPAN_LOG_WARNING,
+                         "Tx - FIRST_NOT_A: no Tone B reversal in 2000 ms (expiry %d), "
+                         "resending INFO0a with bit 28 set (9.2.1.2.1 recovery)\n",
+                         s->tx.v90_tone_b_rev_timeouts);
+                /* FIRST_A reverses on V34_EVENT_TONE_SEEN, which the
+                   receiver publishes once per detection; Tone B never
+                   dropped, so detect it afresh (20 steady bits), as the K56
+                   INFO0c re-ranging path (11.2.2.2.1) does. */
+                s->rx.received_event = V34_EVENT_NONE;
+                s->rx.tone_b_ended = false;
+                s->rx.tone_b_present = false;
+                s->rx.tone_b_rev_pending_bits = 0;
+                s->rx.persistence1 = 0;
+                s->rx.persistence2 = 0;
+                s->tx.info0_acknowledgement = true;
+                s->tx.info0_retry_count = V90_ANALOGUE_INFO0_RETRY_CAP - 1;
+                s->tx.tone_duration = 0;
+                info0_baud_init(s);
+                break;
+            }
+            /*endif*/
             V34_TX_LOG(&s->logging, SPAN_LOG_WARNING,
                      "Tx - FIRST_NOT_A: no Tone B reversal in 2000 ms, "
                      "reversing Tone A again (%s)\n",
@@ -13734,6 +13784,7 @@ static int v34_tx_restart(v34_state_t *s, int baud_rate, int bit_rate, int high_
     s->tx.high_carrier = high_carrier;
     s->tx.info0_acknowledgement = false;
     s->tx.info0_retry_count = 0;
+    s->tx.v90_tone_b_rev_timeouts = 0;
     s->tx.plain_info0c_recovery = false;
     s->tx.plain_info0a_recovery = false;
     s->tx.v90_info1a_fast_retries = 0;

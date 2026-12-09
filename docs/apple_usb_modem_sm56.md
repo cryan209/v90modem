@@ -4722,3 +4722,53 @@ Bench reliability, separate from rate:
   reset, 4 never decoded the peer's INFO0 (Phase 2 stuck in Tone A) and 2
   more hit the Ja deadline with a retrain that then stalled. Only 5 reached
   data. All 4 answered calls without a preceding reset reached data.
+
+#### Bench reliability: dead USB input, Phase 2 stalls, and the 34667 default (2026-12-09)
+
+**34667 is the bench default.** `txlevel_ab.sh` now defaults to `DRN=6`
+with the max-gap Ucodes, and each of DRN 4-7 gets its own list unless
+`APPLE_BENCH_DATA_UCODES` is set. `DRN=4` gives 32000. Soak at the default
+(10 calls, 90 s apart): 7 of 8 answered calls reached PPP with an exact
+echo at 24000 or 21600 / 34666, with 3 B1d bit errors on all but one
+(17). The eighth was a Phase 3 Ja deadline (below). The other 2 calls were
+busy at v90d.
+
+**Dead USB input is the bench's teardown, not idle time.** After a call
+the Apple often returns only zero-length isochronous IN packets for the
+whole of the next audio session. It is still dead 10 s into a 10 s session,
+yet a session opened 3 s later streams within 7 ms. Five minutes of idle
+probing never killed it, and host autosuspend is off (`power/control=on`,
+never suspended). Going off-hook does not wake it. The bench used to give
+up after 1.4 s ("No USB input while on-hook"), so each retry died the same
+way until a USBDEVFS_RESET. `apple-native-call.c` now closes and reopens the
+audio alternate settings in place, up to three times, before giving up.
+That fired on 3 calls since and recovered all three. Its first dead
+session also explains a 575 ms RX/TX tap offset: the TX tap kept recording
+while RX got nothing. That offset is not line latency.
+
+**Phase 2 stalls: v90d holds Tone B and never reverses.** On every stall
+(about 1 in 4 answered calls before the soak), our receiver took v90d's
+INFO0d and Tone B, and our Tone A reversal reached the line (it is in our
+own echo). Yet v90d's Tone B stayed up, unreversed, for all 10 s of our
+9.2.2.2.2 re-reversals, every 2 s. Our INFO0a bits were identical to good
+calls'. The only consistent difference: v90d's INFO0d arrived 38 ms after
+our INFO0a began on every stall, against 40-45 ms on every good call. So
+our single INFO0a overlaps v90d's INFO0d slightly more. Holding plain
+Tone B is 9.2.1.2.2 behaviour, or a digital modem that missed INFO0a and
+skips 9.2.1.2.1's repeated INFO0d. Either way, re-reversing cannot break
+it. Since this change, every second 2000 ms expiry (at most twice) resends
+INFO0a with bit 28 set and then repeats Tone A and the 9.2.2.1.3 reversal.
+9.2.1.2.1 has a digital modem that gets INFO0a with bit 28 set condition
+for Tone A and its reversal. `ME_V90_ANALOGUE_INFO0A_RESEND=0` restores the
+old behaviour. **Not yet seen live:** no Phase 2 stall has happened since
+it was deployed (0 of 11 answered calls, including back-to-back ones), so
+whether v90d answers the resend is still open.
+
+**Phase 3 Ja deadline: v90d goes silent and hangs up.** In the soak's
+failure, v90d sent nothing after our Ja (Sd normally arrives about 530 ms
+after Ja starts). The line carried busy tone by the time our 9.5.2 retrain
+started, so no retrain on our side can recover it. Lead: our TRN echo in
+the receive tap normally cancels linearly to -86 dBFS. In that call it
+left -57 to -60 dBFS from the INFO1 exchange onward, with no USB gap or
+queue event. The receive path was not the linear function of our transmit
+that it is on good calls. One failure so far; not diagnosed.

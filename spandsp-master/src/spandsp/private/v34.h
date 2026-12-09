@@ -1154,6 +1154,10 @@ typedef struct
 
     bool info0_acknowledgement;
     int info0_retry_count;
+    /*! \brief V.90 analogue caller: 2000 ms waits for the digital modem's
+        Tone B reversal that have expired this training (9.2.2.2.2).  Every
+        second one resends INFO0a instead of only reversing Tone A again. */
+    int v90_tone_b_rev_timeouts;
     /*! \brief Set when the ranging sequence is re-entered from the V.34
         §11.2.2.1.1 INFO0 recovery.  The call modem has left its recovery loop
         and is transmitting Tone B, so FIRST_A must not wait for another
