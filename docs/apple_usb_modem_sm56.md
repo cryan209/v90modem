@@ -4893,5 +4893,36 @@ receive audio but not a good transmit path. It is known before dialling,
 so it is the better trigger: the next step is a full USB reset and reopen
 whenever IN starts silent, instead of dialling on the re-armed session.
 
+**The "busy" calls were misdials from re-armed sessions too.** A soak
+call scores `BUSY` when no answer tone arrives. j-1's receive tap shows
+dial tone, our DTMF, then the 950/1400/1800 Hz special information tone
+(number unobtainable) and only then the 480+620 Hz busy. The DTMF in our
+TX tap is clean, so the digits were corrupted between the engine and the
+line. That matches a bad transmit path. Over all soaks:
+
+| Session | Calls | PPP | No data | "Busy" |
+|---|---:|---:|---:|---:|
+| Fresh (USB IN live at start) | 90 | 81 (+1 data) | 4 | 4 |
+| Re-armed (IN silent, re-armed) | 49 | 11 | 10 | 28 |
+
+So v90d was not busy. The CX93001 on the other HT802 port dialled the same
+number 12 times (2 at 40 s holds, 10 at 25 s) and connected every time: 9
+of 9 with stats at 48000-52000 down, 28800 up, LAPM, PPP frames from v90d.
+The 40 s holds dropped about 32 s in, because the dialler never answers
+LCP and v90d gives up.
+
+Apple vs CX into v90d, same HT802 and line:
+
+| | Apple + our analogue role | CX93001 |
+|---|---|---|
+| Downstream | 34666 | 48000-52000 |
+| Upstream | 21600-24000 (12000 when the guard cuts) | 28800 |
+| Fresh session to PPP | 81 of 90 | 12 of 12 connect |
+| Re-armed session to PPP | 11 of 49 | n/a |
+
+The fix to try is in the bench, not the engine: when USB IN starts silent,
+reset and reopen the device (or abandon the attempt) instead of dialling
+on the re-armed session.
+
 The bench program, its engine hooks and the soak scripts are in
 `tools/ht802_bench/` (README there).
