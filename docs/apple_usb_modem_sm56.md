@@ -5186,5 +5186,27 @@ downstream at 27 of 30.
 - **p-12's retrain was started by v90d** (Tone B, about 7 s into data).
   The retrain came back at 45333 and the link resumed.
 
+**The Ja deadlines are not the canceller (soak q, 2026-12-10).** Forty
+calls at 34666 down, alternating `APPLE_BENCH_EC=1` and `=0` call by call,
+60 s gaps (bench script `ecja.sh`):
+
+| Arm | PPP | Data, no PPP | Ja deadline | USB resets | Redials (burst + SIT) |
+|---|---:|---:|---:|---:|---:|
+| canceller on | 17 | 1 (q-on14, 2 resends) | 2 (q-on3, q-on7) | 7 | 3 + 3 |
+| canceller off | 19 | 0 | 1 (q-off10) | 7 | 2 + 1 |
+
+- **One in twenty against two in twenty** is no difference (Fisher p = 1.0).
+  Pooled with the bench logs since 2026-12-09, it is 3 of about 168
+  answered attempts off against 5 of about 94 on (p = 0.14). That is still
+  not significant.
+- **All three deadlines look the same.** Our Sd hunt reads a 1333 Hz line
+  fraction of 0.000-0.002 and a held-out score of at most 0.06 for the
+  whole of Phase 3. That includes q-off10, which had no canceller. So v90d
+  sends no Sd after our Ja, as on p-23, and the canceller is not hiding it.
+  The cause is at v90d's end or in what it hears of our Ja. It is still open.
+- **B1d bit errors:** every canceller-on call that reached data had 3 B1d
+  bit errors (out of 48 frames), which is the floor seen in soak p. Six of
+  the 19 canceller-off calls that reached data had 17.
+
 The bench program, its engine hooks and the soak scripts are in
 `tools/ht802_bench/` (README there).
