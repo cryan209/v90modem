@@ -5156,5 +5156,35 @@ more than the single-substitution search isolates, so the scorer's error
 counts for off and dry are lower bounds. Not proven: a second, independent
 slicer on the raw tap would settle it.
 
+**New bench defaults: canceller on, 45333 down. Soak p, 30 calls, 27 PPP.**
+`apple-native-call` now sets `APPLE_BENCH_EC=1` (`=0` turns it off). The
+default goes in after the replay branch, which refuses the canceller.
+`txlevel_ab.sh` defaults to `DRN=14` and carries the max-gap list for each
+DRN from 4 to 16. Results, 60 s gaps:
+
+| Outcome | Calls |
+|---|---:|
+| PPP (exact echo) at 45333 down | 27 |
+| Data, then v90d's Tone B retrain; resumed at 45333 after the PPP check (p-12) | 1 |
+| Phase 3 Ja deadline, retrain not done within 65 s (p-23, p-30) | 2 |
+
+- **Upstream:** 24000 on 14 of the 28 calls that reached data, 21600 on the
+  other 14.
+- **Recoveries:** 8 USB resets, 6 burst redials on 5 calls, and 5 SIT
+  misdial redials on 4 calls.
+- **Wrong decisions:** every PPP call had 3 B1d bit errors. Eight were
+  scored (p-3, 5, 8, 13, 17, 21, 26, 29): 0 wrong decisions on all eight,
+  floors -74.1 to -76.9 dBFS.
+
+Against soak o (34666 down, 30 of 30 PPP), soak p gets 10.7 kbit/s more
+downstream at 27 of 30.
+
+- **The losses happen before data, apart from p-12.** The Ja deadline (v90d
+  silent after our Ja) has appeared on this bench at every rate before this
+  soak, but soak o had none. It is not yet known whether two in thirty here
+  is the canceller, which runs through Phase 3, or chance.
+- **p-12's retrain was started by v90d** (Tone B, about 7 s into data).
+  The retrain came back at 45333 and the link resumed.
+
 The bench program, its engine hooks and the soak scripts are in
 `tools/ht802_bench/` (README there).

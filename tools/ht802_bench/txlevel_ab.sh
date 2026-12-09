@@ -1,21 +1,31 @@
 #!/bin/bash
 # usage: [DRN=n] [APPLE_BENCH_DATA_UCODES=list] txlevel_ab.sh <name> [ME_V34_TX_DBM0]
 # One bounded live call to v90d through the HT802.
-# Defaults (2026-12-09): TX -17 dBm0 (pass -14 for the old level); downstream drn 6 = 34667 on the
-# max-min-gap Ucodes (0-0.14 wrong decisions per 1000 codewords).  DRN=4 gives 32000.  Each DRN 4-7
-# gets its own max-gap list unless APPLE_BENCH_DATA_UCODES is set; set it empty for the bench's
-# snapped-even staircase.
+# Defaults (2026-12-10): TX -17 dBm0 (pass -14 for the old level); downstream drn 14 = 45333 on the
+# max-min-gap Ucodes, with apple-native-call's echo canceller on (0 wrong decisions per 1000
+# codewords on 2 calls; 34667 was the ceiling without it).  DRN=6 gives 34667, DRN=4 32000.  Each
+# DRN 4-16 gets its own max-gap list unless APPLE_BENCH_DATA_UCODES is set; set it empty for the
+# bench's snapped-even staircase.
 cd "${BENCH_DIR:-/root/ht802-bench/engine-head}" || exit 1
 n=$1; lvl=$2
 if pgrep -x apple-native-ca >/dev/null; then echo BUSY; exit 3; fi
 extra=; [ -n "$lvl" ] && extra=ME_V34_TX_DBM0=$lvl
-DRN=${DRN:-6}
+DRN=${DRN:-14}
 if [ -z "${APPLE_BENCH_DATA_UCODES+set}" ]; then
   case $DRN in
     4) APPLE_BENCH_DATA_UCODES=32,52,64,71,78,82,86,90 ;;
     5) APPLE_BENCH_DATA_UCODES=30,51,62,69,75,80,83,86,89 ;;
     6) APPLE_BENCH_DATA_UCODES=26,47,57,65,70,75,80,83,86,89,92 ;;
     7) APPLE_BENCH_DATA_UCODES=24,44,54,63,68,73,78,81,84,87,90,93 ;;
+    8) APPLE_BENCH_DATA_UCODES=24,44,54,62,67,71,75,79,82,84,86,88,90 ;;
+    9) APPLE_BENCH_DATA_UCODES=21,39,50,57,64,68,72,76,80,82,84,86,88,90,92 ;;
+    10) APPLE_BENCH_DATA_UCODES=20,38,49,55,61,66,69,72,75,78,81,83,85,87,89,91 ;;
+    11) APPLE_BENCH_DATA_UCODES=18,35,45,52,57,62,66,69,72,75,78,80,82,84,86,88,90,92 ;;
+    12) APPLE_BENCH_DATA_UCODES=16,32,40,48,52,56,60,64,66,68,70,72,74,76,78,80,81,82,83,84,85 ;;
+    13) APPLE_BENCH_DATA_UCODES=16,32,40,48,52,56,60,64,66,68,70,72,74,76,78,80,81,82,83,84,85,86,87 ;;
+    14) APPLE_BENCH_DATA_UCODES=16,32,40,48,52,56,60,64,66,68,70,72,74,76,78,80,81,82,83,84,85,86,87,88,89,90 ;;
+    15) APPLE_BENCH_DATA_UCODES=12,26,35,41,47,51,54,57,60,63,65,67,69,71,73,75,77,79,80,81,82,83,84,85,86,87,88,89,90 ;;
+    16) APPLE_BENCH_DATA_UCODES=10,23,33,38,43,48,51,54,57,60,63,65,67,69,71,73,75,77,79,80,81,82,83,84,85,86,87,88,89,90,91,92 ;;
   esac
 fi
 export APPLE_BENCH_DATA_UCODES

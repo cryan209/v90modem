@@ -236,7 +236,7 @@ static int bench_dte_open(void) {
 static void bench_dte_close(void) {if(pty_fd>=0)close(pty_fd);di_close();rmdir(ptydir);}
 static int replay(const char *name,const char *offer){
  FILE *f=fopen(name,"rb"); if(!f)return 2;
- if(getenv("APPLE_BENCH_EC")) {fclose(f);return 2;}
+ if(getenv("APPLE_BENCH_EC")&&atoi(getenv("APPLE_BENCH_EC"))>0) {fclose(f);return 2;}
  clock_on=getenv("APPLE_BENCH_CLOCK")!=0;
  init_rates();
  me_set_verbose(1);me_init();me_set_law(ME_LAW_ULAW);me_set_analogue_network_access(true);
@@ -354,6 +354,10 @@ int main(int argc,char **argv){
  if(!number||!*number||strspn(number,"0123456789")!=strlen(number)||strlen(number)>20){fprintf(stderr,"set APPLE_BENCH_NUMBER to the number to dial (digits only)\n");return 2;}
  const char *replay_path=getenv("APPLE_BENCH_REPLAY");
  if(replay_path)return replay(replay_path,argv[1]);
+ /* The echo canceller is the default since 2026-12-10: without it our data-mode
+    decisions err on clean signal at 36000 and above (APPLE_BENCH_EC=0 turns it off).
+    After the replay branch: a replay refuses the canceller, which is live-only. */
+ setenv("APPLE_BENCH_EC","1",0);
  if(libusb_init(NULL)<0)return 2;
  h=libusb_open_device_with_vid_pid(NULL,VID,PID);
  if(!h){libusb_exit(NULL);return 2;}
@@ -372,7 +376,7 @@ int main(int argc,char **argv){
  clock_on=getenv("APPLE_BENCH_CLOCK")!=0;
  dial_slow=getenv("APPLE_BENCH_DTMF_SLOW")!=0;
  if(getenv("APPLE_BENCH_PROBE_HZ"))probe_hz=atof(getenv("APPLE_BENCH_PROBE_HZ"));if(getenv("APPLE_BENCH_PHASE_PROBE"))probe_seg=atof(getenv("APPLE_BENCH_PHASE_PROBE"));
- if(getenv("APPLE_BENCH_EC")){
+ if(getenv("APPLE_BENCH_EC")&&atoi(getenv("APPLE_BENCH_EC"))>0){
   /* Window in device samples.  On this bench the whole echo of our transmit
      lies within 25 ms of the TX tap (peak 17.4-18.8 ms on every call measured,
      regularised LS fits in Phase 4 and data), so the coupler-era 240 (25 ms

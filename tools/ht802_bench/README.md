@@ -48,14 +48,15 @@ value wins:
   Above -55 dB the Apple TX path is throwing broadband bursts, and the call
   fails unless our TX drops 10 dB (3, 6 and 8 dB did not save it).
 
-Opt-in: `APPLE_BENCH_EC=1` runs `near_echo` (least squares on echo-only
-blocks) on the device-rate receive samples. Its window is
-`APPLE_BENCH_EC_LAG`/`APPLE_BENCH_EC_TAPS`, default 48/480 (5-55 ms); the
-echo here peaks 17-19 ms after the TX tap. With it, 37333-41333 downstream
-decode clean (see the doc). `APPLE_BENCH_EC_DRY=1` runs the canceller but
-subtracts nothing, for A/Bs.
+- `APPLE_BENCH_EC=1` (`=0` turns it off): `near_echo`, least squares on
+  echo-only blocks, cancels our transmit echo from the device-rate receive
+  samples. Its window is `APPLE_BENCH_EC_LAG`/`APPLE_BENCH_EC_TAPS`, default
+  48/480 (5-55 ms); the echo here peaks 17-19 ms after the TX tap. Without
+  it, downstream above 34667 decides wrong on clean signal; with it,
+  37333-45333 decode clean (see the doc). `APPLE_BENCH_EC_DRY=1` runs the
+  canceller but subtracts nothing, for A/Bs.
 
-`txlevel_ab.sh` adds the downstream defaults: `DRN=6` (34667) on the
+`txlevel_ab.sh` adds the downstream defaults: `DRN=14` (45333) on the
 max-min-gap Ucode list, data level 5500, slow DTMF, and the shared CP6 wide
 alphabet.
 
