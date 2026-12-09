@@ -5050,5 +5050,81 @@ The line still carries 50-52k down and 26-29k up. The Apple's remaining
 gap is about 16 kbit/s down and 4-7 kbit/s up, and the reliability now
 comes from the bench's resets and redials, not from the Apple itself.
 
+#### The 34667 ceiling was our receiver, not the line (2026-12-10)
+
+**Where the wrong decisions are.** On the three 36000 calls and one 37333
+call recorded at -17 dBm0 (drn7g2, drn7r2, drn7s3, drn8h1), each
+single-codeword substitution was checked against its 5 ms window. 23 of
+the 24 at 36000 are on clean signal, and 18 of the 25 on drn8h1 (37333).
+Once the right codeword goes in, the window's residual falls back to 1-3x
+the median, and the energy above 3.9 kHz is normal. The substitutions go
+both ways between neighbours (780<->1308, -780<->-260, 4348<->3772) and at
+every level. The exceptions are one window on drn7r2 and a burst cluster on
+drn8h1: seven substitutions within about 18 ms (codewords 29485-29519), with
+neighbouring windows still at 28-35x the median after the fix. An ideal fit
+(a 128-tap downstream channel plus our transmit echo) decodes the rest.
+
+**What the ideal fit has that our receiver lacks: the echo of our own
+transmit.** Regularised least squares (loading 1e-4 of the mean diagonal),
+0.9 s windows, e1, e3 and drn7g2:
+
+| Window | No echo term | Echo taps 0-25 ms | Echo taps 0-100 ms |
+|---|---:|---:|---:|
+| Phase 4 (TRN1d + 2.0 s) | 32.7-33.0 dB | 53.8-57.7 dB | 54.2-58.1 dB |
+| Data (TRN1d + 3.55 s) | 33.5-34.5 dB | 40.8-46.1 dB | 41.3-46.5 dB |
+
+The echo peaks 17.4-18.8 ms after the TX tap. 96-100% of its energy lies
+within 25 ms, and it stays there throughout the call. In echo-only blocks
+before training, cross-correlation peaks at 17.5 ms on e2 and 17.7 ms on e3.
+(An unregularised fit put a "far echo" at 58 ms: an artefact, with tap
+values around 1e8.) At 34 dB the half-gap of 36000's 520-unit levels is
+only a few echo rms, which matches about 1 error per 1000.
+
+**The bench's canceller looked in the wrong place.** `apple-native-call` already
+had `near_echo` (`APPLE_BENCH_EC`, opt-in and never used here). Its
+window was the coupler's: `near_echo_init(240, 768, ...)`, 25-105 ms,
+sized for that rig's 118 ms USB round trip. Here it modelled none of the
+echo. Replayed offline on e2, it raised echo-only blocks by 2-13 dB, and in
+data it subtracted an estimate of rms 200 that removed nothing. Live,
+e2 reached 37333 data with 519 B1d bit errors. The window is now
+`APPLE_BENCH_EC_LAG`/`APPLE_BENCH_EC_TAPS`, default 48/480 (5-55 ms). Replaying
+the new window offline gains 6.3-8.5 dB in data (e3 33.7 -> 40.0 dB, drn7g2
+34.5 -> 43.0) and 11.6-12.5 dB in Phase 4.
+
+**Live, alternating arms, -17 dBm0, wrong decisions over 7159 codewords:**
+
+| Rate | Canceller | Calls | Wrong decisions /1000 | Floor (trimmed) |
+|---|---|---|---|---|
+| 37333 | off | e1, e3, f2, f4 | 3.21, 1.96, 1.82, 2.79 | -67 to -68.6 dBFS |
+| 37333 | on, corrected | f1, f3 | 0, 0 | -74.6 dBFS |
+| 37333 | on, old window | e4 / e2 | 0 / 519 B1d bit errors | -73 dBFS (e4) |
+| 38667 | on, corrected | f5, f8 | 0, 0 | -73.7, -73.9 dBFS |
+| 40000 | on, corrected | f6, f9 | 0, 0 | -74.6, -74.3 dBFS |
+| 41333 | on, corrected | f7, f10 | 0, 0 | -74.6, -74.4 dBFS |
+
+Every corrected-canceller call reached data with exact PPP and 3 B1d bit
+errors (the bench's usual floor), 24000 or 21600 up. The level sets
+maximise the minimum gap under v90d's 8.5.2 power limit (16192576):
+
+| drn | bit/s | levels | min gap | Ucodes |
+|---:|---:|---:|---:|---|
+| 9 | 38667 | 15 | 408 | 21,39,50,57,64,68,72,76,80,82,84,86,88,90,92 |
+| 10 | 40000 | 16 | 384 | 20,38,49,55,61,66,69,72,75,78,81,83,85,87,89,91 |
+| 11 | 41333 | 18 | 320 | 18,35,45,52,57,62,66,69,72,75,78,80,82,84,86,88,90,92 |
+
+Above 41333 the u-law grid holds the minimum gap at 256 (42667-45333), then
+192, 160 and 128 (49333). That is the next probe.
+
+**Open: why the raw recording is cleaner with the canceller enabled.** The
+receive tap is written before `near_echo_rx`, yet every call with
+`APPLE_BENCH_EC` set reads a floor of -73 to -74.6 dBFS. Every call without
+it reads -67 to -68.6, even after trimming the error spikes. That holds even
+for e4, whose window missed the echo. The cancellation can't change the tap,
+so enabling it changes something else. Clock fits are identical (-44.2 to
+-44.6 ppm), as are TX level and the CM duplex reading. The canceller's
+worker thread may change USB timing, and with it the Apple's transmit
+artefacts. `APPLE_BENCH_EC_DRY=1` (run the canceller, subtract nothing)
+is built for that A/B.
+
 The bench program, its engine hooks and the soak scripts are in
 `tools/ht802_bench/` (README there).

@@ -43,10 +43,17 @@ Defaults set in `apple-native-call.c` with `setenv(..., 0)`, so an explicit
 value wins:
 
 - `ME_V34_TX_DBM0=-17`: the Apple TX path overloads above it.
-- `APPLE_BENCH_DUPLEX_GUARD=-53`, `APPLE_BENCH_DUPLEX_DB=10`: measures the
+- `APPLE_BENCH_DUPLEX_GUARD=-55`, `APPLE_BENCH_DUPLEX_DB=10`: measures the
   receive band above 3.9 kHz against 1.4-2.2 kHz over our CM +0.5 to +1.5 s.
-  Above -53 dB the Apple TX path is throwing broadband bursts, and the call
+  Above -55 dB the Apple TX path is throwing broadband bursts, and the call
   fails unless our TX drops 10 dB (3, 6 and 8 dB did not save it).
+
+Opt-in: `APPLE_BENCH_EC=1` runs `near_echo` (least squares on echo-only
+blocks) on the device-rate receive samples. Its window is
+`APPLE_BENCH_EC_LAG`/`APPLE_BENCH_EC_TAPS`, default 48/480 (5-55 ms); the
+echo here peaks 17-19 ms after the TX tap. With it, 37333-41333 downstream
+decode clean (see the doc). `APPLE_BENCH_EC_DRY=1` runs the canceller but
+subtracts nothing, for A/Bs.
 
 `txlevel_ab.sh` adds the downstream defaults: `DRN=6` (34667) on the
 max-min-gap Ucode list, data level 5500, slow DTMF, and the shared CP6 wide

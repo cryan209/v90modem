@@ -34,7 +34,7 @@ static int start,mode,dying,fail,active,claimed3,claimed4,changed;
 static volatile sig_atomic_t interrupted;
 static FILE *audio;
 static FILE *tx_tap;
-static near_echo_t *ec;
+static near_echo_t *ec; static int ec_dry; /* APPLE_BENCH_EC_DRY: run the canceller, subtract nothing */
 static double fit_phase, fit_re, fit_im, fit_e;
 static double sw,st,stt,sp,stp,spp,prev;
 static double phase_delta[100];static int last_tone_block;
@@ -191,7 +191,8 @@ static void sit_block(const int16_t *x){
  else{sit_run=0;if(sit_stage>0&&++sit_idle>30){sit_stage=0;sit_idle=0;}}
 }
 static void rx_native(int16_t *b,int count){
-   if(ec)near_echo_rx(ec,b,count);
+   if(ec&&ec_dry){int16_t t[12];memcpy(t,b,2*count);near_echo_rx(ec,t,count);}
+   else if(ec)near_echo_rx(ec,b,count);
    for(int j=0;j<count;j++){
     int16_t wave[8]; double w[8];
     double x=b[j];bench_clock_feed(b[j]);if(mode)dg_feed(x);
@@ -372,7 +373,15 @@ int main(int argc,char **argv){
  dial_slow=getenv("APPLE_BENCH_DTMF_SLOW")!=0;
  if(getenv("APPLE_BENCH_PROBE_HZ"))probe_hz=atof(getenv("APPLE_BENCH_PROBE_HZ"));if(getenv("APPLE_BENCH_PHASE_PROBE"))probe_seg=atof(getenv("APPLE_BENCH_PHASE_PROBE"));
  if(getenv("APPLE_BENCH_EC")){
-  ec=near_echo_init(240,768,4800);
+  /* Window in device samples.  On this bench the whole echo of our transmit
+     lies within 25 ms of the TX tap (peak 17.4-18.8 ms on every call measured,
+     regularised LS fits in Phase 4 and data), so the coupler-era 240 (25 ms
+     onward, for its 118 ms USB round trip) modelled none of it and subtracted
+     only misadjustment.  Default 48/480: 5-55 ms. */
+  ec_dry=getenv("APPLE_BENCH_EC_DRY")&&atoi(getenv("APPLE_BENCH_EC_DRY"))>0;
+  int ec_lag=getenv("APPLE_BENCH_EC_LAG")?atoi(getenv("APPLE_BENCH_EC_LAG")):48;
+  int ec_taps=getenv("APPLE_BENCH_EC_TAPS")?atoi(getenv("APPLE_BENCH_EC_TAPS")):480;
+  ec=near_echo_init(ec_lag,ec_taps,4800);
   if(!ec||near_echo_set_threaded(ec,1)<0)goto done;
  }
  me_set_verbose(1);me_init();engine=1;me_set_law(ME_LAW_ULAW);me_set_analogue_network_access(true);
