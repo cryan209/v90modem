@@ -75,6 +75,12 @@
  * --loop-noise-to-call X / --loop-noise-to-answer X to one direction only, as
  * the lab's Terminals line does for a single analogue loop.
  *
+ * --loop-echo-db X returns each end's own transmit signal to its receiver,
+ * using the three-tap hybrid from v34_duplex_test. X is nominal return loss.
+ * --loop-echo-to-call X and --loop-echo-to-answer X set one path at a time.
+ * --loop-echo-delay N sets the bulk delay in 8 kHz samples (default 144).
+ * Echo is summed before G.711 encoding. The control passes raw codewords.
+ *
  * --hold-seconds N keeps the call in data mode N seconds longer after the
  * payload, before any --X-after command. --after-hold-seconds N pumps the
  * line after those commands so an exchange started by ATH can finish.
@@ -205,6 +211,33 @@ static int fdm_open(int alaw, int slot, int fs, int taps, int bank_slots,
 static double g_loop_noise_rms[2];   /* [k]: noise into side k */
 static uint32_t g_loop_state[2] = { 1234u ^ 0x1b873593u, 1234u ^ 0x5bd1e995u };
 
+#define LOOP_ECHO_HISTORY 8192
+static const double loop_echo_taps[] = {0.80, -0.45, 0.25};
+static int g_loop_echo_delay = 144;
+static struct {
+    double gain;
+    int16_t tx[LOOP_ECHO_HISTORY];
+    uint32_t pos;
+    double tx_power;
+    double echo_power;
+    unsigned clipped;
+} g_loop_echo[2];
+
+static double loop_echo_sample(int k, int16_t tx)
+{
+    uint32_t pos = g_loop_echo[k].pos++;
+    double echo = 0.0;
+
+    g_loop_echo[k].tx[pos & (LOOP_ECHO_HISTORY - 1)] = tx;
+    for (size_t tap = 0; tap < sizeof(loop_echo_taps)/sizeof(loop_echo_taps[0]); tap++)
+        echo += loop_echo_taps[tap] * g_loop_echo[k].tx[
+            (pos - (uint32_t)g_loop_echo_delay - (uint32_t)tap) & (LOOP_ECHO_HISTORY - 1)];
+    echo *= g_loop_echo[k].gain;
+    g_loop_echo[k].tx_power += (double)tx * tx;
+    g_loop_echo[k].echo_power += echo * echo;
+    return echo;
+}
+
 static double loop_gaussian(int k)
 {
     double sum = 0.0;
@@ -216,18 +249,26 @@ static double loop_gaussian(int k)
     return sum;
 }
 
-static size_t bearer(int k, const uint8_t *from, uint8_t *to)
+static size_t bearer(int k, const uint8_t *from, const uint8_t *local_tx, uint8_t *to)
 {
     fdm_dir_t *d;
     float x[2*FRAME + 4];
     int nw, n;
 
-    if (!g_fdm.on && g_loop_noise_rms[k] > 0.0) {
+    if (!g_fdm.on && (g_loop_noise_rms[k] > 0.0 || g_loop_echo[k].gain > 0.0)) {
         for (int i = 0; i < FRAME; i++) {
-            double v = (g_fdm.alaw ? alaw_to_linear(from[i]) : ulaw_to_linear(from[i]))
-                     + g_loop_noise_rms[k]*loop_gaussian(k);
-            int16_t q = (int16_t) (v > 32767.0 ? 32767 : v < -32768.0 ? -32768 : lrint(v));
+            double v = g_fdm.alaw ? alaw_to_linear(from[i]) : ulaw_to_linear(from[i]);
 
+            if (g_loop_noise_rms[k] > 0.0)
+                v += g_loop_noise_rms[k]*loop_gaussian(k);
+            if (g_loop_echo[k].gain > 0.0) {
+                int16_t tx = g_fdm.alaw ? alaw_to_linear(local_tx[i]) : ulaw_to_linear(local_tx[i]);
+
+                v += loop_echo_sample(k, tx);
+                if (v > 32767.0 || v < -32768.0)
+                    g_loop_echo[k].clipped++;
+            }
+            int16_t q = (int16_t)(v > 32767.0 ? 32767 : v < -32768.0 ? -32768 : lrint(v));
             to[i] = g_fdm.alaw ? linear_to_alaw(q) : linear_to_ulaw(q);
         }
         return FRAME;
@@ -385,11 +426,11 @@ static const uint8_t *delay_line(int k, const uint8_t *from)
 
 /* One frame of the line for side k: send it what the other side transmitted,
    read back what it transmits next. */
-static int exchange(side_t *side, int k, const uint8_t *from, uint8_t *next)
+static int exchange(side_t *side, int k, uint8_t tx[2][2*FRAME], uint8_t *next)
 {
     uint8_t header[2] = { FRAME & 0xFF, FRAME >> 8 };
     uint8_t rx[3*FRAME*sizeof(int16_t)];
-    size_t len = bearer(k, delay_line(k, from), rx);
+    size_t len = bearer(k, delay_line(k, tx[1 - k]), tx[k], rx);
     size_t back = side[k].linear ? FRAME*sizeof(int16_t) : FRAME;
 
     return write_full(side[k].to_fd, header, 2) || write_full(side[k].to_fd, rx, len)
@@ -512,7 +553,7 @@ static void pump_frames(side_t *side, uint8_t tx[2][2*FRAME], int n, int tag)
         uint8_t next[2][2*FRAME];
 
         for (int k = 0; k < 2; k++) {
-            if (exchange(side, k, tx[1 - k], next[k]))
+            if (exchange(side, k, tx, next[k]))
                 return;
         }
         memcpy(tx, next, sizeof(next));
@@ -639,6 +680,37 @@ int main(int argc, char **argv)
             i++;
         } else if (!strcmp(argv[i], "--payload-first")) {
             payload_first = 1;
+        } else if ((!strcmp(argv[i], "--loop-echo-db")
+                    || !strcmp(argv[i], "--loop-echo-to-call")
+                    || !strcmp(argv[i], "--loop-echo-to-answer")) && i + 1 < argc) {
+            char *end;
+            const char *option = argv[i];
+            const char *arg = argv[++i];
+            double loss = strtod(arg, &end);
+            double tap_power = 0.0;
+
+            if (end == arg || *end || !isfinite(loss) || loss < 0.0 || loss > 100.0) {
+                fprintf(stderr, "%s must be 0..100 dB\n", option);
+                return 2;
+            }
+            for (size_t tap = 0; tap < sizeof(loop_echo_taps)/sizeof(loop_echo_taps[0]); tap++)
+                tap_power += loop_echo_taps[tap] * loop_echo_taps[tap];
+            double gain = pow(10.0, -loss/20.0)/sqrt(tap_power);
+            if (strcmp(option, "--loop-echo-to-answer"))
+                g_loop_echo[0].gain = gain;
+            if (strcmp(option, "--loop-echo-to-call"))
+                g_loop_echo[1].gain = gain;
+        } else if (!strcmp(argv[i], "--loop-echo-delay") && i + 1 < argc) {
+            char *end;
+            const char *arg = argv[++i];
+            long delay = strtol(arg, &end, 10);
+            int max_delay = LOOP_ECHO_HISTORY - (int)(sizeof(loop_echo_taps)/sizeof(loop_echo_taps[0]));
+
+            if (end == arg || *end || delay < 0 || delay > max_delay) {
+                fprintf(stderr, "--loop-echo-delay must be 0..%d samples\n", max_delay);
+                return 2;
+            }
+            g_loop_echo_delay = (int)delay;
         } else if (!strcmp(argv[i], "--gap-ms") && i + 1 < argc) {
             gap_ms = atof(argv[++i]);
         } else if (!strcmp(argv[i], "--gap-to-call")) {
@@ -730,6 +802,8 @@ int main(int argc, char **argv)
                     "[--both-env K=V] [--call-env K=V] [--answer-env K=V]\n"
                     "       [--both-at CMD] [--call-at CMD] [--answer-at CMD]\n"
                     "       [--both-after CMD] [--call-after CMD] [--answer-after CMD] [--fax-hdlc]\n"
+                    "       [--loop-echo-db DB | --loop-echo-to-call DB | --loop-echo-to-answer DB]\n"
+                    "       [--loop-echo-delay SAMPLES]\n"
                     "       [--fdm-slot K [--fdm-rate HZ] [--fdm-taps P] [--fdm-bank-slots N]\n"
                     "        [--fdm-level-dbfs L] [--fdm-tap PATH] [--fdm-call-linear]]\n", argv[0]);
             return 2;
@@ -738,6 +812,10 @@ int main(int argc, char **argv)
 
     if (gap_ms > 0.0 && fdm_slot >= 0) {
         fprintf(stderr, "--gap-ms needs a byte-exact bearer, not --fdm-slot\n");
+        return 2;
+    }
+    if ((g_loop_echo[0].gain > 0.0 || g_loop_echo[1].gain > 0.0) && fdm_slot >= 0) {
+        fprintf(stderr, "Loop echo needs the direct G.711 bearer\n");
         return 2;
     }
     if ((g_delay_frames[0] || g_delay_frames[1]) && fdm_slot >= 0) {
@@ -864,7 +942,7 @@ int main(int argc, char **argv)
                     tx[gap_tx][n] = alaw ? 0xD5 : 0xFF;
         }
         for (int k = 0; k < 2; k++) {
-            if (exchange(side, k, tx[1 - k], next[k])) {
+            if (exchange(side, k, tx, next[k])) {
                 fprintf(stderr, "%s side stopped at frame %d\n", side[k].name, f);
                 failed = 1;
                 break;
@@ -999,6 +1077,16 @@ int main(int argc, char **argv)
     printf("engine pair (%s):", alaw ? "A-law" : "u-law");
     for (int i = 1; i < argc; i++)
         printf(" %s", argv[i]);
+    if (g_loop_echo[0].gain > 0.0 || g_loop_echo[1].gain > 0.0) {
+        printf("\n  hybrid echo: %d samples (%.2f ms) bulk delay", g_loop_echo_delay,
+               g_loop_echo_delay/8.0);
+        for (int k = 0; k < 2; k++) {
+            if (g_loop_echo[k].echo_power > 0.0)
+                printf("\n  %s  measured return loss %.2f dB before codec, %u clipped samples",
+                       side[k].name, 10.0*log10(g_loop_echo[k].tx_power/g_loop_echo[k].echo_power),
+                       g_loop_echo[k].clipped);
+        }
+    }
     printf("\n  %s\n", no_connect ? "fixed modes that must not meet"
                    : expect_hangup ? (done_frame >= 0 ? (gap_start >= 0 ? "call ended after the gap" : "call ended without payload") : "call did NOT end")
                                    : (done_frame >= 0 ? "payload exchanged" : "payload NOT exchanged"));

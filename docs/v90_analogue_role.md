@@ -1817,3 +1817,56 @@ the 31200 bit/s upstream and both V.90 retrains. With default LAPM frames
 that build delivered all 64 lines each way by 61.94 s in µ-law and
 62.06 s in A-law. The default rate policy still selects 12000 bit/s on
 this loop.
+
+### Hybrid echo at both ends
+
+The whole-engine pair now models hybrid echo. Each receive path gets
+its own transmitter through independent delay history and the three-tap
+hybrid from `v34_duplex_test`, summed with the wanted signal before G.711
+encoding. The bulk delays were 144 samples (18 ms, within the HT802 bench's
+measured range) and 2136 samples (267 ms, the VG224 rig's measured return).
+The return losses below are nominal. The harness prints the actual power
+ratio before encoding and counts clipping in each direction.
+
+Each DTE sent a distinct 6528-octet binary payload on its own CONNECT. The
+test required it to be the first payload at the other DTE. Both clean
+controls passed at 56000 downstream / 31200 upstream in V.90. There was no
+added noise in any arm. Rates in the table are downstream/upstream in bit/s.
+
+| Echo arm | µ-law | A-law |
+|---|---|---|
+| 18 ms, 30 dB into the digital answerer only | V.90 56000/28800, exact | V.90 56000/31200, exact |
+| 18 ms, 30 dB into the analogue caller only | No CONNECT in 95 s. V.22bis 2400 at 123.4 s on the extended run. | V.34 21600/21600, exact |
+| 18 ms, 30 dB at both ends | V.34 24000/28800, exact | V.34 24000/28800, exact |
+| 18 ms, 20 dB at both ends | V.34 16800/28800, exact | V.34 16800/28800, exact |
+| 18 ms, 10 dB at both ends | V.34 7200/28800, exact | V.22bis 2400, exact |
+| 267 ms, 30 dB at both ends | No CONNECT in 145 s | V.90 32000/28800, dropped before both transfers completed |
+| 267 ms, 20 dB at both ends | V.34 16800/28800, exact by 103.5 s on the extended run | V.34 16800/28800, exact |
+| 267 ms, 10 dB at both ends | V.34 7200/28800, exact | V.34 7200/28800, exact |
+
+Both 18 ms / 30 dB rows repeated at the same rates and CONNECT times.
+Measured return loss was 30.65–30.87 dB, with zero clipped samples. In the
+answerer-only arm the digital canceller found the same 144-sample delay in
+both laws and reduced the echo-only RMS from 123 to 2 in µ-law and 122 to 8
+in A-law. The caller-only split puts the main V.90 failure on the analogue
+receive path in this setup. In the bilateral 30 dB arms the analogue modem
+repeatedly reached MP/Ed with zero validated B1d frames, waited out V.90
+§9.4.2, and retrained per §9.5.2.1. Equal injected return loss therefore
+degraded the two directions by different amounts.
+
+Results varied with the individual training and data attempts. At 18 ms /
+40 dB µ-law carried the full payload in V.90 at 30666/28800 while A-law
+fell back to V.34. At 267 ms / 40 dB µ-law reached V.90 at 40000/28800 and
+took 58.18 s to deliver the downstream payload after CONNECT, against
+3.16 s upstream. At 18 ms / 50 dB both calls reached V.90 LAPM. The µ-law
+downstream transfer remained incomplete at 145 s and the A-law call dropped.
+These are modeled whole-engine measurements.
+
+Run the bilateral 18 ms / 30 dB µ-law test with the command below.
+
+```sh
+./engine_pair_test --loop-echo-db 30 --loop-echo-delay 144 \
+  --both-env ME_MODE=v90 --call-env ME_V90_ROLE=analogue --both-at ATS2=255 \
+  --expect V34 --both-log 'V.42 LAPM connected' --seconds 95 --hold-seconds 6 \
+  --payload-random-bytes 6528 --payload-on-connect --payload-first
+```
