@@ -4924,5 +4924,30 @@ The fix to try is in the bench, not the engine: when USB IN starts silent,
 reset and reopen the device (or abandon the attempt) instead of dialling
 on the re-armed session.
 
+**Reset instead of re-arm: soak k, 24 of 30 to PPP.** `apple-native-call`
+no longer re-arms a session whose USB IN starts silent. It exits with
+status 4 before going off hook, and `txlevel_ab.sh` sends
+`USBDEVFS_RESET` (`usbreset.py`) and runs it again, up to 4 times.
+(`APPLE_BENCH_REARM=1` restores the old re-arm.) One reset was always
+enough: IN came up live with no bad USB packets.
+
+| Soak (30 calls each) | PPP | No data | Misdial ("busy") |
+|---|---:|---:|---:|
+| j: in-place re-arm | 16 | 4 | 10 |
+| k: reset and rerun | 24 | 5 | 1 |
+
+In soak k, 14 calls needed a reset; 11 of them reached PPP, against 11 of
+49 re-armed sessions before. The 16 that started live reached PPP 13 times.
+There was 1 misdial (k-19, on a session that started live), against 28 on
+re-armed sessions.
+
+The reset does not clear the transmit bursts. Four soak-k calls read
+-42.2 to -43.3 dB in CM: k-1, k-11 and k-23 after a reset, and k-28 on a
+session that started live. The guard cut all four by 10 dB and all four
+were lost (Ja deadline, or V.8 with no JM). Counting every 10 dB cut so
+far, it saved 3 of 9. A bursting session is therefore still about 1 call
+in 8 and is mostly lost. Since the guard knows by CM +1.5 s, hanging up,
+resetting and redialling may serve better than cutting TX and carrying on.
+
 The bench program, its engine hooks and the soak scripts are in
 `tools/ht802_bench/` (README there).

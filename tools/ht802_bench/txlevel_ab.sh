@@ -19,7 +19,18 @@ if [ -z "${APPLE_BENCH_DATA_UCODES+set}" ]; then
   esac
 fi
 export APPLE_BENCH_DATA_UCODES
-timeout -k 7s 65s env APPLE_BENCH_CLOCK=1 APPLE_BENCH_CP6=1 APPLE_BENCH_CP6_WIDE=1 APPLE_BENCH_DATA_DRN=$DRN APPLE_BENCH_DATA_LEVEL=5500 APPLE_BENCH_DTMF_SLOW=1 ME_V42_T400_MS=3000 ME_V90_ANALOGUE_JA_SD_BAR_MS=3000 ME_DATA_COMPRESSION=none V42_FRAME_LOG=2 $extra V90A_RX_CODEWORD_DUMP=$n.cw DS_RX_BIT_DUMP=$n.bits APPLE_BENCH_TX_TAP=$n.tx.s16 ./apple-native-call v90 $n.rx.s16 > $n.log 2>&1
+# Exit 4 = the Apple's USB IN started silent; reset the device and run again
+# (a re-armed session's TX is unreliable).  Each attempt's log is kept.
+: > $n.log
+for try in 1 2 3 4; do
+  timeout -k 7s 65s env APPLE_BENCH_CLOCK=1 APPLE_BENCH_CP6=1 APPLE_BENCH_CP6_WIDE=1 APPLE_BENCH_DATA_DRN=$DRN APPLE_BENCH_DATA_LEVEL=5500 APPLE_BENCH_DTMF_SLOW=1 ME_V42_T400_MS=3000 ME_V90_ANALOGUE_JA_SD_BAR_MS=3000 ME_DATA_COMPRESSION=none V42_FRAME_LOG=2 $extra V90A_RX_CODEWORD_DUMP=$n.cw DS_RX_BIT_DUMP=$n.bits APPLE_BENCH_TX_TAP=$n.tx.s16 ./apple-native-call v90 $n.rx.s16 >> $n.log 2>&1
+  rc=$?
+  [ $rc -ne 4 ] && break
+  echo "[BENCH] attempt $try: USB IN silent at start; resetting the device" >> $n.log
+  python3 "$(dirname "$0")/usbreset.py" >> $n.log 2>&1 || python3 ./usbreset.py >> $n.log 2>&1
+  sleep 3
+done
+(exit $rc)
 echo exit=$?
 grep -a -o "startup complete after B1d.*" $n.log | tail -1
 grep -a -o "B1d [0-9]*/48 frames with [0-9]* bit errors" $n.log | tail -1

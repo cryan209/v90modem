@@ -354,8 +354,14 @@ int main(int argc,char **argv){
  /* After a call, the Apple often streams only zero-length IN packets for the
     whole of the next audio session; closing that session and opening another
     restores it (2026-12-09: dead for all of a 10 s session, then live 7 ms into
-    the next).  So re-arm the alternate settings in place, up to 3 times. */
+    the next).  But a session re-armed that way reaches PPP 11 times in 49
+    against 81 in 90 for one live from the start: its TX corrupts DTMF and
+    throws broadband bursts.  So by default exit with status 4 before going
+    off hook, and let the caller (txlevel_ab.sh) reset the device and run again.
+    APPLE_BENCH_REARM=1 keeps the in-place re-arm, up to 3 times. */
+ int rearm=getenv("APPLE_BENCH_REARM")&&atoi(getenv("APPLE_BENCH_REARM"))>0;
  for(int arm=0;arm<4;arm++){
+  if(arm&&!rearm){fprintf(stderr,"USB input silent at start; no call placed (exit 4: reset the device and retry)\n");result=4;goto done;}
   if(arm){
    fprintf(stderr,"USB input silent; re-arming audio interfaces (attempt %d)\n",arm);
    dying=1;
