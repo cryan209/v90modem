@@ -115,8 +115,9 @@ typedef struct {
     bool demote_to_mnp;            /* demote_pending's target: MNP, not V.14 */
     int mnp_framing_mode;          /* offered in LR; 0 = 3 */
     /* V.42 Appendix I.3 b): characters a non-error-correcting peer sent
-     * during the failed detection phase, forwarded on fallback. */
-    uint8_t detect_rx[2048];
+     * during the failed detection phase, forwarded on fallback. Size this
+     * for the longer V.90 answerer wait, up to the engine's DTE RX queue. */
+    uint8_t detect_rx[65535];
     int detect_rx_len;
     uint64_t detect_rx_dropped;
 

@@ -1109,6 +1109,11 @@ static void data_stack_prepare(int bit_rate)
 static v90_state_t *g_v90;   /* defined below; the digital role's V.90 state */
 static bool g_data_rx_first_bit_seen;
 static bool g_data_t400_deferred;
+static uint64_t g_data_t400_hold_until_samples;
+/* The received audio clock after G.711 routing, before datapump routing. */
+static uint64_t g_rx_audio_samples;
+static bool g_v90_answer_confirm_lapm;
+static uint64_t v90_peer_phase4_deadline_locked(void);
 /* Bound on the deferral: an upstream that never delivers a bit must still let
    detection conclude. */
 #define ME_V42_T400_DEFER_MS 10000
@@ -1161,6 +1166,7 @@ static int data_stack_start_online_ex(int bit_rate, bool calling_party, bool red
 
     g_data_rx_first_bit_seen = false;
     g_data_t400_deferred = false;
+    g_data_t400_hold_until_samples = 0;
     ds_release(&g_data_stack);
     /* Whatever the training-time placeholder framing (data_stack_prepare)
        assembled from the line is not data.  It used to vanish because every
@@ -1287,16 +1293,35 @@ static int data_stack_start_online_ex(int bit_rate, bool calling_party, bool red
                 data_stack_push_dte_byte, NULL);
         ds_set_v14_rates(&g_data_stack, bit_rate, bit_rate);
     }
-    /* V.90 digital: our downstream enters data mode ~0.9 s before the upstream
-       receiver has found B1 and can deliver a bit, so V.42 7.2.1.3's T400 is
-       held until that first bit (bounded) rather than run off our transmit. */
+    /* V.42 §7.2.1.3 starts answerer T400 at physical connection. In V.90,
+       receiving B1 (§9.4.1.6) does not prove the caller received B1d
+       (§9.4.2.6). Its B1 and subsequent marks can arrive while it is still
+       waiting for B1d. Keep listening for ODP/LAPM/MNP, but defer the timeout
+       verdict until the caller has had its §9.4.2 window to finish or retrain.
+       V.250 §§5.7.1, 6.5.1: only established LAPM/MNP or a completed fallback
+       may move the DTE online. */
     if (result == 0 && g_data_framing == DS_FRAMING_V42 && g_data_stack.v42
         && g_mod == ME_MOD_V90 && g_v90 != NULL) {
-        ds_v42_restart_t400(&g_data_stack, ME_V42_T400_DEFER_MS);
+        int backstop_ms = ME_V42_T400_DEFER_MS;
+
+        if (!calling_party && !g_v92_active) {
+            g_v90_answer_confirm_lapm = true;
+            if (detect) {
+                g_data_t400_hold_until_samples = v90_peer_phase4_deadline_locked();
+                if (g_data_t400_hold_until_samples > g_rx_audio_samples)
+                    backstop_ms += (int)((g_data_t400_hold_until_samples
+                                         - g_rx_audio_samples + 7)/8);
+            }
+        }
+        ds_v42_restart_t400(&g_data_stack, backstop_ms);
         g_data_t400_deferred = true;
     }
     if (result == 0 && g_data_stack.v42 && v34_test_bad_first_b1())
         ds_v42_restart_t400(&g_data_stack, 350);
+    /* Keep peer confirmation when a V.90 retrain chooses V.34 in INFO1a
+       (§9.2.1.1.8). The answering DTE is still on the same call. */
+    if (result == 0 && g_data_stack.v42 && g_v90_answer_confirm_lapm)
+        v42_require_peer_confirmation(g_data_stack.v42);
     return result;
 }
 
@@ -5145,10 +5170,6 @@ static uint64_t       g_g711_rx_octets = 0;
 static uint64_t       g_v34_rx_samples = 0;
 /* One-shot: see the arm-phase log in me_rx_audio(). */
 static bool           g_v90_t3_arm_logged = false;
-/* Samples that reached me_rx_audio(), between the two above: it separates
- * "me_rx_g711() did not pass them on" from "the state machine routed them
- * somewhere other than the V.34 receiver". */
-static uint64_t       g_rx_audio_samples = 0;
 static bool           g_v90_dil_capture_start_logged = false;
 /*
  * V.8-era receive history, for §9.2.1.1's INFO0a on a call we ORIGINATE.
@@ -9066,6 +9087,21 @@ static int me_v90_b1_deadline_ms(void)
     if (cached == -2)
         cached = parse_env_int("ME_V90_B1_DEADLINE_MS", 15000);
     return cached;
+}
+
+/* V.90 §9.4.2 gives the analogue modem 15 s plus five round trips
+ * from sending INFO1a. Use our receipt of INFO1a as the origin, so the
+ * deadline includes time for its retrain to reach us. */
+static uint64_t v90_peer_phase4_deadline_locked(void)
+{
+    int rtd;
+
+    if (!g_v90_b1_wait_from_samples || g_v92_active)
+        return 0;
+    rtd = v34_get_round_trip_delay_samples(g_v34);
+    if (rtd <= 0)
+        rtd = 8000;  /* Same margin as the local §9.4.1 B1 deadline. */
+    return g_v90_b1_wait_from_samples + 15000u*8 + 5u*(uint64_t)rtd;
 }
 
 /* True once §9.4.1's deadline has passed with no B1; it then disarms itself,
@@ -13323,17 +13359,25 @@ static int me_span_flow_level(void)
     return level;
 }
 
-/* V.42 7.2.1.3: a deferred answerer T400 starts on the first received data bit. */
+static void me_data_start_deferred_t400(void)
+{
+    if (!g_data_t400_deferred || !g_data_rx_first_bit_seen
+        || g_rx_audio_samples < g_data_t400_hold_until_samples)
+        return;
+    g_data_t400_deferred = false;
+    if (g_v42_detecting) {
+        /* V.42 §7.2.1.3: count the configured T400 on received data bits. */
+        ds_v42_restart_t400(&g_data_stack, ds_v42_t400_ms());
+        trace_phase("data RX ready; V.42 T400 started");
+    }
+}
+
 static void me_data_rx_first_bit(void)
 {
-    if (!g_data_rx_first_bit_seen) {
-        g_data_rx_first_bit_seen = true;
-        if (g_data_t400_deferred) {
-            /* 0 = the configured/default T400, counted from here. */
-            ds_v42_restart_t400(&g_data_stack, ds_v42_t400_ms());
-            trace_phase("data RX first bit; V.42 T400 started");
-        }
-    }
+    if (g_data_rx_first_bit_seen)
+        return;
+    g_data_rx_first_bit_seen = true;
+    me_data_start_deferred_t400();
 }
 
 /* x2 runs without error control (CONNECT .../NONE), so a receiver that has
@@ -13416,6 +13460,8 @@ static const char *me_connect_carrier_wait_reason(void)
 
 static void me_v90_report_deferred_connect(void)
 {
+    if (g_data_t400_hold_until_samples && g_state == ME_DATA)
+        me_data_start_deferred_t400();
     if (g_mod == ME_MOD_V90 && g_v90 && !me_v90_analogue_role()
         && !g_v92_active && g_state == ME_DATA
         && !g_data_connect_reported && !g_data_link_failed
@@ -17579,6 +17625,7 @@ void me_on_sip_connected(void)
     g_mh_hold_until_ms = 0;
     g_data_link_failed = false;
     g_data_connect_reported = false;
+    g_v90_answer_confirm_lapm = false;
 
     g_fax_legacy = false;
     /* Outgoing dial = caller role; incoming auto-answer = answerer role. */

@@ -1754,9 +1754,36 @@ Still open, all found on the noisy runs:
   "V.42 LAPM connected" on both sides (µ-law at 70.7 s, A-law at 67.8 s), and
   the caller's payload arrives intact.
 
-  **Still open on this call:** the digital side reported CONNECT and sent the
-  answering DTE's text in V.14 at 17 s and 33 s, while we were not in data.
-  That text (52 of 64 lines here) is lost, and its DTE received V.14-decoded
-  line noise in the same window. Only the text written after LAPM connected
-  arrives. The cause is CONNECT plus a V.14 fallback before the peer was ever
-  in data, not the retrain.
+  **Fixed 10 December: early CONNECT and DTE traffic on the 10 dB call.**
+  The two V.90 directions enter data independently. The analogue modem
+  sends B1 and can transmit marks while waiting for B1d (V.90 §§9.4.1.6,
+  9.4.2.5–6). The digital modem therefore had valid upstream carrier, but
+  T400 started at the first upstream bit, expired against marks and handed
+  the DTE buffered V.14. A run sending immediately on each CONNECT reproduced
+  the 16.66 s answer-side CONNECT, 415 junk octets before the caller's text
+  at the answer DTE, and none of the answer's 12 lines at the caller.
+
+  The digital answerer now listens for ODP, LAPM or MNP as soon as the bits
+  arrive. It defers the V.42 §7.2.1.3 timeout verdict through the caller's
+  §9.4.2 Phase 4 deadline, then counts the configured T400 on received bits.
+  A retrain during detection restarts the probe. LAPM established before a
+  retrain stays up. A genuine non-error-correcting caller still gets buffered
+  V.14 via +ES (V.250 §6.5.1). Appendix I.3 b) buffering keeps the caller's
+  early text until CONNECT. The answerer also polls immediately after UA and
+  waits for the peer's numbered LAPM traffic before giving the DTE CONNECT.
+  On the noisy A-law run, the caller repeated SABME after losing UA and
+  reset the answerer's outstanding frames (V.42 §8.3.2.1 note 3).
+
+  Whole-engine loop, DTE payload sent on each side's own CONNECT:
+
+  | Case | Caller / answerer CONNECT | DTE result |
+  |---|---|---|
+  | 10 dB µ-law, default LAPM | 60.92 / 60.96 s | V.34 LAPM after retrains. One-line probe exact both ways. In the 64-line run, 64 upstream and 22 complete lines of the exact downstream prefix by 100 s. |
+  | 10 dB A-law, default LAPM | 71.56 / 71.60 s | V.34 LAPM after retrains. One-line probe exact both ways. In the 64-line run, 64 upstream and 3 complete lines of the exact downstream prefix by 100 s. |
+  | 10 dB µ-law, `AT+EFRAM=16,16` on both ends | 52.68 / 52.74 s | 64 of 64 lines exact in each direction by 111.60 s. |
+  | Clean µ-law with LAPM | 16.78 / 16.82 s | 64 of 64 lines exact each way. |
+  | Clean µ-law, caller configured for V.14 | 15.22 / 29.88 s | 6528 octets exact each way, including the caller's text sent before the answerer reported CONNECT. |
+
+  Neither 10 dB default run exposed V.14 or put junk ahead of the LAPM
+  payload. The long downstream transfers still incurred LAPM retransmissions
+  after CONNECT. Hardware interop was not measured for this change.

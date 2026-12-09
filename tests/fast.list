@@ -827,6 +827,16 @@ PAIR_RETRAIN=answer ME_DATA_FRAMING=lapm ./v32bis_engine_pair_test alaw v8
 # pass, so Phase 4 never decoded and the call fell to V.22bis at 69 s
 # (docs/v90_analogue_role.md, "The DIL started inside Jd on a noisy loop").
 ./engine_pair_test --expect V90 --call-env ME_V90_ROLE=analogue --loop-noise-to-call 25 --seconds 90 --call-expect "CONNECT 31200" --call-nolog "Phase 4 failure/deadline" --call-nolog "none at a 3-sigma"
+# V.90 9.4.2 / V.42 7.2.1: the digital answerer hears B1 on both attempts
+# while the caller still waits for B1d. Both PTYs send on their own CONNECT.
+# Use a short payload so the noisy V.34 downstream can carry it in one I frame.
+./engine_pair_test --expect V34 --call-env ME_V90_ROLE=analogue --loop-noise-to-call 10 --seconds 100 --payload-lines 1 --payload-on-connect --payload-first --call-log "retrain attempt=2" --both-log "V.42 LAPM connected" --answer-nolog "no error-control peer"
+./engine_pair_test --alaw --expect V34 --call-env ME_V90_ROLE=analogue --loop-noise-to-call 10 --seconds 100 --payload-lines 1 --payload-on-connect --payload-first --call-log "retrain attempt=2" --both-log "V.42 LAPM connected" --answer-nolog "no error-control peer"
+# Shorter I frames on the same µ-law channel also carry the full 64-line burst.
+./engine_pair_test --expect V34 --call-env ME_V90_ROLE=analogue --loop-noise-to-call 10 --seconds 130 --both-at AT+EFRAM=16,16 --payload-printable "line " --payload-reps 64 --payload-on-connect --payload-first --call-log "retrain attempt=2" --both-log "V.42 LAPM connected" --answer-nolog "no error-control peer"
+# Appendix I.3 b): a non-EC caller can send during the extended answerer
+# detection window. Preserve all 6528 octets and release them after CONNECT.
+./engine_pair_test --expect V90 --call-env ME_V90_ROLE=analogue --call-env ME_DATA_FRAMING=v14 --seconds 45 --payload-on-connect --payload-first --payload-printable "line " --payload-reps 64 --answer-log "continuing in buffered V.14 mode"
 # V.90 9.2.2.1.9: our analogue caller chooses V.34 in INFO1a (Table 11) and
 # runs V.34 Phase 3/4 as the answer modem (V.34 11.3.1.2); the digital side
 # follows as the call modem (9.2.1.1.8).  The third row retrains from V.34
@@ -845,12 +855,9 @@ PAIR_RETRAIN=answer ME_DATA_FRAMING=lapm ./v32bis_engine_pair_test alaw v8
 # renegotiation's B1d must come out clean.
 ./engine_pair_test --expect V90 --call-env ME_V90_ROLE=analogue --answer-env ME_V90_RENEG_AFTER_MS=6000 --loop-noise-db 50 --hold-seconds 20 --call-log "9.6.2 CP redesign: codec-flip sigma" --answer-log "Rate renegotiation 1: downstream data mode resumed after B1d" --call-nolog "retrain 1"
 # §9.6 must carry the new downstream rate to LAPM/CONNECT/+MRR: start at drn 8
-# so the redesign has a faster rate to move to.  The target is Phase 3's
-# 8.5.2 DIL plan, which sits on the same knife edge: 7d5446ad (all occupied
-# V.34 L2 tones graded) moved this call's INFO1 by 20 ms and the plan from
-# drn 11 (41333) to drn 12 (42666, flip sigma 7.98, 0 points thinned, B1d
-# 48/48 with 0 bit errors).  The rate is not the point; carrying it is.
-./engine_pair_test --expect V90 --call-env ME_V90_ROLE=analogue --call-env ME_V90_ANALOGUE_STARTUP_DRN=8 --answer-env ME_V90_RENEG_AFTER_MS=6000 --answer-env V42_STATS=2 --loop-noise-db 50 --hold-seconds 20 --answer-log "9.6 rate renegotiation 1: downstream 37333 -> 42666" --answer-log "V42STAT] answerer rate=42666" --call-nolog "retrain 1"
+# so the redesign has a faster rate to move to. With the LAPM startup poll,
+# the noise measurement for the redesign selects drn 11 (41333, sigma 8.01).
+./engine_pair_test --expect V90 --call-env ME_V90_ROLE=analogue --call-env ME_V90_ANALOGUE_STARTUP_DRN=8 --answer-env ME_V90_RENEG_AFTER_MS=6000 --answer-env V42_STATS=2 --loop-noise-db 50 --hold-seconds 20 --answer-log "9.6 rate renegotiation 1: downstream 37333 -> 41333" --answer-log "V42STAT] answerer rate=41333" --call-nolog "retrain 1"
 ./engine_pair_test --alaw --expect V90 --call-env ME_V90_ROLE=analogue --answer-env ME_V90_RENEG_AFTER_MS=6000 --loop-noise-db 50 --hold-seconds 20 --call-log "9.6.2 CP redesign: codec-flip sigma" --answer-log "Rate renegotiation 1: downstream data mode resumed after B1d" --call-nolog "retrain 1"
 sh -c './engine_pair_test --both-env ME_V90_UPSTREAM_3429=0 --expect V90 --call-env ME_V90_ROLE=analogue --call-env V90A_CP_DUMP="$TMPDIR/cp.bin" --seconds 30 > /dev/null; test -s "$TMPDIR/cp.bin" && ./engine_pair_test --both-env ME_V90_UPSTREAM_3429=0 --expect V90 --call-env ME_V90_ROLE=analogue --answer-env ME_V90_RENEG_AFTER_MS=6000 --call-env V90A_CP_LOAD="$TMPDIR/cp.bin" --loop-noise-db 50 --hold-seconds 20 --call-log "drn 22 -> 1" --call-log "B1d 48/48 frames with 0 bit errors" --answer-log "Rate renegotiation 1: downstream data mode resumed after B1d" --call-nolog "retrain 1"'
 # V.90 §9.6.2.1: the analogue role initiates.  The digital modem's Rd is its

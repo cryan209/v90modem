@@ -161,6 +161,9 @@ SPAN_DECLARE(int) v42_get_negotiated_parameters(const v42_state_t *s,
 
 SPAN_DECLARE(void) v42_set_status_callback(v42_state_t *s, span_modem_status_func_t callback, void *user_data);
 
+/*! Wait for numbered traffic before reporting a received SABME as connected. */
+SPAN_DECLARE(void) v42_require_peer_confirmation(v42_state_t *s);
+
 /*! Get the logging context associated with a V.42 context.
     \brief Get the logging context associated with a V.42 context.
     \param s The V.42 context.

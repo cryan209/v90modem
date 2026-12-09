@@ -1172,6 +1172,15 @@ static int valid_data_state(v42_state_t *ss)
 }
 /*- End of function --------------------------------------------------------*/
 
+static void confirm_peer_ready(v42_state_t *ss)
+{
+    if (ss->lapm.peer_ready_pending)
+    {
+        ss->lapm.peer_ready_pending = false;
+        report_rx_status_change(ss, SIG_STATUS_LINK_CONNECTED);
+    }
+}
+
 static void receive_information_frame(v42_state_t *ss, const uint8_t *frame, int len)
 {
     lapm_state_t *s;
@@ -1182,7 +1191,8 @@ static void receive_information_frame(v42_state_t *ss, const uint8_t *frame, int
     if (len > s->rx_n401 + 3)
         return;
     /* Ack I frames: NR - 1 */
-    ack_info(ss, frame[2] >> 1);
+    if (ack_info(ss, frame[2] >> 1) < 0)
+        return;
     if (s->local_busy)
     {
         /* 8.4.7: discarded after updating V(A); P=1 is answered RNR F=1.
@@ -1207,6 +1217,7 @@ static void receive_information_frame(v42_state_t *ss, const uint8_t *frame, int
     }
     s->rejected = false;
 
+    confirm_peer_ready(ss);
     s->iframe_put(s->iframe_put_user_data, frame + 3, len - 3);
     ss->stats.iframes_rx++;
     ss->stats.octets_rx += len - 3;
@@ -1310,6 +1321,8 @@ static void rx_supervisory_rsp_frame(v42_state_t *ss, const uint8_t *frame, int 
     default:
         return;
     }
+    if (frame[2] == 1)  /* F=1, N(R)=0 before any I frames have been sent. */
+        confirm_peer_ready(ss);
 }
 /*- End of function --------------------------------------------------------*/
 
@@ -1328,8 +1341,23 @@ static int rx_unnumbered_cmd_frame(v42_state_t *ss, const uint8_t *frame, int le
         /* Respond UA (or DM on error) */
         // fixme: why may be error and LAPM_U_DM ??
         tx_unnumbered_frame(s, s->rsp_addr, LAPM_U_UA | (frame[1] & 0x10), NULL, 0);
-        t401_stop_t403_start(ss);
-        report_rx_status_change(ss, SIG_STATUS_LINK_CONNECTED);
+        if (ss->confirm_peer_ready)
+        {
+            /* V.42 §8.3.2.1 note 3: the peer may repeat SABME if it missed
+               UA. Those repetitions reset LAPM and discard unacknowledged
+               frames. Poll with RR(P=1) (§8.2.3.1) after UA and give the DTE
+               the go-ahead once the peer answers or sends a valid I frame.
+               An originator may use the RR in place of a lost UA (§8.3.2.1). */
+            s->peer_ready_pending = true;
+            tx_supervisory_frame(s, s->cmd_addr, LAPM_S_RR, 1);
+            t401_start(ss);
+            s->retry_count = 1;
+        }
+        else
+        {
+            t401_stop_t403_start(ss);
+            report_rx_status_change(ss, SIG_STATUS_LINK_CONNECTED);
+        }
         break;
     case LAPM_U_UI:
         /* Break signal */
@@ -1613,7 +1641,8 @@ static void lapm_hdlc_underflow(void *user_data)
            to its N(R), so an I-frame sent after the poll would be rewound
            over -- and when the peer then acknowledged it, ack_info() saw an
            N(R) beyond V(S) and disconnected the link. */
-        if (s->far_busy  ||  s->configuring  ||  s->state != LAPM_DATA  ||  s->retry_count > 0)
+        if (s->far_busy  ||  s->configuring  ||  s->state != LAPM_DATA
+            ||  s->retry_count > 0  ||  s->peer_ready_pending)
         {
             if (s->far_busy  &&  s->state == LAPM_DATA)
                 st->bits_idle_busy += 80;
@@ -1785,6 +1814,7 @@ static void reset_lapm(v42_state_t *ss)
     s->far_busy = false;
     s->busy_discarded = false;
     s->rejected = false;
+    s->peer_ready_pending = false;
     s->vs = 0;
     s->va = 0;
     s->vr = 0;
@@ -2338,6 +2368,11 @@ SPAN_DECLARE(void) v42_set_status_callback(v42_state_t *s, span_modem_status_fun
     s->lapm.status_user_data = user_data;
 }
 /*- End of function --------------------------------------------------------*/
+
+SPAN_DECLARE(void) v42_require_peer_confirmation(v42_state_t *s)
+{
+    s->confirm_peer_ready = true;
+}
 
 SPAN_DECLARE(void) v42_restart(v42_state_t *s)
 {

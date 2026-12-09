@@ -106,6 +106,7 @@ typedef struct
     bool local_busy;
     bool far_busy;
     bool rejected;
+    bool peer_ready_pending;
     /*! \brief An I frame was discarded in the own-receiver busy condition, so
                its clearance must be an REJ rather than an RR (V.42 8.4.7). */
     bool busy_discarded;
@@ -189,6 +190,7 @@ struct v42_state_s
     /*! True if we should detect whether the far end is V.42 capable. False if we go
         directly to protocol establishment. */
     bool detect;
+    bool confirm_peer_ready;
 
     /*! The bit rate, used to time events */
     int tx_bit_rate;
