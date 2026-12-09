@@ -136,7 +136,7 @@ static void fill(slot *s){
    2.0-3.0 s after ANS (our CM against the peer JM); APPLE_BENCH_DUPLEX_GUARD=<dB>
    drops our TX by APPLE_BENCH_DUPLEX_DB (default 3) when the ratio exceeds it. */
 static void dg_check(void);
-static double tx_gain=1.0, dg_e1, dg_e2; static int dg_done;
+static double tx_gain=1.0, dg_e1, dg_e2; static int dg_done, dg_hangup;
 static double dg_z[5][2];
 static double dg_bq(int i,const double *c,double x){double y=c[0]*x+dg_z[i][0];dg_z[i][0]=c[1]*x-c[4]*y+dg_z[i][1];dg_z[i][1]=c[2]*x-c[5]*y;return y;}
 static const double dg_hf1[6]={0.000964088478806,-0.00106738295971,0.000964088478806,1,1.62563911947,0.68384679831},dg_hf2[6]={1,0.65217382628,1,1,1.59360214454,0.795738207966},dg_hf3[6]={1,1.0870155289,1,1,1.60065550148,0.932512669349};
@@ -161,6 +161,14 @@ static void dg_check(void){
  double rel=10*log10((a+1e-9)/(b+1e-9));
  const char *g=getenv("APPLE_BENCH_DUPLEX_GUARD"), *d=getenv("APPLE_BENCH_DUPLEX_DB");
  double db=d?atof(d):3.0; int act=g&&rel>atof(g);
+ /* APPLE_BENCH_BURST_HANGUP=1: a bursting session is not worth carrying on
+    (the 10 dB cut saved 3 of 9), so hang up; the caller resets and redials.
+    Without it (the caller's last attempt), cut TX instead. */
+ if(act&&getenv("APPLE_BENCH_BURST_HANGUP")&&atoi(getenv("APPLE_BENCH_BURST_HANGUP"))>0){
+  dg_hangup=1;
+  fprintf(stderr,"[DUPLEX] CM+0.5-1.5 s: >3.9 kHz %.1f dB re 1.4-2.2 kHz -> bursts; hanging up (exit 5: reset and redial)\n",rel);
+  return;
+ }
  if(act)tx_gain=pow(10,-db/20);
  fprintf(stderr,"[DUPLEX] CM+0.5-1.5 s: >3.9 kHz %.1f dB re 1.4-2.2 kHz%s\n",rel,act?" -> bursts; TX lowered":"");
  if(act)fprintf(stderr,"[DUPLEX] TX gain %.3f (-%.1f dB)\n",tx_gain,db);
@@ -417,6 +425,7 @@ int main(int argc,char **argv){
   if(probe_seg>0&&now-begin>10*probe_seg+0.5)break;
   if(now-begin>1.5&&!rx_total){fprintf(stderr,"USB did not start RX; no valid call\n");break;}
   if(now-last>1.0){last=now;a=health();{static int ph=-1,ps=-1,pse=-1,pa=-1,pr=-1;if(a.hook!=ph||a.status!=ps||a.sense!=pse||a.auxiliary!=pa||a.revision!=pr){fprintf(stderr,"[LINE] %.2fs hook=%d status=%d sense=%d aux=%d rev=%d\n",now-begin,a.hook,a.status,a.sense,a.auxiliary,a.revision);ph=a.hook;ps=a.status;pse=a.sense;pa=a.auxiliary;pr=a.revision;}}if(!apple_line_seized(&a)){fprintf(stderr,"Loop lost\n");fail=1;break;}}
+  if(dg_hangup){result=5;break;}
   int state=me_get_state();
   if(state!=old){fprintf(stderr,"Engine state %d, modulation %s at %.2fs\n",state,me_modulation_to_str(me_get_modulation()),now-begin);old=state;}
   if(state==ME_DATA){

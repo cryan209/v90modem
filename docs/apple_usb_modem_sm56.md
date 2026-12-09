@@ -4949,5 +4949,29 @@ far, it saved 3 of 9. A bursting session is therefore still about 1 call
 in 8 and is mostly lost. Since the guard knows by CM +1.5 s, hanging up,
 resetting and redialling may serve better than cutting TX and carrying on.
 
+**Hang up and redial on a bursting session: soak l, 27 of 30 to PPP.**
+When the guard's CM reading is over -53 dB, the call now hangs up at CM
++1.5 s instead of cutting TX (`APPLE_BENCH_BURST_HANGUP=1`, exit status 5).
+`txlevel_ab.sh` resets the device, waits 12 s for the far end to clear, and
+redials. Only the first burst redials (`BURST_REDIALS`, default 1); a
+second burst falls back to the 10 dB cut.
+
+| Soak (30 calls each) | PPP | No data | Misdial |
+|---|---:|---:|---:|
+| j: re-arm, 10 dB cut | 16 | 4 | 10 |
+| k: reset, 10 dB cut | 24 | 5 | 1 |
+| l: reset, hang up and redial | 27 | 1 | 2 |
+
+Two calls burst in soak l (l-1 at -41.9 dB, l-8), both on sessions that
+needed a reset first. Both redials read clean (l-1: -57.2 dB) and reached
+PPP at full rate (24000 and 21600 up), not the 12000 of a cut. 12 calls
+needed a reset. The one failure after answer (l-20) read clean and hit the
+Ja deadline, like the rare healthy-session failures before.
+
+The two misdials (l-12, l-15) were on sessions that came up healthy. Both
+show dial tone, then the 950/1400/1800 Hz SIT, then busy. They are now the
+largest remaining loss. Since the SIT is unmistakable, they could be
+redialled too.
+
 The bench program, its engine hooks and the soak scripts are in
 `tools/ht802_bench/` (README there).
