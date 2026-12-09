@@ -5018,5 +5018,21 @@ redial is allowed, so it took the 10 dB cut, and V.8 failed. A bursting
 state can outlast a reset and two redials. `BURST_REDIALS=2` would have
 given it another try.
 
+**Two burst redials: soak o, 30 of 30 to PPP.** `BURST_REDIALS` now
+defaults to 2, so a session that bursts again after one redial is
+redialled again before the 10 dB cut is used. Soak o had 11 USB resets,
+7 burst redials on 6 calls and no misdials. o-7 burst twice and its third
+attempt reached PPP at 24000 up. Every call reached PPP at 34666 down, 14
+at 24000 up and 16 at 21600 up; no call ran at the cut's 12000.
+
+| Soak (30 calls each) | Reached data | Change |
+|---|---:|---|
+| j | 16 | guard cuts 10 dB, in-place re-arm |
+| k | 24 | device reset instead of re-arm |
+| l | 27 | burst: hang up and redial once |
+| m | 29 | misdial (SIT): redial |
+| n | 29 | guard threshold -55 dB |
+| o | 30 | burst: redial twice |
+
 The bench program, its engine hooks and the soak scripts are in
 `tools/ht802_bench/` (README there).

@@ -23,12 +23,12 @@ export APPLE_BENCH_DATA_UCODES
 # Exit 4 = the Apple's USB IN started silent; exit 5 = the session's TX was
 # bursting in CM (duplex guard) and it hung up.  Either way reset the device
 # and run again; a re-armed or bursting session's TX is unreliable.  Only the
-# first burst hangs up (BURST_REDIALS, default 1); after that the guard cuts
+# first two bursts hang up (BURST_REDIALS, default 2); after that the guard cuts
 # TX 10 dB instead.  Each attempt's log is kept, after a [BENCH] attempt line.
 : > $n.log
-redials=${BURST_REDIALS:-1}
+redials=${BURST_REDIALS:-2}
 sit_redials=${SIT_REDIALS:-2}
-for try in 1 2 3 4 5 6; do
+for try in 1 2 3 4 5 6 7 8; do
   hang=0; [ "$redials" -gt 0 ] && hang=1
   sit=0; [ "$sit_redials" -gt 0 ] && sit=1
   echo "[BENCH] attempt $try" >> $n.log
