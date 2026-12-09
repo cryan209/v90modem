@@ -4973,5 +4973,36 @@ show dial tone, then the 950/1400/1800 Hz SIT, then busy. They are now the
 largest remaining loss. Since the SIT is unmistakable, they could be
 redialled too.
 
+**Redial on a misdial: soak m, 29 of 30 to data (28 PPP).** Before answer,
+`apple-native-call` watches the receive audio for the special information
+tone: 950, 1400 and 1800 Hz, each held 100 ms with over 60% of the block's
+power in its Goertzel bin. Dial tone and DTMF pairs do not pass. Offline
+it found all 4 known misdials, about 7.4 s after dialling, and fired on no
+answered call. With `APPLE_BENCH_SIT_HANGUP=1` it hangs up (exit status 6),
+and `txlevel_ab.sh` redials up to `SIT_REDIALS` (2) times.
+
+| Soak (30 calls each) | PPP | Data, PPP unchecked | No data | Misdial |
+|---|---:|---:|---:|---:|
+| l: reset, burst redial | 27 | 0 | 1 | 2 |
+| m: plus misdial redial | 28 | 1 | 1 | 0 |
+
+Soak m recovered every call that went wrong before answer:
+
+- **Misdials:** 5 attempts on 4 calls (m-13 misdialled twice), all
+  redialled to data.
+- **Bursting sessions:** 2 (m-14, m-30), both redialled clean.
+- **Silent USB IN:** 10 resets.
+
+m-7 reached data and LAPM. A retrain v90d started was recovered by two
+INFO0a resends, but the bench's 55 s call window closed before the PPP
+echo check.
+
+Misdials came 5 times in 30 calls here, against 2 in soak l. Their cause
+is still unknown: the bench's TX DTMF is clean, and the Asterisk on
+tinyprox (CT 105) has no records for these calls, so the digits received
+cannot be checked there. The one loss, m-21, read -54.1 dB in CM, just
+under the -53 dB threshold, and hit the Ja deadline. Good calls have read
+-56.0 dB or lower, so -55 dB is worth trying as the threshold.
+
 The bench program, its engine hooks and the soak scripts are in
 `tools/ht802_bench/` (README there).

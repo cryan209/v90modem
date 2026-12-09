@@ -173,6 +173,23 @@ static void dg_check(void){
  fprintf(stderr,"[DUPLEX] CM+0.5-1.5 s: >3.9 kHz %.1f dB re 1.4-2.2 kHz%s\n",rel,act?" -> bursts; TX lowered":"");
  if(act)fprintf(stderr,"[DUPLEX] TX gain %.3f (-%.1f dB)\n",tx_gain,db);
 }
+/* Special information tone before answer (950, 1400, 1800 Hz, about 330 ms
+   each: number unobtainable).  On this bench it follows a misdial: the TX tap's
+   DTMF is clean but the exchange got other digits.  Each tone must hold 100 ms
+   with over 60% of the block's power in its Goertzel bin, so dial tone and DTMF
+   pairs do not pass.  Offline: all 4 known misdials at 7.4 s after dialling, no
+   answered call.  APPLE_BENCH_SIT_HANGUP=1 hangs up on it (exit 6). */
+static int sit_stage, sit_run, sit_idle, sit_hangup;
+static void sit_block(const int16_t *x){
+ static const double hz[3]={950,1400,1800};
+ double s1=0,s2=0,p=0,co=2*cos(2*M_PI*hz[sit_stage]/8000);
+ for(int k=0;k<80;k++){double v=x[k]+co*s1-s2;s2=s1;s1=v;p+=(double)x[k]*x[k];}
+ int ok=p>80*400.0*400.0&&(s1*s1+s2*s2-co*s1*s2)>p*25.0;
+ if(ok){sit_idle=0;if(++sit_run>=10){sit_run=0;if(++sit_stage==3){sit_stage=0;
+   fprintf(stderr,"[SIT] 950/1400/1800 Hz before answer: number unobtainable (misdial)\n");
+   if(getenv("APPLE_BENCH_SIT_HANGUP")&&atoi(getenv("APPLE_BENCH_SIT_HANGUP"))>0)sit_hangup=1;}}}
+ else{sit_run=0;if(sit_stage>0&&++sit_idle>30){sit_stage=0;sit_idle=0;}}
+}
 static void rx_native(int16_t *b,int count){
    if(ec)near_echo_rx(ec,b,count);
    for(int j=0;j<count;j++){
@@ -186,6 +203,7 @@ static void rx_native(int16_t *b,int count){
     for(int k=0;k<z;k++)r8buf[r8n++]=clip16(w[k]);
     if(r8n==80){
      r8n=0;
+     if(start&&!mode)sit_block(r8buf);
      if(start&&!mode){
       double s1=0,s2=0,p=0,co=2*cos(2*M_PI*2100/8000);
       for(int k=0;k<80;k++){double v=r8buf[k]+co*s1-s2;s2=s1;s1=v;p+=(double)r8buf[k]*r8buf[k];}
@@ -426,6 +444,7 @@ int main(int argc,char **argv){
   if(now-begin>1.5&&!rx_total){fprintf(stderr,"USB did not start RX; no valid call\n");break;}
   if(now-last>1.0){last=now;a=health();{static int ph=-1,ps=-1,pse=-1,pa=-1,pr=-1;if(a.hook!=ph||a.status!=ps||a.sense!=pse||a.auxiliary!=pa||a.revision!=pr){fprintf(stderr,"[LINE] %.2fs hook=%d status=%d sense=%d aux=%d rev=%d\n",now-begin,a.hook,a.status,a.sense,a.auxiliary,a.revision);ph=a.hook;ps=a.status;pse=a.sense;pa=a.auxiliary;pr=a.revision;}}if(!apple_line_seized(&a)){fprintf(stderr,"Loop lost\n");fail=1;break;}}
   if(dg_hangup){result=5;break;}
+  if(sit_hangup){result=6;break;}
   int state=me_get_state();
   if(state!=old){fprintf(stderr,"Engine state %d, modulation %s at %.2fs\n",state,me_modulation_to_str(me_get_modulation()),now-begin);old=state;}
   if(state==ME_DATA){

@@ -19,6 +19,7 @@ if [ -z "${APPLE_BENCH_DATA_UCODES+set}" ]; then
   esac
 fi
 export APPLE_BENCH_DATA_UCODES
+# Exit 6 = a SIT before answer (misdial); redial, at most SIT_REDIALS (2) times.
 # Exit 4 = the Apple's USB IN started silent; exit 5 = the session's TX was
 # bursting in CM (duplex guard) and it hung up.  Either way reset the device
 # and run again; a re-armed or bursting session's TX is unreliable.  Only the
@@ -26,13 +27,18 @@ export APPLE_BENCH_DATA_UCODES
 # TX 10 dB instead.  Each attempt's log is kept, after a [BENCH] attempt line.
 : > $n.log
 redials=${BURST_REDIALS:-1}
+sit_redials=${SIT_REDIALS:-2}
 for try in 1 2 3 4 5 6; do
   hang=0; [ "$redials" -gt 0 ] && hang=1
+  sit=0; [ "$sit_redials" -gt 0 ] && sit=1
   echo "[BENCH] attempt $try" >> $n.log
-  timeout -k 7s 65s env APPLE_BENCH_BURST_HANGUP=$hang APPLE_BENCH_CLOCK=1 APPLE_BENCH_CP6=1 APPLE_BENCH_CP6_WIDE=1 APPLE_BENCH_DATA_DRN=$DRN APPLE_BENCH_DATA_LEVEL=5500 APPLE_BENCH_DTMF_SLOW=1 ME_V42_T400_MS=3000 ME_V90_ANALOGUE_JA_SD_BAR_MS=3000 ME_DATA_COMPRESSION=none V42_FRAME_LOG=2 $extra V90A_RX_CODEWORD_DUMP=$n.cw DS_RX_BIT_DUMP=$n.bits APPLE_BENCH_TX_TAP=$n.tx.s16 ./apple-native-call v90 $n.rx.s16 >> $n.log 2>&1
+  timeout -k 7s 65s env APPLE_BENCH_BURST_HANGUP=$hang APPLE_BENCH_SIT_HANGUP=$sit APPLE_BENCH_CLOCK=1 APPLE_BENCH_CP6=1 APPLE_BENCH_CP6_WIDE=1 APPLE_BENCH_DATA_DRN=$DRN APPLE_BENCH_DATA_LEVEL=5500 APPLE_BENCH_DTMF_SLOW=1 ME_V42_T400_MS=3000 ME_V90_ANALOGUE_JA_SD_BAR_MS=3000 ME_DATA_COMPRESSION=none V42_FRAME_LOG=2 $extra V90A_RX_CODEWORD_DUMP=$n.cw DS_RX_BIT_DUMP=$n.bits APPLE_BENCH_TX_TAP=$n.tx.s16 ./apple-native-call v90 $n.rx.s16 >> $n.log 2>&1
   rc=$?
-  [ $rc -ne 4 ] && [ $rc -ne 5 ] && break
-  if [ $rc -eq 5 ]; then
+  [ $rc -ne 4 ] && [ $rc -ne 5 ] && [ $rc -ne 6 ] && break
+  if [ $rc -eq 6 ]; then
+    sit_redials=$((sit_redials-1))
+    echo "[BENCH] attempt $try: SIT before answer (misdial); redialling" >> $n.log
+  elif [ $rc -eq 5 ]; then
     redials=$((redials-1))
     echo "[BENCH] attempt $try: TX bursts in CM; hung up; resetting the device and redialling" >> $n.log
   else
@@ -40,7 +46,7 @@ for try in 1 2 3 4 5 6; do
   fi
   python3 "$(dirname "$0")/usbreset.py" >> $n.log 2>&1 || python3 ./usbreset.py >> $n.log 2>&1
   # A hung-up call needs time to clear at the far end before the redial.
-  [ $rc -eq 5 ] && sleep 12 || sleep 3
+  [ $rc -ne 4 ] && sleep 12 || sleep 3
 done
 (exit $rc)
 echo exit=$?
