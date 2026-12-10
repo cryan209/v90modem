@@ -45,6 +45,11 @@ That is the vendors' real code, not their chips on a real line.
   so the Intel lands on V.90 at 52000 offline, 3/3.
 
 **Still open (P1/P2):**
+- **V.34 duplex recovery qualification:** local `ATH` now exchanges
+  zero-rate MP/MP-prime (§11.7) before release. Both engine-pair roles
+  transferred exact payload and signalled carrier loss to the remote DTE;
+  an unanswered request released without retraining. Foreign-peer
+  cleardown remains unqualified ([duplex audit](v34_spec_gap.md)).
 - ~~**Agere first-attempt retrain.**~~ Closed 2 December as the peer's own
   behaviour. D-Modem's `half_open8` sends a byte-identical Sd/TRN1d. Over the
   same 24 round trips the Agere gets first-attempt V.90 15/24 against it,

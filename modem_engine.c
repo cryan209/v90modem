@@ -8848,6 +8848,7 @@ static bool retrain_on_loss_due(int cap)
 #define ME_V34_RENEG_E_TIMEOUT_MS_DEFAULT 4000
 
 static int64_t g_v34_reneg_start_ms = 0;
+static bool g_v34_local_cleardown = false;
 /* g_rx_audio_samples when the renegotiation was requested (clause 11.6.2.1
  * counts audio, not host time). */
 static uint64_t g_v34_reneg_start_samples = 0;
@@ -9485,6 +9486,7 @@ static bool tx_disrupt_active(void)
 static void v34_reneg_clear_locked(void)
 {
     g_v34_reneg_start_ms = 0;
+    g_v34_local_cleardown = false;
 }
 
 static bool v34_reneg_timed_out_locked(void)
@@ -11419,7 +11421,7 @@ static void cleanup_v34_v90_training_locked(void)
     g_data_loss_recovering = false;
     g_last_loss_retrain_ms = 0;
     g_retrain_from_data = false;
-    g_v34_reneg_start_ms = 0;
+    v34_reneg_clear_locked();
     g_v34_data_entry_ms = 0;
     g_v34_data_entry_samples = 0;
     g_line_absent_samples = 0;
@@ -17299,6 +17301,18 @@ void me_answer(void)
 void me_hangup(void)
 {
     pthread_mutex_lock(&g_state_mtx);
+    /* V.34 §11.7: exchange MP/MP' before releasing the bearer. As with
+     * V.92, a second hangup or a request outside stable data is immediate. */
+    if (g_mod == ME_MOD_V34 && g_state == ME_DATA && g_data_connect_reported
+        && g_v34 && v34_is_duplex(g_v34) && !g_v34_local_cleardown
+        && v34_get_tx_data_mode(g_v34) && !v34_rate_renegotiation_active(g_v34)
+        && v34_start_cleardown(g_v34) == 0) {
+        v34_reneg_begin_locked();
+        g_v34_local_cleardown = true;
+        trace_phase("V34 cleardown initiated");
+        pthread_mutex_unlock(&g_state_mtx);
+        return;
+    }
     /* V.92 §9.11 (Amd.1): send a zero-rate CP in a §9.8 exchange before
      * releasing the bearer. A second ATH, or ATH outside stable data, is hard. */
     if (g_mod == ME_MOD_V90 && g_state == ME_DATA && !g_v92_cleardown_deadline_ms
@@ -20462,8 +20476,26 @@ skip_8k_codewords:
                     } else {
                         g_v34_phase3_wait_s_ms = 0;
                     }
-                    if (rx_event == V34_EVENT_PEER_RETRAIN
-                        && loss_hangup_due_locked()) {
+                    if (v34_cleardown_complete(g_v34)) {
+                        /* §11.7.1.4/11.7.2.3: MP' sent and received. */
+                        trace_phase("V34 cleardown complete (%s)",
+                                    g_v34_local_cleardown ? "initiated" : "responded");
+                        g_hangup_cause = g_v34_local_cleardown
+                            ? "Local (V.34 11.7 cleardown)"
+                            : "Remote (V.34 11.7 cleardown)";
+                        v34_reneg_clear_locked();
+                        g_state = ME_HANGUP;
+                    } else if (g_v34_local_cleardown) {
+                        /* Local guard, not a §11.7 requirement: use the §11.6
+                         * exchange budget, but release rather than retrain. */
+                        if (v34_reneg_timed_out_locked()) {
+                            trace_phase("V34 cleardown exchange timed out");
+                            g_hangup_cause = "Local (V.34 cleardown unanswered)";
+                            v34_reneg_clear_locked();
+                            g_state = ME_HANGUP;
+                        }
+                    } else if (rx_event == V34_EVENT_PEER_RETRAIN
+                               && loss_hangup_due_locked()) {
                         v34_clear_peer_retrain_event(g_v34);
                         loss_hangup_locked("peer retrain in data mode");
                     } else if (rx_event == V34_EVENT_PEER_RETRAIN) {
@@ -20502,15 +20534,6 @@ skip_8k_codewords:
                             g_v34_reneg_ours = false;
                         }
                         }
-                    } else if (v34_cleardown_complete(g_v34)) {
-                        /* §11.7.1.4/11.7.2.3: MP' sent and received on a
-                         * cleardown -- the connection is over. */
-                        ME_LOG("[ME] V.34 §11.7 cleardown complete; "
-                               "releasing the call\n");
-                        trace_phase("V34 cleardown complete");
-                        g_hangup_cause = "Remote (V.34 11.7 cleardown)";
-                        v34_reneg_clear_locked();
-                        g_state = ME_HANGUP;
                     } else if (v34_rate_renegotiation_active(g_v34)) {
                         /* §11.6.2: "If after transmitting the S-to-S-bar
                          * transition, the modem has not received sequence E

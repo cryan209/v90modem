@@ -44,9 +44,27 @@ encoding and precoder coefficients are session state.
 | 11.2 | Probing/ranging and recovery | Main flow exists, with stage/event tracing | Test both roles, INFO retries, reversal deadlines and measured RTD. |
 | 11.3 | Equalizer and echo-canceller training | Phase-3 TX/RX exists | Replace the narrowband-notch policy with negotiated-carrier retuning and an echo-canceller path where carriers cannot be separated. |
 | 11.4 | Final training and mutually valid MP selection | MP/MP-prime handshake and heuristic receiver exist. Directional maxima now come from INFO1, the local mask intersects both selected baud mappings, final rates intersect both MP masks/maxima, and bit 50 forces the lower symmetric rate unless enabled bilaterally. MP-prime changes only the acknowledge bit rather than rewriting the offer. | `v34_mp_test` covers asymmetric/symmetric maxima, sparse/disjoint masks and all 1..14 maxima. Matrix-test waveform transport for 4/16-point TRN/MP, MP Type 0/1, E and complete B1. |
-| 11.5 | Local and peer-initiated retrain | V.90-specific retrain handling exists | Implement and test the plain-V.34 Tone A/B procedures in both roles. |
-| 11.6 | Rate renegotiation | V.90-specific external-symbol seam exists | Implement plain-V.34 S/S-bar/TRN/MP/E renegotiation while preserving carrier/timing state. |
-| 11.7 | Cleardown | No qualified duplex procedure | Implement zero-rate MP exchange and deterministic DTE carrier loss. |
+| 11.5 | Local and peer-initiated retrain | Plain V.34 Tone A/B recovery is exercised from both roles with the existing error-control link resumed | See [retrain and resynchronisation](retrain_and_resync.md) for peer-specific results. |
+| 11.6 | Rate renegotiation | Plain V.34 S/S-bar/TRN/MP/E exchange retains the symbol clock and receiver front end; covered in the duplex and engine suites | See [retrain and resynchronisation](retrain_and_resync.md) for live results and limits. |
+| 11.7 | Cleardown | Local `ATH` in stable duplex data sends S, S-bar, then zero-rate MP; both ends release after MP-prime, with a local timeout if unanswered | Engine-pair payload, exchange, and DTE results verified with a µ-law caller and a delayed A-law answerer initiating. Foreign-peer release remains unqualified. |
+
+## V.34 cleardown from the DTE
+
+Before the engine was wired to §11.7, `ATH` after byte-exact duplex
+payload went straight to bearer release; the peer reported `NO CARRIER`
+without either modem completing the MP exchange. The initiator now
+retains the trained receiver and transmits zero-rate MP directly after
+S-bar (§11.7.1.1). The peer initially handles S as a §11.6 request, since
+it cannot distinguish cleardown until it receives MP with both rates
+zero. The two engines complete after sending and receiving MP-prime
+(§11.7.1.4 and §11.7.2.3). The remote DTE reports `NO CARRIER`; the local
+DTE gets `OK` from `ATH` without an unsolicited `NO CARRIER`.
+
+If the peer stays in data mode without answering, the engine uses the
+§11.6 exchange budget as a local guard, releasing instead of retraining.
+A second hangup request is still immediate. These are loopback results;
+responder timing and bearer release have not been qualified against a
+foreign modem.
 
 ## Phase 2 recovery and validation fixes (2026-12-04)
 
@@ -222,7 +240,8 @@ cause of the Diva's 2400 selection on the wired 2743-only and
    transmit level over time, and `V34_DUPLEX_LINEAR` to bypass G.711 and
    so attribute a defect to the bearer or exonerate it.
 
-6. Add retrain, rate renegotiation and cleardown tests.
+6. Retrain, rate renegotiation and cleardown have duplex or engine tests;
+   extend foreign-peer coverage, especially for §11.7.
 7. Require a foreign-modem LAPM frame with valid FCS before calling a profile
    hardware-qualified.
 

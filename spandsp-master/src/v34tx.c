@@ -9591,7 +9591,15 @@ static complex_sig_t get_phase4_baud(v34_state_t *s)
                 point = s->tx.lastbit;
             }
             /*endif*/
-            if (n == 15)
+            if (n == 15 && s->tx.cleardown)
+            {
+                /* 11.7.1.1: zero-rate MP immediately follows S-bar. */
+                V34_TX_LOG(&s->logging, SPAN_LOG_FLOW,
+                         "Tx - 11.7 cleardown: S-bar complete, starting zero-rate MP\n");
+                s->tx.scramble_reg = 0;
+                mp_or_mph_baud_init(s);
+            }
+            else if (n == 15)
             {
                 /* V.34 10.1.3.8 initializes the TRN scrambler to zero. */
                 s->tx.scramble_reg = 0;
@@ -13135,8 +13143,7 @@ static int start_rate_renegotiation(v34_state_t *s, int rx_stage, bool retain_fr
     }
     /*endif*/
     V34_TX_LOG(&s->logging, SPAN_LOG_FLOW,
-             "Tx - 11.6 rate renegotiation: transmitting S (128T) then S-bar "
-             "(16T), TRN and MP\n");
+             "Tx - %s: transmitting S (128T) then S-bar (16T)\n", reason);
 
     s->tx.reneg_active = true;
     s->tx.reneg_initiator = false;
@@ -13213,7 +13220,7 @@ SPAN_DECLARE(int) v34_start_cleardown(v34_state_t *s)
 {
     int rc;
 
-    rc = start_rate_renegotiation(s, V34_RX_STAGE_PHASE4_S, false,
+    rc = start_rate_renegotiation(s, V34_RX_STAGE_PHASE4_S, true,
                                   "11.7 cleardown: S, S-bar, MP requesting zero rates");
     if (rc == 0)
     {
