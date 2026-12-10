@@ -53,6 +53,7 @@ typedef enum {
     V90A4_RX_RR_R_BAR,      /* §9.6.2.2.2: 24T R̄d */
     V90A4_RX_RR_RT,         /* §9.6.2.1.7: tracking Rt after CPs */
     V90A4_RX_RR_RT_BAR,     /* §9.6.2.1.8: 24T R̄t */
+    V90A4_RX_BAD_B1D,       /* startup B1d failed validation */
 } v90_analogue_phase4_rx_stage_t;
 
 #define V90A4_RX_EVENT_R          (1u << 0)  /* Ri acquired */
@@ -68,6 +69,7 @@ typedef enum {
 #define V90A4_RX_EVENT_RT         (1u << 10) /* §9.6.2.1.7 Rt acquired */
 #define V90A4_RX_EVENT_RT_BAR     (1u << 11) /* §9.6.2.1.8 Rt→R̄t */
 #define V90A4_RX_EVENT_CLEARDOWN  (1u << 12) /* §9.7 MP drn=0 */
+#define V90A4_RX_EVENT_BAD_B1D    (1u << 13) /* startup B1d failed validation */
 
 /* Table 16, the fields §9.4.2.4 acts on. */
 typedef struct {

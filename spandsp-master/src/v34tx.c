@@ -3649,6 +3649,9 @@ static complex_sig_t get_info0_baud(v34_state_t *s)
 static void info0_baud_init(v34_state_t *s)
 {
     V34_TX_LOG(&s->logging, SPAN_LOG_FLOW, "Tx - info0_baud_init()\n");
+    if (s->tx.v90_mode  &&  s->tx.calling_party)
+        s->tx.retrain_omit_info0 = false;
+    /*endif*/
     s->rx.local_info0_max_baud_difference = info0_max_baud_difference(&s->tx);
     s->tx.txbits = info0_sequence_tx(&s->tx, s->rx.local_info0_max_baud_difference);
     s->tx.txptr = 0;
@@ -4106,6 +4109,15 @@ static complex_sig_t get_initial_fdx_a_not_a_baud(v34_state_t *s)
             s->rx.v90_repeated_info0d_pending = false;
             s->tx.info0_acknowledgement = true;
             info0_baud_init(s);
+        }
+        else if (s->tx.v90_mode  &&  s->tx.retrain_omit_info0
+                 &&  s->tx.v90_analogue_v34_request
+                 &&  s->rx.received_event == V34_EVENT_INFO0_BAD)
+        {
+            /* V.90 §9.5.2 resumes at §9.2.2.1.3 with no INFO0 exchange.
+               A false sync in the preceding transmission must not send us
+               into INFO0 recovery while the peer is waiting for Tone A. */
+            s->rx.received_event = V34_EVENT_NONE;
         }
         else if (s->rx.received_event == V34_EVENT_INFO0_BAD
                  ||
@@ -6877,6 +6889,9 @@ static complex_sig_t get_v90_wait_info1a_baud(v34_state_t *s)
                 s->rx.persistence1 = 0;
                 s->rx.persistence2 = 0;
                 s->rx.info0_received = true; /* §9.5 omits INFO0. */
+                if (s->tx.v90_mode)
+                    s->tx.retrain_omit_info0 = true;
+                /*endif*/
                 s->rx.current_demodulator = V34_MODULATION_TONES;
                 /* The stage the startup puts this receiver in once INFO0 is
                    done (v34rx.c, process INFO0: calling_party ? TONE_A :

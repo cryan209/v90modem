@@ -21797,6 +21797,9 @@ static void me_v90_analogue_progress_locked(void)
             if (v90_analogue_phase3_full_dil_no_cp(g_v90a)) {
                 g_v90a_full_dil_no_cp = true;
                 ME_LOG("[ME] V.90 analogue: full DIL yielded no legal §8.5.2 CP/CPt pair; initiating §9.5.2.1 retrain\n");
+            } else if (v90_analogue_phase4_stage(
+                           v90_analogue_phase3_phase4_state(g_v90a)) == V90A4_RX_BAD_B1D) {
+                ME_LOG("[ME] V.90 analogue: B1d validation failed; initiating §9.5.2.1 retrain\n");
             } else if (v90_analogue_phase3_phase4_failed(g_v90a)) {
                 ME_LOG("[ME] V.90 analogue: Phase 4 setup failed; initiating §9.5.2.1 retrain\n");
             } else if (poor_trn2d) {

@@ -8,8 +8,16 @@
 ./v90_upstream_hold_test
 
 # V.90 9.4.2 / V.42 7.2.1.3: retry after severe TRN2d errors under a
-# long hybrid return, then deliver the first DTE payload over V.34 LAPM.
-./engine_pair_test --alaw --expect V34 --both-env ME_MODE=v90 --call-env ME_V90_ROLE=analogue --loop-echo-db 10 --loop-echo-delay 2136 --both-at ATS2=255 --call-log "early TRN2d retrain" --both-log "V.42 LAPM connected" --both-nolog "no error-control peer" --seconds 100 --hold-seconds 6 --payload-random-bytes 6528 --payload-on-connect --payload-first
+# long hybrid return, then deliver the first DTE payload over V.34 MNP.
+./engine_pair_test --alaw --expect V34 --both-env ME_MODE=v90 --call-env ME_V90_ROLE=analogue --loop-echo-db 10 --loop-echo-delay 2136 --both-at ATS2=255 --call-log "early TRN2d retrain" --both-log "MNP connected" --both-nolog "no error-control peer" --seconds 100 --hold-seconds 6 --payload-random-bytes 6528 --payload-on-connect --payload-first
+
+# V.90 9.5.2.1 / 9.2.2.1.7-9: use the first requested Table 11 fallback
+# after two Phase 4 failures, with exact DTE payloads after error control.
+./engine_pair_test --expect V34 --both-env ME_MODE=v90 --call-env ME_V90_ROLE=analogue --loop-echo-db 10 --loop-echo-delay 2136 --both-at ATS2=255 --call-log "INFO1a chose V.34 (Table 11)" --call-nolog "after 3 Phase 4 failure(s)" --both-log "MNP connected" --both-nolog "no error-control peer" --seconds 95 --hold-seconds 6 --payload-random-bytes 6528 --payload-on-connect --payload-first
+
+# V.90 8.6.1 / 9.4.2.6: a full count of badly corrupted B1d frames must
+# leave the DTE offline until the retrain establishes an error-control link.
+./engine_pair_test --expect V34 --both-env ME_MODE=v90 --call-env ME_V90_ROLE=analogue --loop-echo-db 10 --loop-echo-delay 2152 --both-at ATS2=255 --call-log "B1d validation failed; initiating" --both-log "V.42 LAPM connected" --both-nolog "no error-control peer" --seconds 95 --hold-seconds 6 --payload-random-bytes 6528 --payload-on-connect --payload-first
 
 # V.42 7.2.1.3 / V.34 11.5 and 11.6: keep a lost receive channel offline
 # until error control establishes on the recovered V.34 bearer.

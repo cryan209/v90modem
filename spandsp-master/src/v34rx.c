@@ -6359,6 +6359,30 @@ static void put_info_bit(v34_rx_state_t *s, int bit, int time_offset)
             if (s->received_event == V34_EVENT_L2_SEEN  &&  s->phase2_reversal_count < 2)
                 s->phase2_reversal_count = 2;
             /*endif*/
+            if (s->v90_mode  &&  s->calling_party  &&  s->phase2_reversal_count < 2)
+            {
+                const v34_state_t *owner =
+                    (const v34_state_t *) ((const char *) s - offsetof(v34_state_t, rx));
+                int tx_stage = owner->tx.stage;
+
+                /* V.90 §9.5.2.1 and §9.2.2.1.3-7: each Tone B reversal
+                   answers our Tone A reversal. A phase step before that
+                   transmission cannot arm the L1/L2 measurement required
+                   for the requested Table 11 fallback. */
+                if (owner->tx.retrain_omit_info0  &&  owner->tx.v90_analogue_v34_request
+                    &&  ((s->phase2_reversal_count == 0
+                          &&  tx_stage != V34_TX_STAGE_FIRST_NOT_A)
+                         ||  (s->phase2_reversal_count == 1
+                              &&  tx_stage != V34_TX_STAGE_A_SILENCE
+                              &&  tx_stage != V34_TX_STAGE_PRE_INFO1_A
+                              &&  tx_stage != V34_TX_STAGE_INFOMARKSA)))
+                {
+                    s->persistence2 = 0;
+                    break;
+                }
+                /*endif*/
+            }
+            /*endif*/
             if (s->phase2_reversal_count == 0
                 &&  s->calling_party  &&  s->duplex  &&  !s->v90_mode)
             {

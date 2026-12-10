@@ -2107,3 +2107,52 @@ A 267 ms / 9.9 dB A-law control exercised the V.42 receive-loss gate.
 The answerer withheld V.14 during carrier loss, and both ends delivered
 the 6528-octet first payloads exactly after connecting over MNP at
 61.94 s on the caller and 61.98 s on the answerer.
+
+### Align L1/L2 with Tone B on a Table 11 retrain
+
+On the 267 ms / 10 dB µ-law loop, the analogue retrain at 45.48 s
+counted a phase step from the previous transmission as its first Tone B
+reversal. It consequently read the peer's first genuine reversal as the
+second and armed L1/L2 at 49.16 s. The digital modem's probe began around
+50.00 s, after the analogue measurement window had closed. INFO1d
+decoded with a valid CRC, but the local probe gave no legal duplex
+symbol-rate pair, so the caller sent Table 10 and repeated V.90 Phase 3/4.
+
+A retrain requesting Table 11 now accepts each Tone B reversal only
+after the corresponding local Tone A reversal (V.90 §9.5.2.1 and
+§9.2.2.1.3–7). While the retrain omits INFO0, a bad INFO0 CRC no longer
+interrupts Tone A. An actual INFO0 exchange still uses the recovery
+procedure in §9.2.2.2.1.
+
+| Bilateral 267 ms / 10 dB return | First CONNECT before → after | Both payloads complete before → after |
+|---|---:|---:|
+| µ-law | 88.08 → 67.34 s | 103.40 → 78.68 s |
+| A-law | 60.46 → 44.22 s | 71.60 → 54.26 s |
+
+Both runs selected V.34 on the requested retrain after two Phase 4
+failures and established V.42 Annex A MNP. Each DTE sent at CONNECT
+and received all 6528 octets byte-exact as its first payload. The
+267 ms / 20 dB A-law and µ-law V.90 controls still connected at
+37.26 and 17.58 s, respectively, with exact payloads. The 9.9 dB A-law
+control still withheld V.14 after V.34 receive loss. These are modeled
+loopback measurements.
+
+### Reject badly corrupted B1d before opening the data path
+
+At 269 ms / 10 dB with µ-law in both directions, the analogue receiver
+previously counted 48 demapped B1d frames and declared the carrier up even
+though 329 of the 1008 known bits were wrong (32.6%). The caller opened
+buffered V.14 at 38.80 s after V.42 and MNP detection failed. Its first
+6528-octet payload never reached the answerer intact.
+
+V.90 §8.6.1 defines B1d as scrambled binary ones, and §9.4.2.6 opens
+the receive path after B1d. At initial training the receiver now rejects
+B1d when more than a quarter of those demapped bits disagree. It uses
+the §9.4.2 / §9.5.2.1 retrain path and keeps the DTE offline. The
+threshold is local receiver policy. Rate renegotiation and the V.92
+control receiver retain their existing validation.
+
+In the modeled 269 ms case, the next V.90 retrain selected Table 11.
+V.34 LAPM reported CONNECT at 45.18 s on the caller and 45.22 s on the
+answerer, after which both DTEs received 6528 octets byte-exact as their
+first payload. The full exchange finished at 56.62 s.

@@ -506,6 +506,8 @@ unsigned v90_analogue_phase3_rx(v90_analogue_phase3_t *s,
          * not §8.4's and feeding both would only produce noise in one. */
         events = v90_analogue_phase4_put(s->p4, codewords, count);
         apply_phase4_events(s, events);
+        if (events & V90A4_RX_EVENT_BAD_B1D)
+            s->phase4_failed = true;
         if ((events & V90A4_RX_EVENT_DATA) != 0) {
             s->startup_data_reached = true;
             s->rr_active = false;

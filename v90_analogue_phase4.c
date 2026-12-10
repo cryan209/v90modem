@@ -845,6 +845,15 @@ static unsigned demap_frame(v90_analogue_phase4_t *s)
         if (s->b1d_frames++ == 0)
             events |= V90A4_RX_EVENT_B1D;
         if (s->b1d_frames >= B1D_FRAMES) {
+            /* V.90 §8.6.1 defines B1d as scrambled binary ones. §9.4.2.6
+             * opens the receive path after B1d. Reject a severe startup
+             * mismatch before demapping user data, using the §9.4.2
+             * retrain path. The quarter-error cutoff is receiver policy. */
+            if (!s->renegotiation_training && !s->control_handler
+                && s->b1d_bit_errors*4 > B1D_FRAMES*s->bits_per_frame) {
+                s->stage = V90A4_RX_BAD_B1D;
+                return events | V90A4_RX_EVENT_BAD_B1D;
+            }
             s->stage = V90A4_RX_DATA;
             events |= V90A4_RX_EVENT_DATA;
         }
@@ -1289,6 +1298,8 @@ static unsigned put_one(v90_analogue_phase4_t *s, uint8_t c)
         }
         break;
 
+    case V90A4_RX_BAD_B1D:
+        break;
     }
     s->index++;
     return events;
@@ -1326,6 +1337,7 @@ const char *v90_analogue_phase4_stage_name(v90_analogue_phase4_rx_stage_t stage)
     case V90A4_RX_RR_R_BAR: return "rate renegotiation R-bar-d";
     case V90A4_RX_RR_RT:  return "rate renegotiation Rt";
     case V90A4_RX_RR_RT_BAR: return "rate renegotiation R-bar-t";
+    case V90A4_RX_BAD_B1D: return "B1d validation failed";
     }
     return "?";
 }
