@@ -96,6 +96,10 @@ struct mnp_s {
     uint64_t ans_wait;              /* the answerer's wait, bits (0 = none) */
     bool lr_resp_due;
     bool confirm_due;               /* initiator: (re)send the confirming LA */
+    bool require_peer_confirmation;
+    bool peer_confirmation_pending;
+    bool confirm_la_in_flight;
+    uint64_t peer_confirm_deadline;
     bool lr_seen_reported;
     uint64_t lr_sent_at;
     bool peer_sent_opt;             /* the initiating LR carried parameter 8 */
@@ -605,7 +609,14 @@ static bool next_frame(mnp_t *m)
         m->confirm_due = false;
         send_la(m, true);
         m->switch_after_frame = (m->svc == 3);
+        m->confirm_la_in_flight = m->peer_confirmation_pending;
         return true;
+    }
+    if (m->peer_confirmation_pending && m->peer_confirm_deadline
+        && m->now >= m->peer_confirm_deadline)
+    {
+        enter_down(m, MNP_STATUS_PEER_UNCONFIRMED);
+        return false;
     }
     if (m->lna_due)
     {
@@ -640,7 +651,7 @@ static bool next_frame(mnp_t *m)
         m->st.timeouts++;
         go_back(m);
     }
-    if (try_lt(m))
+    if (!m->peer_confirmation_pending && try_lt(m))
         return true;
     /* e): acknowledgements owed and nothing to send; d): T404. */
     if (m->unacked_rx > 0  ||  m->now - m->last_la_at >= t404(m))
@@ -669,6 +680,12 @@ int mnp_tx_bit(mnp_t *m)
             m->switch_after_frame = false;
             m->tx_sync = true;
             m->flag_pos = 0;
+        }
+        if (m->confirm_la_in_flight)
+        {
+            m->confirm_la_in_flight = false;
+            if (!m->peer_confirm_deadline)
+                m->peer_confirm_deadline = m->now + t404(m) + 2*t401(m);
         }
         /* A frame starts on an idle boundary: whole flags when bit-oriented. */
         if ((!m->tx_sync  ||  m->flag_pos == 0)  &&  m->state != ST_DOWN)
@@ -805,7 +822,23 @@ static void reset_sequence(mnp_t *m)
 static void enter_data(mnp_t *m)
 {
     m->state = ST_DATA;
+    /* A.7.1.2/.3: the responder only enters data after receiving our LA.
+       A.7.3.3.2 d) supplies a periodic LA for k > 1 even on an idle link. */
+    m->peer_confirmation_pending = m->originator
+        && m->require_peer_confirmation && m->k > 1;
+    if (!m->peer_confirmation_pending)
+        report(m, MNP_STATUS_CONNECTED);
+}
+
+static bool confirm_data_peer(mnp_t *m)
+{
+    if (!m->peer_confirmation_pending)
+        return true;
+    if (m->confirm_la_in_flight || !m->peer_confirm_deadline)
+        return false;
+    m->peer_confirmation_pending = false;
     report(m, MNP_STATUS_CONNECTED);
+    return true;
 }
 
 /* A.7.3.4 / A.7.3.5. */
@@ -1041,7 +1074,8 @@ static void rx_frame(mnp_t *m, const uint8_t *f, int len, bool sync)
     {
         int ns = (li == 2)  ?  f[2]  :  field(f, li, 1);
 
-        if (ns >= 0)
+        if (ns >= 0 && (!m->peer_confirmation_pending
+                        || (len > li + 1 && confirm_data_peer(m))))
             rx_lt(m, (uint8_t)ns, f + li + 1, len - li - 1);
         break;
     }
@@ -1050,7 +1084,9 @@ static void rx_frame(mnp_t *m, const uint8_t *f, int len, bool sync)
         int nr = (li == 3)  ?  f[2]  :  field(f, li, 1);
         int credit = (li == 3)  ?  f[3]  :  field(f, li, 2);
 
-        if (nr >= 0)
+        if (nr >= 0 && (!m->peer_confirmation_pending
+                        || ((uint8_t)(nr - m->acked) <= outstanding(m)
+                            && confirm_data_peer(m))))
             rx_la(m, (uint8_t)nr, (credit < 0)  ?  m->k  :  credit);
         break;
     }
@@ -1334,7 +1370,13 @@ void mnp_stop(mnp_t *m)
 
 bool mnp_is_connected(const mnp_t *m)
 {
-    return m  &&  m->state == ST_DATA;
+    return m && m->state == ST_DATA && !m->peer_confirmation_pending;
+}
+
+void mnp_require_peer_confirmation(mnp_t *m)
+{
+    if (m)
+        m->require_peer_confirmation = true;
 }
 
 void mnp_get_stats(const mnp_t *m, mnp_stats_t *st)

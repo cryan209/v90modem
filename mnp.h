@@ -47,7 +47,9 @@ enum {
      * out its establishment timeout without a valid LR. */
     MNP_STATUS_ESTABLISH_FAILED,
     /* LD received, or N400 reached (LD sent), or mnp_stop(). */
-    MNP_STATUS_DISCONNECTED
+    MNP_STATUS_DISCONNECTED,
+    /* A reply LR arrived, but data-phase confirmation did not. */
+    MNP_STATUS_PEER_UNCONFIRMED
 };
 
 /* Fill up to max octets of LT user data; return how many (0 = none now). */
@@ -101,6 +103,8 @@ int mnp_tx_bit(mnp_t *m);
 void mnp_rx_bit(mnp_t *m, int bit);
 
 bool mnp_is_connected(const mnp_t *m);
+/* With k > 1, wait for a valid data-phase LA or LT before reporting CONNECT. */
+void mnp_require_peer_confirmation(mnp_t *m);
 void mnp_get_stats(const mnp_t *m, mnp_stats_t *st);
 
 /* Exposed for tests.  mnp_crc16: the octet-oriented CRC (A.3.6), preset 0.

@@ -1181,6 +1181,16 @@ static void confirm_peer_ready(v42_state_t *ss)
     }
 }
 
+static void poll_peer_ready(v42_state_t *ss)
+{
+    lapm_state_t *s = &ss->lapm;
+
+    s->peer_ready_pending = true;
+    tx_supervisory_frame(s, s->cmd_addr, LAPM_S_RR, 1);
+    t401_start(ss);
+    s->retry_count = 1;
+}
+
 static void receive_information_frame(v42_state_t *ss, const uint8_t *frame, int len)
 {
     lapm_state_t *s;
@@ -1348,10 +1358,7 @@ static int rx_unnumbered_cmd_frame(v42_state_t *ss, const uint8_t *frame, int le
                frames. Poll with RR(P=1) (§8.2.3.1) after UA and give the DTE
                the go-ahead once the peer answers or sends a valid I frame.
                An originator may use the RR in place of a lost UA (§8.3.2.1). */
-            s->peer_ready_pending = true;
-            tx_supervisory_frame(s, s->cmd_addr, LAPM_S_RR, 1);
-            t401_start(ss);
-            s->retry_count = 1;
+            poll_peer_ready(ss);
         }
         else
         {
@@ -1449,8 +1456,16 @@ static int rx_unnumbered_rsp_frame(v42_state_t *ss, const uint8_t *frame, int le
         case LAPM_ESTABLISH:
             s->state = LAPM_DATA;
             reset_lapm(ss);
-            t401_stop_t403_start(ss);
-            report_rx_status_change(ss, SIG_STATUS_LINK_CONNECTED);
+            /* §8.3.2.1 completes LAPM establishment at UA. On an
+               unstable retrained bearer a §8.2.3.1 poll confirms the peer
+               is still in data before the local DTE can submit payload. */
+            if (ss->confirm_peer_ready)
+                poll_peer_ready(ss);
+            else
+            {
+                t401_stop_t403_start(ss);
+                report_rx_status_change(ss, SIG_STATUS_LINK_CONNECTED);
+            }
             break;
         case LAPM_RELEASE:
             s->state = LAPM_IDLE;

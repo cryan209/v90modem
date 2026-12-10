@@ -112,6 +112,7 @@ typedef struct {
     /* MNP (DS_FRAMING_MNP, or the answerer's LR watch during V.42 detection). */
     mnp_t *mnp;
     bool alternative_ok;           /* MNP after V.42 detection finds no LAPM */
+    bool mnp_confirm_peer;         /* require a data-phase response from the MNP peer */
     bool demote_to_mnp;            /* demote_pending's target: MNP, not V.14 */
     int mnp_framing_mode;          /* offered in LR; 0 = 3 */
     /* V.42 Appendix I.3 b): characters a non-error-correcting peer sent

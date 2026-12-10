@@ -1109,6 +1109,9 @@ static void data_stack_prepare(int bit_rate)
 static v90_state_t *g_v90;   /* defined below; the digital role's V.90 state */
 static v34_state_t *g_v34 = NULL;
 static bool g_v90_fallback_v34_logged = false;
+/* Our INFO1a chose V.34. Subsequent retrains use V.90 Phase 2 (§9.2.2.1.9). */
+static bool g_v90a_v34_active = false;
+static bool g_v90_table11_training_window = false;
 static bool g_data_rx_first_bit_seen;
 static bool g_data_t400_deferred;
 static uint64_t g_data_t400_hold_until_samples;
@@ -1236,6 +1239,7 @@ static int data_stack_start_online_ex(int bit_rate, bool calling_party, bool red
                                  data_stack_push_dte_byte, NULL, data_stack_link_event, NULL);
         if (result == 0) {
             ds_set_fallback_buffered(&g_data_stack, g_ec_fallback_ok);
+            g_data_stack.mnp_confirm_peer = calling_party && g_v90a_v34_active;
             result = ds_set_mnp5(&g_data_stack, cfg.mnp5
                                  && (cfg.ds_set || cfg.mnp5_set || !compression || strcmp(compression, "none")));
             /* V.42 7.2.1.2/7.2.1.3, Annex A: MNP when detection finds no
@@ -1323,21 +1327,29 @@ static int data_stack_start_online_ex(int bit_rate, bool calling_party, bool red
        retrain, V.34 training can report success before its §11.5/§11.6
        loss detector has had time to disqualify the channel.
        Listen for detection and link-establishment frames immediately, but
-       allow the loss observation before concluding there is no peer. Use
-       the RX bit rate here, before LAPM switches to the TX clock. An
-       explicit T400 setting (V.42 §9.1.1) supplies its own budget. */
+       allow the loss observation and the far end's short §11.6.2.1
+       recovery window before concluding there is no peer. Use the RX
+       bit rate here, before LAPM switches to the TX clock. An explicit
+       T400 setting (V.42 §9.1.1) supplies its own budget. */
+    if (result == 0 && g_data_stack.v42 && !calling_party
+        && g_mod == ME_MOD_V34 && g_v90_fallback_v34_logged)
+        g_v90_answer_confirm_lapm = true;
     if (result == 0 && g_data_stack.v42 && detect && !calling_party
         && g_mod == ME_MOD_V34 && g_v90_fallback_v34_logged
-        && g_v90_answer_confirm_lapm && ds_v42_t400_ms() == 0) {
+        && ds_v42_t400_ms() == 0) {
         int observe_ms = v34_data_loss_observation_ms(g_v34);
+        int rtd = v34_get_round_trip_delay_samples(g_v34);
+        int peer_reneg_ms = 2500 + (rtd > 0 ? rtd/4 : 0);
 
-        ds_v42_restart_t400(&g_data_stack, g_data_stack.t400_ms + observe_ms);
+        ds_v42_restart_t400(&g_data_stack,
+                            g_data_stack.t400_ms + observe_ms + peer_reneg_ms);
     }
     if (result == 0 && g_data_stack.v42 && v34_test_bad_first_b1())
         ds_v42_restart_t400(&g_data_stack, 350);
     /* Keep peer confirmation when a V.90 retrain chooses V.34 in INFO1a
        (§9.2.1.1.8). The answering DTE is still on the same call. */
-    if (result == 0 && g_data_stack.v42 && g_v90_answer_confirm_lapm)
+    if (result == 0 && g_data_stack.v42
+        && (g_v90_answer_confirm_lapm || (g_v90a_v34_active && redetect)))
         v42_require_peer_confirmation(g_data_stack.v42);
     return result;
 }
@@ -4871,9 +4883,6 @@ static bool     g_v90a_dil_valid = false;
 static unsigned g_v90a_phase4_failures = 0;
 static bool     g_v90a_v34_forced_by_timeout = false;
 static bool     g_v90a_full_dil_no_cp = false;
-/* This call is running V.34 because OUR INFO1a chose it.  Retrains go back
- * through V.90 Phase 2 (§9.2.2.1.9), so the V.34 retrain path routes here. */
-static bool     g_v90a_v34_active = false;
 
 static bool me_v90a_choose_v34(void)
 {
@@ -8481,6 +8490,15 @@ static bool v34_fall_forward_check_locked(void)
         || g_v42_detecting || v34_rate_renegotiation_active(g_v34)
         || v34_own_reneg_held_locked())
         return false;
+    /* V.42 §7.2 has link establishment after detection. On a Table 11
+       fallback, keep the negotiated receive rate until there is actual
+       receive traffic before trying an optional §11.6 rate increase. */
+    if (g_v90_table11_training_window && !g_v34_ff_probe_n && !g_v34_fb_to_n
+        && (!g_data_connect_reported
+            || ((g_data_stack.framing == DS_FRAMING_V42
+                 || g_data_stack.framing == DS_FRAMING_MNP)
+                && g_data_stack.v42_rx_wire_bytes == 0)))
+        return false;
     if (v34_get_negotiated_mp_rates(g_v34, &a_to_c, &c_to_a) != 0)
         return false;
     ours = v34_mp_rx_is_a_to_c(g_v34) ? &a_to_c : &c_to_a;
@@ -11277,11 +11295,14 @@ static void v92_live_p4u_frame(void *user_data,
  */
 static void me_ec_redetect_after_retrain_locked(void)
 {
-    if (!(g_data_ec_fallback || g_v42_detecting) || g_data_link_redetect)
+    bool mnp_pending = g_v90_table11_training_window && !g_data_connect_reported
+        && g_data_stack.framing == DS_FRAMING_MNP && !ds_link_is_ready(&g_data_stack);
+
+    if (!(g_data_ec_fallback || g_v42_detecting || mnp_pending) || g_data_link_redetect)
         return;
     g_data_link_redetect = true;
     ME_LOG("[ME] V.42: %s; detection re-runs when data mode resumes (V.42 7.2.1)\n",
-           g_v42_detecting ? "retrain before detection finished"
+           (g_v42_detecting || mnp_pending) ? "retrain before detection finished"
                            : "retrain under a V.14 fallback detection reached alone");
 }
 
@@ -11379,6 +11400,7 @@ static void cleanup_v34_v90_training_locked(void)
     g_v90a_v34_forced_by_timeout = false;
     g_v90a_full_dil_no_cp = false;
     g_v90a_v34_active = false;
+    g_v90_table11_training_window = false;
     /* Per call, not per process: this server runs many calls in one. */
     vpcm_analogue_peer_reset(&g_v90a_peer);
     g_loss_retrains = 0;
@@ -11886,6 +11908,7 @@ static void v90_reneg_capture_upstream_locked(void)
 
 static bool restart_v90_phase2_locked(const char *reason)
 {
+    int baud = 3200;
     int bps;
 
     if (g_mod != ME_MOD_V90 || !g_v34)
@@ -11906,6 +11929,17 @@ static bool restart_v90_phase2_locked(const char *reason)
      * an HSF that then declined V.90 left the V.34 fallback without one. */
     bps = me_v90_upstream_cap(g_v34_start_bps ? g_v34_start_bps
                                              : max_v34_bps_for_baud(3200));
+    /* V.90 §8.2.3.2/Table 9 and V.34 §10.1.2.3.4: INFO1d can omit the
+       highest symbol-rate row. Re-probe at a lower baud after repeated
+       receive failures on a Table 11 bearer at reduced bit rates. */
+    if (g_v90_table11_training_window
+        && g_v34_rx_rate_backoff_n >= 2 && v34_peer_supports_baud(g_v34, 3000)
+        && g_lim[LIM_MIN_RX] <= max_v34_bps_for_baud(3000)
+        && g_lim[LIM_MIN_TX] <= max_v34_bps_for_baud(3000)) {
+        baud = 3000;
+        if (bps > max_v34_bps_for_baud(baud))
+            bps = max_v34_bps_for_baud(baud);
+    }
     if (me_v90_upstream_3429_offered() && g_state != ME_DATA
         && v90_selected_upstream_baud_locked() == 5) {
         g_v90_3429_withdrawn = true;
@@ -11913,8 +11947,8 @@ static bool restart_v90_phase2_locked(const char *reason)
                "withdrawing 3429 for the rest of the call\n", reason);
         trace_phase("V90 3429 upstream withdrawn after a failed attempt");
     }
-    if (v34_restart(g_v34, 3200, bps, true) != 0) {
-        ME_LOG("[ME] V.90 Phase 2 restart failed (%d baud, %d bps)\n", 3200, bps);
+    if (v34_restart(g_v34, baud, bps, true) != 0) {
+        ME_LOG("[ME] V.90 Phase 2 restart failed (%d baud, %d bps)\n", baud, bps);
         trace_phase("V90 Phase2 restart failed");
         return false;
     }
@@ -12080,8 +12114,9 @@ static bool restart_v90_phase2_locked(const char *reason)
         g_phase_start_ms = trace_now_ms();
         ME_LOG("[ME] V.90: retraining out of data mode; DTE data clamped, "
                "error-control link retained (§9.5/§11.5)\n");
-        me_ec_redetect_after_retrain_locked();
     }
+    if (g_retrain_from_data || g_v90_table11_training_window)
+        me_ec_redetect_after_retrain_locked();
 
     /* Every caller of this helper is a §9.5 retrain, not a fresh startup:
        peer request, failed Jd/S exchange, failed §9.6, or carrier loss.
@@ -12092,11 +12127,11 @@ static bool restart_v90_phase2_locked(const char *reason)
     v34_v90_start_retrain_response(g_v34);
 
     g_v90_phase2_restarts++;
-    trace_phase("V90 restart Phase2: attempt=%u profile=3200/%d",
-                g_v90_phase2_restarts, bps);
-    ME_LOG("[ME] V.90: %s; restarting Phase 2 (%u, 3200 baud / %d bps)\n",
+    trace_phase("V90 restart Phase2: attempt=%u profile=%d/%d",
+                g_v90_phase2_restarts, baud, bps);
+    ME_LOG("[ME] V.90: %s; restarting Phase 2 (%u, %d baud / %d bps)\n",
            reason ? reason : "restart requested",
-           g_v90_phase2_restarts, bps);
+           g_v90_phase2_restarts, baud, bps);
     return true;
 }
 
@@ -12215,10 +12250,11 @@ static bool restart_v90_analogue_phase2_locked(const char *reason)
         g_retrain_from_data = true;
         ME_LOG("[ME] V.90 analogue: retraining out of data mode; DTE data "
                "clamped, error-control link retained (§9.5.2/§11.5)\n");
-        me_ec_redetect_after_retrain_locked();
     } else if (!g_retrain_from_data) {
         data_stack_prepare(bps);
     }
+    if (g_retrain_from_data || g_v90_table11_training_window)
+        me_ec_redetect_after_retrain_locked();
     g_state = ME_TRAINING;
     g_notch.active = false;
     notch_filter_init(&g_notch, 2400.0f, 30.0f, 8000.0f);
@@ -20581,7 +20617,12 @@ skip_8k_codewords:
                            must not read it as one. */
                         ds_set_fallback_buffered(&g_data_stack, false);
                         ds_set_alternative(&g_data_stack, false);
+                        /* On a Table 11 startup whose receive channel has
+                           already failed, retrain through V.90 Phase 2
+                           (§9.2.1.1.8) instead of spending the §11.6.2.1
+                           wait on that channel. Keep §11.6 for live links. */
                         if (me_v34_reneg_enabled()
+                            && !(g_v90_fallback_v34_logged && !g_data_connect_reported)
                             && v34_start_rate_renegotiation(g_v34) == 0) {
                             ME_LOG("[ME] V.34 data mode has stopped decoding; "
                                    "initiating a §11.6 rate renegotiation "
@@ -21494,6 +21535,13 @@ static void prepare_v90_analogue_phase3_locked(void)
          * and no PCM receiver is built. */
         g_mod = ME_MOD_V34;
         g_v90a_v34_active = true;
+        /* V.90 §9.2.2.1.9 starts a new V.34 Phase 3 here. Give that
+         * training its own budget once, even if Phase 2 used most of the
+         * V.90 budget. Repeat retrains keep the same overall deadline. */
+        if (!g_v90_table11_training_window && !g_data_connect_reported) {
+            g_phase_start_ms = trace_now_ms();
+            g_v90_table11_training_window = true;
+        }
         /* The 2400 Hz notch removes our own Phase 2 CC echo; at 3000/3200
          * baud it sits inside the V.34 receive band. */
         g_notch.active = false;
@@ -23290,6 +23338,12 @@ static void me_tx_audio_impl(int16_t *amp, int len)
                            prepare_v90_phase3_locked(), which no-ops from the next
                            call on. */
                         g_mod = ME_MOD_V34;
+                        /* V.90 §9.2.1.1.8: the negotiated V.34 Phase 3
+                           gets its own startup budget on the digital side. */
+                        if (!g_v90_table11_training_window && !g_data_connect_reported) {
+                            g_phase_start_ms = trace_now_ms();
+                            g_v90_table11_training_window = true;
+                        }
                         /* Our receive rate is chosen by B1, not by the
                            Phase-4 TRN measurement: on the first fallback to
                            connect (rf-tower-fb-6) TRN capped MP at 4800 while

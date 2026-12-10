@@ -2156,3 +2156,76 @@ In the modeled 269 ms case, the next V.90 retrain selected Table 11.
 V.34 LAPM reported CONNECT at 45.18 s on the caller and 45.22 s on the
 answerer, after which both DTEs received 6528 octets byte-exact as their
 first payload. The full exchange finished at 56.62 s.
+
+### Nearby 10 dB bilateral echo delays
+
+The sweep uses 263–271.5 ms in 0.5 ms steps in A-law and µ-law,
+plus single-sample offsets around 267 and 269 ms. Each DTE starts
+writing 6528 random octets at its own CONNECT, and the receiver must
+deliver that exact string first. The test also flags any buffered V.14
+fallback. An ordinary case allows 145 s of simulated call time and a
+6 s hold before checking the final byte stream.
+
+The baseline passed 53 of 60 cases. With the fixes, all 60 delivered
+both first payloads byte-exact over V.34 LAPM or MNP. No case used
+buffered V.14, and the largest gap between the two DTE CONNECT results
+was 0.36 s. The slowest full exchange completed at 132.20 s.
+
+The sweep exposed three distinct ways for the caller and answerer to
+lose agreement about whether the bearer was ready.
+
+- At 266.75 ms in A-law, the digital answerer reported V.14 CONNECT at
+  42.86 s while the analogue receiver was already losing its channel.
+  The same failure appeared at three other law/delay combinations.
+  On Table 11, the answerer now includes the short V.34 §11.6.2.1
+  recovery interval in its default V.42 §7.2.1.3 detection budget, in
+  addition to the local receive-loss observation. It uses this budget
+  even when detection first starts after Table 11. An explicit T400
+  supplies its own budget under V.42 §9.1.1.
+- At 267.5 ms in A-law, the caller reported MNP CONNECT at 86.68 s
+  and the answerer at 99.26 s. Neither first payload arrived intact.
+  For a Table 11 MNP originator with \(k > 1\), a CRC-valid data-phase
+  LA or LT now confirms that its establishment LA reached the responder.
+  Annex A §§A.7.1.2–3 establishes the link with LR/LA, and
+  §§A.7.3.3.2 and A.7.5.4 provide an idle LA on T404. Retrains during
+  an unfinished MNP establishment restart detection at the recovered
+  bearer.
+- At 268.5 ms in A-law, the caller entered the negotiated V.34 Phase 3
+  at 64.96 s and timed out to V.22bis at 66.66 s while the answerer was
+  still in V.34. The first Table 11 choice now arms a fresh V.34
+  training window on both sides (V.90 §§9.2.1.1.8 and 9.2.2.1.9).
+
+The digital answerer uses the V.90 Phase 2 retrain after confirmed
+receive loss before CONNECT. After two receive-rate back-offs it can
+omit the 3200-baud INFO1d row and retry at 3000 baud where permitted
+(V.90 §8.2.3.2/Table 9, V.34 §10.1.2.3.4 and V.250 §6.4.1).
+This also works after CONNECT, where V.34 §11.5 keeps the
+error-control link and its queued payload. When the analogue modem
+restarts LAPM after a retrain, an RR poll after UA confirms its peer
+is still in data before reporting CONNECT (V.42 §§8.2.3.1 and
+8.3.2.1). An optional V.34 §11.6 receive-rate increase waits for
+CONNECT and the first received error-controlled data frame.
+
+| 10 dB bilateral return | Baseline | First CONNECT after | Both first payloads complete after |
+|---|---|---:|---:|
+| A-law, 266.75 ms | Answerer V.14 at 42.86 s, payloads lost | 65.88 s | 73.84 s |
+| A-law, 267.375 ms | LAPM CONNECT at 85.22 s, payloads incomplete | 86.62 s | 97.04 s |
+| A-law, 267.5 ms | MNP caller at 86.68 s, answerer at 99.26 s, payloads lost | 93.96 s | 132.20 s |
+| A-law, 268.5 ms | Caller timed out from V.34 to V.22bis | 83.02 s | 93.70 s |
+| A-law, 269.375 ms | Answerer V.14 at 74.12 s, payloads lost | 68.18 s | 81.52 s |
+| µ-law, 269.5 ms | Answerer V.14 at 57.28 s, payloads lost | 78.50 s | 88.94 s |
+| A-law, 271.5 ms | Answerer V.14 at 56.72 s, payloads lost | 78.28 s | 88.74 s |
+
+At 266.875 ms in A-law, LAPM retained both first payloads across the
+3000-baud retrain after CONNECT. The exchange finished at 80.90 s. At
+266.75 ms in µ-law the two DTEs reported CONNECT 40 ms apart and
+finished both payloads at 101.72 s. An intermediate build had opened
+an optional rate increase 11.16 s before the caller reported CONNECT
+on that same loop.
+
+The separate 9.9 dB / 267 ms A-law control still suppressed V.14 on
+receive loss. The two LAPM CONNECT results were 40 ms apart. Its
+exact transfer finished in 112.48 s, up from 70.84 s before these
+changes. The 20 dB controls still reached V.90 at 37.26 s in A-law
+and 17.58 s in µ-law, with exact payloads. All measurements are modeled
+loopback results.

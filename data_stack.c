@@ -617,6 +617,11 @@ static void ds_mnp_status(void *user_data, int status)
         }
         event = DS_LINK_UNSUPPORTED;
         break;
+    case MNP_STATUS_PEER_UNCONFIRMED:
+        /* A valid LR already showed that the peer supports error control. */
+        s->link_ready = false;
+        event = DS_LINK_UNSUPPORTED;
+        break;
     case MNP_STATUS_DISCONNECTED:
         s->link_ready = false;
         event = DS_LINK_DISCONNECTED;
@@ -638,6 +643,8 @@ static mnp_t *ds_mnp_new(data_stack_t *s, int lr_tries, int answer_wait_ms)
     if (m) {
         mnp_set_establish_limit(m, lr_tries, answer_wait_ms);
         mnp_set_compression(m, s->mnp5_offer);
+        if (s->mnp_confirm_peer)
+            mnp_require_peer_confirmation(m);
     }
     return m;
 }

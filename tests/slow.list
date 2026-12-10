@@ -21,7 +21,22 @@
 
 # V.42 7.2.1.3 / V.34 11.5 and 11.6: keep a lost receive channel offline
 # until error control establishes on the recovered V.34 bearer.
-./engine_pair_test --alaw --expect V34 --both-env ME_MODE=v90 --call-env ME_V90_ROLE=analogue --loop-echo-db 9.9 --loop-echo-delay 2136 --both-at ATS2=255 --answer-log "withholding V.14 fallback" --both-log "MNP connected" --both-nolog "no error-control peer" --seconds 100 --hold-seconds 6 --payload-random-bytes 6528 --payload-on-connect --payload-first
+./engine_pair_test --alaw --expect V34 --both-env ME_MODE=v90 --call-env ME_V90_ROLE=analogue --loop-echo-db 9.9 --loop-echo-delay 2136 --both-at ATS2=255 --answer-log "withholding V.14 fallback" --both-log "V.42 LAPM connected" --both-nolog "no error-control peer" --max-connect-gap-ms 3000 --seconds 120 --hold-seconds 6 --payload-random-bytes 6528 --payload-on-connect --payload-first
+
+# V.90 Table 9 and Table 11: repeated receive loss at 3200 baud needs
+# another probe at 3000. The caller's first MNP attempt is still unconfirmed.
+./engine_pair_test --alaw --expect V34 --both-env ME_MODE=v90 --call-env ME_V90_ROLE=analogue --loop-echo-db 10 --loop-echo-delay 2140 --both-at ATS2=255 --answer-log "profile=3000/28800" --both-log "V.42 LAPM connected" --both-nolog "no error-control peer" --max-connect-gap-ms 3000 --seconds 145 --hold-seconds 6 --payload-random-bytes 6528 --payload-on-connect --payload-first
+
+# V.34 11.5: recover at a lower symbol rate even after CONNECT, while LAPM
+# retains the first payload across the retrain.
+./engine_pair_test --alaw --expect V34 --both-env ME_MODE=v90 --call-env ME_V90_ROLE=analogue --loop-echo-db 10 --loop-echo-delay 2135 --both-at ATS2=255 --answer-log "profile=3000/28800" --both-log "V.42 LAPM connected" --both-nolog "no error-control peer" --max-connect-gap-ms 3000 --seconds 110 --hold-seconds 6 --payload-random-bytes 6528 --payload-on-connect --payload-first
+
+# V.90 9.2.2.1.9: V.34 Phase 3 gets a training budget after a late Table 11.
+./engine_pair_test --alaw --expect V34 --both-env ME_MODE=v90 --call-env ME_V90_ROLE=analogue --loop-echo-db 10 --loop-echo-delay 2148 --both-at ATS2=255 --call-log "INFO1a chose V.34 (Table 11)" --call-nolog "timeout -> fallback V22BIS" --both-log "V.42 LAPM connected" --both-nolog "no error-control peer" --seconds 110 --hold-seconds 6 --payload-random-bytes 6528 --payload-on-connect --payload-first
+
+# V.42 7.2.1.3 and Annex A A.7.3.3.2: wait through peer recovery and
+# confirm MNP data phase before the first payload is written at CONNECT.
+./engine_pair_test --alaw --expect V34 --both-env ME_MODE=v90 --call-env ME_V90_ROLE=analogue --loop-echo-db 10 --loop-echo-delay 2155 --both-at ATS2=255 --both-log "MNP connected" --both-nolog "no error-control peer" --seconds 100 --hold-seconds 6 --payload-random-bytes 6528 --payload-on-connect --payload-first
 
 # K56flex Draft 0.23 4.12: 64 KiB random binary each way at 60k, then
 # hold DATA for another 20 s. Both laws, LAPM/V.42bis and raw V.14.

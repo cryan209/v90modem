@@ -19,6 +19,7 @@
  *                    [--expect-hangup] [--expect-no-connect] [--payload-lines N]
  *                    [--payload-printable PREFIX] [--payload-reps N]
  *                    [--payload-random-bytes N] [--payload-first]
+ *                    [--max-connect-gap-ms MS]
  *                    [--delay-frames N] [--delay-to-call N] [--delay-to-answer N]
  *
  * SEQ is "A|B|C": those strings must appear in that side's DTE stream, in that
@@ -575,6 +576,7 @@ int main(int argc, char **argv)
     int stall_until = -1;
     const char *expect = NULL;
     const char *expect_connect = NULL;
+    double max_connect_gap_ms = -1.0;
     uint8_t tx[2][2*FRAME];     /* a linear side's are int16 */
     int frames;
     int failed = 0;
@@ -618,6 +620,16 @@ int main(int argc, char **argv)
             expect = argv[++i];
         } else if (!strcmp(argv[i], "--expect-connect") && i + 1 < argc) {
             expect_connect = argv[++i];
+        } else if (!strcmp(argv[i], "--max-connect-gap-ms") && i + 1 < argc) {
+            char *end;
+            const char *value = argv[++i];
+
+            max_connect_gap_ms = strtod(value, &end);
+            if (end == value || *end || !isfinite(max_connect_gap_ms)
+                || max_connect_gap_ms < 0.0) {
+                fprintf(stderr, "--max-connect-gap-ms needs a non-negative time\n");
+                return 2;
+            }
         } else if ((!strcmp(argv[i], "--call-at") || !strcmp(argv[i], "--answer-at")
                     || !strcmp(argv[i], "--both-at")) && i + 1 < argc) {
             int both = argv[i][2] == 'b';
@@ -803,7 +815,7 @@ int main(int argc, char **argv)
                     "       [--both-at CMD] [--call-at CMD] [--answer-at CMD]\n"
                     "       [--both-after CMD] [--call-after CMD] [--answer-after CMD] [--fax-hdlc]\n"
                     "       [--loop-echo-db DB | --loop-echo-to-call DB | --loop-echo-to-answer DB]\n"
-                    "       [--loop-echo-delay SAMPLES]\n"
+                    "       [--loop-echo-delay SAMPLES] [--max-connect-gap-ms MS]\n"
                     "       [--fdm-slot K [--fdm-rate HZ] [--fdm-taps P] [--fdm-bank-slots N]\n"
                     "        [--fdm-level-dbfs L] [--fdm-tap PATH] [--fdm-call-linear]]\n", argv[0]);
             return 2;
@@ -1024,6 +1036,20 @@ int main(int argc, char **argv)
        (DS_TX_BIT_DUMP / DS_RX_BIT_DUMP) covers more than the payload. */
     if (hold_seconds > 0)
         pump_frames(side, tx, (int) (hold_seconds*8000.0/FRAME), frames);
+
+    if (max_connect_gap_ms >= 0.0) {
+        if (side[0].connect_frame < 0 || side[1].connect_frame < 0) {
+            printf("  FAIL: both DTEs must report CONNECT to measure the gap\n");
+            failed = 1;
+        } else {
+            double gap = fabs((double)side[0].connect_frame - side[1].connect_frame)*FRAME/8.0;
+
+            if (gap > max_connect_gap_ms) {
+                printf("  FAIL: CONNECT gap %.0f ms exceeds %.0f ms\n", gap, max_connect_gap_ms);
+                failed = 1;
+            }
+        }
+    }
 
     /* Questions for the DTE to ask after the call phase (ATI6...).  The peers
        are still running; the AT interpreter is on their PTY reader thread, so
