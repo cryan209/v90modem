@@ -44,6 +44,7 @@ struct v90_analogue_phase3_s {
     vpcm_cp_frame_t        cp;
     bool                   phase4_started;
     bool                   phase4_failed;
+    bool                   full_dil_no_cp;
     bool                   startup_data_reached;
     bool                   upstream_data_started;
     int                    upstream_rate_n;
@@ -336,6 +337,7 @@ static void start_phase4(v90_analogue_phase3_t *s)
         if (!v90_analogue_phase4_build_cp(m, s->law, s->digital_max_tx_dbm0,
                                           s->shaping_redundancy, ld,
                                           &s->cpt, &s->cp, &s->cp_margin)) {
+            s->full_dil_no_cp = m->coverage >= 1.0;
             s->phase4_failed = true;
             return;
         }
@@ -634,6 +636,11 @@ const v90_analogue_phase4_t *v90_analogue_phase3_phase4_state(const v90_analogue
 bool v90_analogue_phase3_phase4_failed(const v90_analogue_phase3_t *s)
 {
     return s  &&  s->phase4_failed;
+}
+
+bool v90_analogue_phase3_full_dil_no_cp(const v90_analogue_phase3_t *s)
+{
+    return s && s->full_dil_no_cp;
 }
 
 bool v90_analogue_phase3_phase4_retrain_due(const v90_analogue_phase3_t *s)

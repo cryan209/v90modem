@@ -1684,8 +1684,10 @@ renegotiation works from either side.
 
 - `ME_V90A_CHOOSE_V34=1`: on the first INFO1a. This is a test hook; AT+MS has
   no field for "V.90 negotiated, V.34 chosen at INFO1a".
-- After `ME_V90A_V34_AFTER_FAILURES` §9.4.2 Phase 4 failures in one call
-  (default 2, 0 never): on the next §9.5.2 retrain.
+- After `ME_V90A_V34_AFTER_FAILURES` §9.4.2 Phase 4 failures in one call,
+  on the next §9.5.2 retrain. An explicit 0 disables this trigger. The
+  default is two failures, or one failure when a full DIL yields no legal
+  CP/CPt pair.
 - At the training timeout of a call still in V.90: one more §9.5.2 retrain
   that chooses V.34, with a fresh training window. This replaces the
   `V90 timeout -> fallback V22BIS`, which has no place after a V.90 Phase 2.
@@ -1980,3 +1982,31 @@ this time at 15.78 s. The 267 ms / 30 dB A-law row went from 30666 to
 Its downstream payload took 2.62 s after CONNECT, up from 2.38 s. Both
 clean controls still stopped at 53% and carried 56000/31200 bit/s.
 These measurements use the modeled bearer.
+
+### Fall back when a full DIL yields no legal constellation
+
+On the 18 ms / 10 dB A-law hybrid loop, the receiver completed DIL but
+could not build a legal §8.5.2 CP/CPt pair even at the bottom of the margin
+ladder. With the default policy, that result now selects V.34 in the next
+§9.5.2.1 retrain's INFO1a (§9.2.2.1.9, Table 11). An explicit retry count
+still controls the choice. Calls that find a CP/CPt pair can continue
+trying V.90 under the regular retry policy.
+
+V.34 connected at 34.38 s, down from 61.76 s, at 7200/28800 bit/s
+downstream/upstream. Both modems completed the V.42 Annex A MNP procedure
+before reporting CONNECT and delivered all 6528 octets byte-exact in each
+direction. With an explicit retry count of two, the same loop repeated its
+61.76 s V.34 LAPM result. The tested 18 ms / 10 dB µ-law loop builds a
+0.5σ CP and still takes two V.90 Phase 4 failures before choosing V.34.
+
+The same build stays in V.90 at 20 dB in µ-law. On the 18 ms loop it
+connected on the first attempt at 15.76 s at 28000/28800 bit/s. On the
+267 ms loop it connected on the first attempt at 17.58 s at 28000/31200
+bit/s. Both calls used LAPM and delivered 6528 octets exactly each way.
+The 267 ms / 20 dB A-law loop reached V.90 at 37.26 s after a retrain.
+At 267 ms / 10 dB in A-law the receiver still found a 1σ plan on both
+attempts. After the regular V.34 fallback, the answerer reported CONNECT
+at 50.08 s in V.14 and the caller reported CONNECT at 82.70 s over LAPM.
+The downstream payload did not arrive intact within 135 s, with either
+the default policy or an explicit retry count of two. These are modeled
+loopback measurements.

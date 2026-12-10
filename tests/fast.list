@@ -839,7 +839,11 @@ PAIR_RETRAIN=answer ME_DATA_FRAMING=lapm ./v32bis_engine_pair_test alaw v8
 # V.90 8.4.2/8.4.3: an echo-driven level break inside Jd must yield to Jd's
 # CRC and the following J'd, so DIL starts on time and no retrain is needed.
 ./engine_pair_test --alaw --expect V90 --both-env ME_MODE=v90 --call-env ME_V90_ROLE=analogue --loop-echo-db 20 --loop-echo-delay 144 --both-at ATS2=255 --both-log "V.42 LAPM connected" --call-nolog "retrain attempt=" --seconds 30 --hold-seconds 6 --payload-random-bytes 6528 --payload-on-connect --payload-first
+./engine_pair_test --expect V90 --both-env ME_MODE=v90 --call-env ME_V90_ROLE=analogue --loop-echo-db 20 --loop-echo-delay 144 --both-at ATS2=255 --both-log "V.42 LAPM connected" --call-nolog "retrain attempt=" --seconds 30 --hold-seconds 6 --payload-random-bytes 6528 --payload-on-connect --payload-first
 ./engine_pair_test --alaw --expect V90 --both-env ME_MODE=v90 --call-env ME_V90_ROLE=analogue --loop-echo-db 30 --loop-echo-delay 2136 --both-at ATS2=255 --both-log "V.42 LAPM connected" --seconds 30 --hold-seconds 6 --payload-random-bytes 6528 --payload-on-connect --payload-first
+# V.90 8.5.2/9.2.2.1.9: no legal CP/CPt after a full DIL selects Table 11
+# on the first retrain. Both DTEs wait for error control and send on CONNECT.
+./engine_pair_test --alaw --expect V34 --both-env ME_MODE=v90 --call-env ME_V90_ROLE=analogue --loop-echo-db 10 --loop-echo-delay 144 --both-at ATS2=255 --call-log "full DIL yielded no legal" --call-log "after 1 Phase 4 failure(s)" --both-log "MNP connected" --both-nolog "no error-control peer" --seconds 55 --hold-seconds 6 --payload-random-bytes 6528 --payload-on-connect --payload-first
 # V.90 9.4.2 / V.42 7.2.1: the digital answerer hears B1 on both attempts
 # while the caller still waits for B1d. Both PTYs send on their own CONNECT.
 # Use a short payload so the noisy V.34 downstream can carry it in one I frame.

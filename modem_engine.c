@@ -4813,7 +4813,6 @@ static const char *me_v90_tx_stage_name(int tx_phase)
 }
 
 static bool     g_v90a_complete_logged = false;
-static bool     g_v90a_failed_logged = false;
 static bool     g_v90a_retrain_logged = false;
 static uint64_t g_v90a_data_start_samples = 0;
 static bool     g_v90a_rr_triggered = false;
@@ -4850,21 +4849,27 @@ static bool     g_v90a_dil_valid = false;
  *
  * ME_V90A_CHOOSE_V34=1 makes the first INFO1a choose V.34 (for testing).
  * ME_V90A_V34_AFTER_FAILURES=N chooses it after N §9.4.2 Phase 4 failures in
- * one call (default 2; 0 never).  docs/v90_analogue_role.md.
+ * one call (default 2; 0 never). With the default policy, a full DIL
+ * sweep that cannot build a legal CP/CPt pair (§8.5.2) is enough to choose
+ * Table 11 on the next §9.5.2.1 retrain. See docs/v90_analogue_role.md.
  */
 static unsigned g_v90a_phase4_failures = 0;
 static bool     g_v90a_v34_forced_by_timeout = false;
+static bool     g_v90a_full_dil_no_cp = false;
 /* This call is running V.34 because OUR INFO1a chose it.  Retrains go back
  * through V.90 Phase 2 (§9.2.2.1.9), so the V.34 retrain path routes here. */
 static bool     g_v90a_v34_active = false;
 
 static bool me_v90a_choose_v34(void)
 {
-    int after;
-
     if (parse_env_int("ME_V90A_CHOOSE_V34", 0) != 0 || g_v90a_v34_forced_by_timeout)
         return true;
-    after = parse_env_int("ME_V90A_V34_AFTER_FAILURES", 2);
+
+    const char *configured = getenv("ME_V90A_V34_AFTER_FAILURES");
+    if (g_v90a_full_dil_no_cp && (!configured || !*configured))
+        return true;
+
+    int after = parse_env_int("ME_V90A_V34_AFTER_FAILURES", 2);
     return after > 0 && g_v90a_phase4_failures >= (unsigned) after;
 }
 
@@ -11310,7 +11315,6 @@ static void cleanup_v34_v90_training_locked(void)
     }
     g_v90a_started = false;
     g_v90a_complete_logged = false;
-    g_v90a_failed_logged = false;
     g_v90a_retrain_logged = false;
     g_v90a_data_start_samples = 0;
     g_v90a_rr_triggered = false;
@@ -11348,6 +11352,7 @@ static void cleanup_v34_v90_training_locked(void)
     g_v90_phase2_restarts = 0;
     g_v90a_phase4_failures = 0;
     g_v90a_v34_forced_by_timeout = false;
+    g_v90a_full_dil_no_cp = false;
     g_v90a_v34_active = false;
     /* Per call, not per process: this server runs many calls in one. */
     vpcm_analogue_peer_reset(&g_v90a_peer);
@@ -12134,7 +12139,6 @@ static bool restart_v90_analogue_phase2_locked(const char *reason)
     }
     g_v90a_started = false;
     g_v90a_complete_logged = false;
-    g_v90a_failed_logged = false;
     g_v90a_retrain_logged = false;
     g_v90a_data_start_samples = 0;
     g_v90a_rr_triggered = false;
@@ -16681,7 +16685,6 @@ static void v8_result_handler(void *user_data, v8_parms_t *result)
             }
             g_v90a_started = false;
             g_v90a_complete_logged = false;
-            g_v90a_failed_logged = false;
             g_v90a_retrain_logged = false;
             g_v90a_data_start_samples = 0;
             g_v90a_rr_triggered = false;
@@ -21754,7 +21757,14 @@ static void me_v90_analogue_progress_locked(void)
     if (v90_analogue_phase3_phase4_retrain_due(g_v90a)) {
         if (!g_v90a_retrain_logged) {
             g_v90a_retrain_logged = true;
-            ME_LOG("[ME] V.90 analogue: §9.4.2 B1d/constellation deadline; initiating §9.5.2.1 retrain\n");
+            if (v90_analogue_phase3_full_dil_no_cp(g_v90a)) {
+                g_v90a_full_dil_no_cp = true;
+                ME_LOG("[ME] V.90 analogue: full DIL yielded no legal §8.5.2 CP/CPt pair; initiating §9.5.2.1 retrain\n");
+            } else if (v90_analogue_phase3_phase4_failed(g_v90a)) {
+                ME_LOG("[ME] V.90 analogue: Phase 4 setup failed; initiating §9.5.2.1 retrain\n");
+            } else {
+                ME_LOG("[ME] V.90 analogue: §9.4.2 B1d/constellation deadline; initiating §9.5.2.1 retrain\n");
+            }
             trace_phase("V90a Phase4 retrain required");
             g_v90a_phase4_failures++;
         }
@@ -21812,26 +21822,6 @@ static void me_v90_analogue_progress_locked(void)
             g_state = ME_HANGUP;
         return;
     }
-
-    /*
-     * Say why Phase 4 did not arm, and say it from here.
-     *
-     * This used to sit at the end of the block below, which is one-shot on
-     * "Phase 3 complete" -- and the handover happens on a *later* receive
-     * batch than the one that completes Phase 3, so the flag was always still
-     * false when it was read and the message could never print.  Measured
-     * live (run 77): a call whose measurement yielded no constellation logged
-     * nothing at all between "DIL measured" and the hold, which is the one
-     * case where the engine most needs to speak.
-     */
-    if (v90_analogue_phase3_phase4_failed(g_v90a)  &&  !g_v90a_failed_logged) {
-        g_v90a_failed_logged = true;
-        ME_LOG("[ME] V.90 analogue: the measurement yielded no constellation "
-               "§8.5.2 would let us offer; Phase 4 cannot start (§9.4.2.1 has "
-               "nothing to put in a CPt)\n");
-        trace_phase("V90a Phase4 build failed");
-    }
-    /*endif*/
 
     if (!v90_analogue_phase3_complete(g_v90a)  ||  g_v90a_complete_logged)
         return;

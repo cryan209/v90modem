@@ -122,8 +122,10 @@ const v90_dil_measurement_t *v90_analogue_phase3_measurement(const v90_analogue_
  * receiver instead of the Phase 3 one.
  */
 const v90_analogue_phase4_t *v90_analogue_phase3_phase4_state(const v90_analogue_phase3_t *s);
-/* The measurement produced no constellation §8.5.2 would let us offer. */
+/* Phase 4 could not start or continue. */
 bool v90_analogue_phase3_phase4_failed(const v90_analogue_phase3_t *s);
+/* One complete DIL sweep yielded no legal §8.5.2 CP/CPt pair. */
+bool v90_analogue_phase3_full_dil_no_cp(const v90_analogue_phase3_t *s);
 /* §9.4.2: no B1d within 15 s plus five round trips, or no usable CP. */
 bool v90_analogue_phase3_phase4_retrain_due(const v90_analogue_phase3_t *s);
 /* What is being transmitted, once Phase 4 has started.  NULL before that. */

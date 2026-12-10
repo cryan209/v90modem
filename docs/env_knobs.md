@@ -269,7 +269,7 @@ or the makefile, `s` a script, `d` a current doc, `h` `docs/project_history.md`
 | `ME_V90A_SLOT_LEVELS` | modem_engine.c | 1 | d | V.90 analogue role: configuration and the open real-loop investigation |
 | `ME_V90A_TRN1D_ADAPT` | modem_engine.c |  | - | open investigation: V.90 analogue role over a real loop |
 | `ME_V90A_TRN1D_MU` | modem_engine.c |  | - | open investigation: V.90 analogue role over a real loop |
-| `ME_V90A_V34_AFTER_FAILURES` | modem_engine.c | 2 | d | V.90 analogue role: choose V.34 in INFO1a after N 9.4.2 Phase 4 failures (default 2, 0 never) |
+| `ME_V90A_V34_AFTER_FAILURES` | modem_engine.c | 2 | d | Explicitly choose V.34 in INFO1a after N Phase 4 failures (0 disables this trigger). With the setting unset, a full DIL with no legal CP/CPt also triggers the choice after one failure. |
 | `ME_V90_ANALOGUE_DIL` | modem_engine.c |  | d | V.90 analogue role: configuration and the open real-loop investigation |
 | `ME_V90_ANALOGUE_INFO1A_REPEATS` | v34tx.c |  | dh | V.90 analogue role: configuration and the open real-loop investigation |
 | `ME_V90_ANALOGUE_INFO1D_TIMEOUT` | v34tx.c |  | dh | V.90 analogue role: configuration and the open real-loop investigation |
