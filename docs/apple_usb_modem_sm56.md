@@ -5319,5 +5319,42 @@ Against soak r (29 of 30, r-13 lost to this same Ri stall), the three
 burst guards together now catch every burst onset seen on this bench:
 during V.8, during INFO1/TRN, and before CPt.
 
+**What the bursting state looks like, and an untested USB lead
+(2026-12-10, offline).** Measured over our Phase 3 TRN on bursting calls
+(v90d silent), after a 10-30 ms linear echo fit:
+
+- **It is a steady floor, not separate clicks.** 4.0-4.8 kHz peak/median
+  is 10-16 dB over 0.9 s, and impulses above 30x the median occur 0-3
+  times a second. The "3-5 ms bursts" of the data-mode measurements are
+  this floor's loudest parts.
+- **It rises with frequency and has no lines.** On q-on3, q-off10 and p-23
+  the residual spectrum climbs about 14 dB from 300-1000 Hz to
+  3600-4000 Hz, 17-31 dB above clean calls (q-on1, q-off1: flat at -77
+  dBFS). Nothing sits at multiples of 1 kHz, so it is not per-USB-frame.
+- **It is not a wandering echo delay.** Fitting the echo afresh on each
+  100 ms block lowers the residual by only 0.3-0.8 dB (q-on3).
+- **It scales with our transmit.** Soaks j and k, with TX cut 10 dB to
+  -33 dBFS, read 6-8 dB lower in the same band. That is distortion of
+  what we send, not added noise, and not a clipping knee.
+- **No call gives both ends quiet after onset,** so whether the floor
+  needs our TX at all is not measurable from the recordings.
+
+Rising with frequency and proportional to the signal is the shape of
+timing error on our transmit samples. One timing fault on our side is
+certain. The Apple's OUT endpoint (0x03) is asynchronous, with the IN
+endpoint (0x82) declared as its implicit feedback. USB Audio then has the
+host size each OUT packet to the matching IN packet's sample count. The
+bench ignores this and sends a fixed 9/10 pattern of exactly 9.6 samples
+per ms, while the IN stream runs at 9.6011-9.6021 per ms (+115 to +215 ppm;
+a session's first 24 IN packets carry 11 samples, so short calls read
+high). The device's DAC therefore gets about 1-2 samples a second fewer
+than it plays. How it absorbs that (sample repeat, underrun, or an
+internal rate adapter) is unknown. Stepping the 9/10 pattern's phase
+(above) tested phase, not rate. Against the lead: one onset per session
+and at random times fits a FIFO reaching an edge, but onsets at JM
+arrival in CM, with nothing else changing on our side, are less easy to
+explain that way. The decisive test is to size OUT packets from IN
+packets and soak against the current pacing.
+
 The bench program, its engine hooks and the soak scripts are in
 `tools/ht802_bench/` (README there).
