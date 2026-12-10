@@ -21439,6 +21439,18 @@ SPAN_DECLARE(int) v34_data_carrier_lost(v34_state_t *s)
 }
 /*- End of function --------------------------------------------------------*/
 
+SPAN_DECLARE(int) v34_data_loss_observation_ms(const v34_state_t *s)
+{
+    if (!s || s->rx.baud_rate < V34_BAUD_RATE_2400 || s->rx.baud_rate > V34_BAUD_RATE_3429)
+        return 0;
+
+    int baud = baud_rate_parameters[s->rx.baud_rate].baud_rate;
+    int symbols = V34_DATA_LOST_SETTLE_SYMBOLS + V34_DATA_LOST_SYMBOLS;
+
+    return (symbols*1000 + baud - 1)/baud;
+}
+/*- End of function --------------------------------------------------------*/
+
 /* Called when a recovery has been started for this loss, so the same one does
    not start another.  The run restarts from zero and the settle window is
    re-armed, so a recovery that does not fix anything raises the condition

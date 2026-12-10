@@ -2010,3 +2010,33 @@ at 50.08 s in V.14 and the caller reported CONNECT at 82.70 s over LAPM.
 The downstream payload did not arrive intact within 135 s, with either
 the default policy or an explicit retry count of two. These are modeled
 loopback measurements.
+
+### Keep the answerer offline while V.34 recovers after V.90
+
+The 267 ms / 10 dB A-law loop entered V.34 data mode at 49.34 s on the
+answerer. V.42 detection expired at 50.08 s and the answerer reported
+CONNECT in V.14. Its V.34 receiver declared sustained loss about two
+seconds into data mode. On the next attempt it reached the same loss
+verdict while waiting for the recovery dwell to expire. Increasing T400
+to 6 s postponed the early CONNECT to 67.60 s on that attempt and still
+lost the downstream payload.
+
+After detection starts in V.90 and resumes on a Table 11 V.34 link, the
+default answerer T400 receives the V.34 loss detector's observation
+window in addition to its normal bit budget (V.42 §§7.2.1.3, 9.1.1).
+ODP and valid LAPM or alternative-procedure frames are accepted during
+that window. A V.34 loss verdict suppresses buffered V.14 for the
+attempt, including while recovery is waiting for the §11.5/§11.6 dwell.
+The existing recovery limit still bounds retries. An explicit T400
+setting supplies its own budget.
+
+The long loop reported CONNECT at 82.64 s on the caller and 82.70 s on
+the answerer, both over LAPM, at 7200/19200 bit/s on their respective
+receive paths. On the regression rerun the caller again connected at
+82.64 s. The answerer reported CONNECT at 102.66 s after a further V.34
+recovery, at 14400 bit/s. Each DTE received all 6528 octets byte-exact as
+its first payload in both runs. Downstream took 26.46 s and 27.86 s from
+the first CONNECT, respectively.
+The 18 ms / 10 dB A-law control still established V.34/MNP at 34.38 s on
+the caller and delivered the same payload exactly in each direction.
+These are modeled loopback measurements.

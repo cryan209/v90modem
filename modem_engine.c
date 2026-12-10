@@ -1107,6 +1107,8 @@ static void data_stack_prepare(int bit_rate)
    upstream data bit -- had been decoded at all (reference-data/artifacts/slm-v90-lapm3).  So
    T400 restarts on that first bit. */
 static v90_state_t *g_v90;   /* defined below; the digital role's V.90 state */
+static v34_state_t *g_v34 = NULL;
+static bool g_v90_fallback_v34_logged = false;
 static bool g_data_rx_first_bit_seen;
 static bool g_data_t400_deferred;
 static uint64_t g_data_t400_hold_until_samples;
@@ -1315,6 +1317,21 @@ static int data_stack_start_online_ex(int bit_rate, bool calling_party, bool red
         }
         ds_v42_restart_t400(&g_data_stack, backstop_ms);
         g_data_t400_deferred = true;
+    }
+    /* V.42 §7.2.1.3 starts T400 on an established physical connection.
+       When a V.90 answerer restarts detection after an INFO1a Table 11
+       retrain, V.34 training can report success before its §11.5/§11.6
+       loss detector has had time to disqualify the channel.
+       Listen for detection and link-establishment frames immediately, but
+       allow the loss observation before concluding there is no peer. Use
+       the RX bit rate here, before LAPM switches to the TX clock. An
+       explicit T400 setting (V.42 §9.1.1) supplies its own budget. */
+    if (result == 0 && g_data_stack.v42 && detect && !calling_party
+        && g_mod == ME_MOD_V34 && g_v90_fallback_v34_logged
+        && g_v90_answer_confirm_lapm && ds_v42_t400_ms() == 0) {
+        int observe_ms = v34_data_loss_observation_ms(g_v34);
+
+        ds_v42_restart_t400(&g_data_stack, g_data_stack.t400_ms + observe_ms);
     }
     if (result == 0 && g_data_stack.v42 && v34_test_bad_first_b1())
         ds_v42_restart_t400(&g_data_stack, 350);
@@ -1654,7 +1671,6 @@ static v32bis_state_t *g_v32bis  = NULL;
    V.34's Phase 3. The library's 256-sample near-end canceller cannot span
    the ~240 ms network/hybrid return on the RasFinder SIP bearer. */
 static v34_line_ec_t g_v32bis_lec;
-static v34_state_t    *g_v34     = NULL;
 
 /* V.90 state (Phase 3/4 TX and data mode) */
 static v90_state_t   *g_v90     = NULL;
@@ -1662,7 +1678,6 @@ static bool           g_v90_phase3_started = false;
 static bool           g_v90_completion_deferred_logged = false;
 static bool           g_v90_wait_info1_logged = false;
 static bool           g_v90_reject_info1a_logged = false;
-static bool           g_v90_fallback_v34_logged = false;
 /* Consecutive Phase 3 attempts that ended without a CRC-valid Ja descriptor.
  * Per call, not per process -- this server runs many calls in one. */
 static int            g_v90_ja_failed_attempts = 0;
@@ -19925,6 +19940,17 @@ skip_8k_codewords:
                     }
                     me_k56c_rx_locked(amp, len);
                     ME_CB_PROF(1, v34_rx(g_v34, filtered, len));
+                    /* V.42 §7.2.1.3: failed detection on a lost V.34
+                     * receive channel is not evidence for V.14. This also
+                     * applies while §11.5/§11.6 recovery is in its dwell. */
+                    if (g_mod == ME_MOD_V34 && g_state == ME_DATA
+                        && g_v90_fallback_v34_logged && !g_data_connect_reported
+                        && g_data_stack.fallback_buffered && v34_data_carrier_lost(g_v34)) {
+                        ds_set_fallback_buffered(&g_data_stack, false);
+                        if ((int) g_loss_retrains < me_v34_max_loss_retrains())
+                            g_data_loss_recovering = true;
+                        ME_LOG("[ME] V.34 receive loss during error-control negotiation; withholding V.14 fallback\n");
+                    }
                     me_v90_report_deferred_connect();
                     me_rx_accounting_check();
                     if (g_mod == ME_MOD_V90 && g_state == ME_TRAINING

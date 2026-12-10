@@ -610,6 +610,8 @@ SPAN_DECLARE(int) v34_rx_data_snr_rate(v34_state_t *s, float snr_db);
 SPAN_DECLARE(float) v34_rx_data_snr_threshold_db(v34_state_t *s, int bps);
 
 SPAN_DECLARE(int) v34_data_carrier_lost(v34_state_t *s);
+/*! Minimum time in data mode for the receiver to declare sustained loss. */
+SPAN_DECLARE(int) v34_data_loss_observation_ms(const v34_state_t *s);
 
 /*! \brief Clear a reported peer retrain, role-independently.  The event is
            application-owned; left set it suppresses the ordinary handshake
