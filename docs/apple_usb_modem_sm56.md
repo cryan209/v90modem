@@ -5370,8 +5370,8 @@ queueing round trip, the device dropped another IN packet and caught up
 with twelve 11-sample packets, which we mirrored in turn. The trigger is the
 24 catch-up packets of 11 samples the device always sends when the stream
 opens: mirroring them overfills it by about 24 samples. Calls with the bug
-carried trains of single empty IN packets for up to 4-5 s, and 7 of 15 did
-not reach PPP (5 never reached data); the fixed arm went 15 of 15. Empty IN
+carried trains of single empty IN packets for up to 4-5 s, and 8 of 15 did
+not reach PPP (6 never reached data); the fixed arm went 15 of 15. Empty IN
 packets are now mirrored as empty OUT packets. After that the startup
 overfill costs one or two empty packets and twelve catch-up packets each
 time (36-48 eleven-sample packets in all, against 24 with fixed pacing),
