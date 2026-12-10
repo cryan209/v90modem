@@ -72,6 +72,13 @@ redials.
   37333-45333 decode clean (see the doc). `APPLE_BENCH_EC_DRY=1` runs the
   canceller but subtracts nothing, for A/Bs.
 
+Off by default, for A/Bs:
+
+- `APPLE_BENCH_IMPLICIT_FB=1`: size each USB OUT packet from the oldest
+  unused IN packet (the OUT endpoint is asynchronous with IN as its
+  implicit feedback) instead of the fixed 9/10 pattern of 9.6 samples per
+  ms. The log ends with how many OUT packets were sized each way.
+
 `txlevel_ab.sh` adds the downstream defaults: `DRN=14` (45333) on the
 max-min-gap Ucode list, data level 5500, slow DTMF, and the shared CP6 wide
 alphabet.

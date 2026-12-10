@@ -5356,5 +5356,42 @@ arrival in CM, with nothing else changing on our side, are less easy to
 explain that way. The decisive test is to size OUT packets from IN
 packets and soak against the current pacing.
 
+**Implicit feedback A/B (soaks t and u, 2026-12-10).**
+`APPLE_BENCH_IMPLICIT_FB=1` sizes each OUT packet from the oldest unused IN
+packet. Calls alternate between it and the fixed 9/10 pattern, 60 s gaps,
+defaults otherwise (45333 down, canceller on, all three guards).
+
+*Soak t found a bug of ours, not a result.* The first version skipped empty
+IN packets, so OUT sent a 9/10-sample fallback packet where the device had
+delivered 0. The fallback count was exactly 32 (the prefill) plus the
+number of empty packets on every call. Each such packet left about 10
+samples the device's DAC had no room for. About 80-95 ms later, roughly our
+queueing round trip, the device dropped another IN packet and caught up
+with twelve 11-sample packets, which we mirrored in turn. The trigger is the
+24 catch-up packets of 11 samples the device always sends when the stream
+opens: mirroring them overfills it by about 24 samples. Calls with the bug
+carried trains of single empty IN packets for up to 4-5 s, and 7 of 15 did
+not reach PPP (5 never reached data); the fixed arm went 15 of 15. Empty IN
+packets are now mirrored as empty OUT packets. After that the startup
+overfill costs one or two empty packets and twelve catch-up packets each
+time (36-48 eleven-sample packets in all, against 24 with fixed pacing),
+then the loop stops.
+
+*Soak u, with the fix, 15 pairs:*
+
+| Arm | PPP | Sessions | Bursting at CM | Upstream 24000 |
+|---|---:|---:|---:|---:|
+| implicit feedback | 15 | 15 | 0 | 9 of 15 |
+| fixed 9/10 pattern | 15 | 20 | 5 (u-fix6, 7, 11, 12 twice) | 4 of 15 |
+
+A session is one dial that reached CM; the CM guard redialled each
+bursting one, and every call still ended in PPP. Neither the TRN nor the
+Ri guard fired. 0 of 15 against 5 of 20 is p = 0.057 (Fisher). With fixed
+pacing the CM guard has fired on 24 of 115 sessions over soaks r, s, t and
+u (8/38, 11/42, 0/15, 5/20), about 21%. At that rate, 15 clean sessions in
+a row would happen by chance about 3% of the time. Suggestive, not yet
+shown: the bursting rate itself varies between soaks (t's fixed arm had
+none in 15). The 24000 upstream difference (p = 0.14) is not significant.
+
 The bench program, its engine hooks and the soak scripts are in
 `tools/ht802_bench/` (README there).

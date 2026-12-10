@@ -116,12 +116,24 @@ static int16_t next(void){
  if(qr==qw){empty++;return 0;}
  return q[qr++%Q];
 }
+/* Implicit feedback (bench A/B, 2026-12-10).  The OUT endpoint 0x03 is
+   asynchronous and names IN 0x82 as its implicit feedback (USB Audio 1.0
+   3.7.2.2 / the endpoint's bmAttributes): the host should send, in each OUT
+   packet, as many samples as the device delivered in an IN packet, so the
+   DAC is fed at the codec's own rate.  The fixed 9/10 pattern below sends
+   exactly 9.6 per ms while IN runs +115 to +215 ppm faster.
+   APPLE_BENCH_IMPLICIT_FB=1 sizes each OUT packet from the oldest IN packet
+   not yet used; with none queued it falls back to the pattern. */
+static int fb_on; static unsigned char fb_ring[1024]; static unsigned fb_w, fb_r; static unsigned long fb_used, fb_fallback, fb_dropped;
+static void fb_push(int count){if(!fb_on)return;if(fb_w-fb_r==sizeof fb_ring){fb_r++;fb_dropped++;}fb_ring[fb_w++%sizeof fb_ring]=(unsigned char)count;}
 static void fill(slot *s){
  unsigned bytes=0;
  for(int k=0;k<N;k++){
   if(probe_seg>0&&dial_ready){int want=(int)(probe_pk++/(unsigned long)(probe_seg*1000))%5;
    while(probe_phase!=want){rfpos=(rfpos+200)%1000;probe_phase=(probe_phase+1)%5;}}
-  unsigned count=(rfpos+rate)/1000; rfpos=(rfpos+rate)%1000;
+  unsigned count;
+  if(fb_on&&fb_r!=fb_w){count=fb_ring[fb_r++%sizeof fb_ring];fb_used++;}
+  else{count=(rfpos+rate)/1000; rfpos=(rfpos+rate)%1000; if(fb_on)fb_fallback++;}
   s->t->iso_packet_desc[k].length=2*count;
   int16_t samples[12];
   for(unsigned j=0;j<count;j++){samples[j]=next();uint16_t v=(uint16_t)samples[j];s->buf[bytes++]=v&255;s->buf[bytes++]=v>>8;}
@@ -318,9 +330,16 @@ static void LIBUSB_CALL cb(struct libusb_transfer *t){
   for(int k=0;k<N;k++){
    struct libusb_iso_packet_descriptor z=t->iso_packet_desc[k];
    const unsigned char *p=s->buf+24*k;
+   /* An empty IN packet is the device delivering 0 samples that frame:
+      mirror it as an empty OUT packet.  Skipping it here sent a 9/10-sample
+      fallback packet instead, about 10 samples the DAC had no room for; the
+      device answered ~80-95 ms later with another empty packet and twelve
+      11-sample catch-up packets, a loop seen as trains of [USBGAP]. */
+   if(z.status==LIBUSB_TRANSFER_COMPLETED&&!z.actual_length)fb_push(0);
    if(z.status!=LIBUSB_TRANSFER_COMPLETED||!z.actual_length||z.actual_length>24||z.actual_length%2){nerr++;if(!bad_run++)bad_t0=seconds();continue;}
    if(bad_run){fprintf(stderr,"[USBGAP] %u empty/bad IN packets ending at rx sample %u (%.3f s into stream), mode %d engine state %d\n",bad_run,rx_total,rx_total/(double)rate,mode,mode?me_get_state():-1);bad_run=0;}
    int count=z.actual_length/2;rxlen[count]++;rx_pkts++;rx_total+=count;
+   fb_push(count);
    for(int j=0;j<count;j++)b[j]=(int16_t)(p[j*2]|p[j*2+1]<<8);
    if(audio)fwrite(b,2,count,audio);
    rx_native(b,count);
@@ -403,6 +422,8 @@ int main(int argc,char **argv){
  if(!number||!*number||strspn(number,"0123456789")!=strlen(number)||strlen(number)>20){fprintf(stderr,"set APPLE_BENCH_NUMBER to the number to dial (digits only)\n");return 2;}
  const char *replay_path=getenv("APPLE_BENCH_REPLAY");
  if(replay_path)return replay(replay_path,argv[1]);
+ fb_on=getenv("APPLE_BENCH_IMPLICIT_FB")&&atoi(getenv("APPLE_BENCH_IMPLICIT_FB"))>0;
+ if(fb_on)fprintf(stderr,"[BENCH] OUT packets sized from IN packets (implicit feedback)\n");
  /* The echo canceller is the default since 2026-12-10: without it our data-mode
     decisions err on clean signal at 36000 and above (APPLE_BENCH_EC=0 turns it off).
     After the replay branch: a replay refuses the canceller, which is live-only. */
@@ -468,6 +489,7 @@ int main(int argc,char **argv){
    if(libusb_set_interface_alt_setting(h,3,1)<0||libusb_set_interface_alt_setting(h,4,1)<0)goto done;
    if(libusb_control_transfer(h,0x22,1,0x100,0x82,hz,3,600)!=3||libusb_control_transfer(h,0x22,1,0x100,0x03,hz,3,600)!=3)goto done;
   }
+  fb_r=fb_w;
   for(int i=0;i<2*SLOTS;i++){
    slot *s=&slots[i];s->rx=i<SLOTS;
    if(!s->t)s->t=libusb_alloc_transfer(N);
@@ -542,6 +564,7 @@ done:
   for(unsigned i=1;i<13;i++)if(rxlen[i])fprintf(stderr," %u=%u",i,rxlen[i]);
   fputc('\n',stderr);
  }
+ if(fb_on)fprintf(stderr,"Implicit feedback: %lu OUT packets sized from IN, %lu by the fixed pattern, %lu IN sizes dropped\n",fb_used,fb_fallback,fb_dropped);
  if(audio)fclose(audio);
  if(tx_tap)fclose(tx_tap);
  if(ec){fprintf(stderr,"Echo estimate: rms %.2f of %.2f, fits %d from %ld blocks\n",
