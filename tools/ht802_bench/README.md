@@ -11,7 +11,7 @@ None of this is built by the main `makefile` or run by the test tiers.
 | `apple-native-call.c` | The call program: libusb audio at 9600 Hz, resampled to the engine's 8 kHz, clock fit, DTMF dialler, USB re-arm, duplex guard, TX/RX taps |
 | `apple_rs.h` | Polyphase resampler, scaled by the measured codec clock offset (V.34 5.2 loop timing) |
 | `apple.mk` | Extra make rule for `apple-native-call` |
-| `engine-bench.patch` | Bench-only engine hooks, all behind `APPLE_BENCH_*` (shared CP alphabets, data Ucode lists, B1 confirm, PR4 window, LAPM N401) |
+| `engine-bench.patch` | Bench-only engine hooks, all behind `APPLE_BENCH_*` (shared CP alphabets, data Ucode lists, B1 confirm, PR4 window, LAPM N401, Phase 3 TRN entry count) |
 | `txlevel_ab.sh` | One bounded call with the bench defaults; writes `<name>.log`, `.rx.s16`, `.tx.s16`, `.cw`, `.bits` |
 | `soak.sh` | `soak.sh <tag> <calls> [gap_s]`: repeated calls, one summary line each |
 | `cx_call.py` | Dials the same number from a CX93001 on `/dev/ttyACM0` (second HT802 port), for comparison |
@@ -47,6 +47,16 @@ value wins:
   receive band above 3.9 kHz against 1.4-2.2 kHz over our CM +0.5 to +1.5 s.
   Above -55 dB the Apple TX path is throwing broadband bursts, and the call
   fails unless our TX drops 10 dB (3, 6 and 8 dB did not save it).
+- `APPLE_BENCH_TRN_GUARD=-76` (dBFS): the same bursts can start after the CM
+  window, at the end of INFO1 or at our Phase 3 TRN, and then v90d never
+  answers our Ja. v90d is silent during TRN, so the 4.0-4.6 kHz band over
+  TRN +0.1 to +0.5 s holds only our bursts (clean calls read -82 dBFS or
+  less, bursting ones -71 or more). It needs the engine hook
+  `me_bench_v90a_trn_entries` from `engine-bench.patch`.
+
+Under `APPLE_BENCH_BURST_HANGUP=1` (set by `txlevel_ab.sh` while redials
+remain) either guard hangs up with exit 5, and the script resets and
+redials.
 
 - `APPLE_BENCH_EC=1` (`=0` turns it off): `near_echo`, least squares on
   echo-only blocks, cancels our transmit echo from the device-rate receive

@@ -5242,5 +5242,33 @@ is involved. The CM guard sees only the sessions that burst by the end of
 V.8; the same test, applied over our TRN (v90d silent, a clean call reads
 below -85 dBFS), would catch the rest about 3 s before the deadline.
 
+**TRN guard: soak r, 30 calls, 29 PPP, no Ja deadline.**
+`apple-native-call` now measures the guard's 4.0-4.6 kHz band over our TRN
++0.1 to +0.5 s. The start comes from an engine hook (`engine-bench.patch`:
+`me_bench_v90a_trn_entries`, counted where the 9.3.2.3 TRN stage begins).
+Above `APPLE_BENCH_TRN_GUARD` (default -76 dBFS) it hangs up with exit 5,
+so the call is reset and redialled as for a CM burst. Over the bench's
+history, with this filter, calls that got Sd read -81.9 dBFS or less and
+31 of the 33 Ja deadlines read -70.6 or more. Soak r: defaults (45333 down,
+canceller on), 60 s gaps.
+
+| Outcome | Calls |
+|---|---:|
+| PPP at 45333 down | 29 |
+| Data, no PPP (r-13) | 1 |
+
+- **The TRN guard never fired.** All 30 calls read -93.9 to -94.9 dBFS
+  over TRN, and none hit the Ja deadline. In this soak every bursting
+  session already showed by CM: the CM guard redialled 8 times on 6 calls
+  (-43.0 to -49.9 dB), and each call then reached PPP. So the soak shows
+  that the new check costs no clean call; it never saw the post-CM burst
+  it is meant to catch, which came about 1 in 15 calls in soaks p and q.
+- **r-13 is not a burst.** TRN read -94.8 dBFS and v90d answered Ja.
+  Phase 4 then hunted Ri for about 12 s without locking. A 9.5.2 retrain
+  reached data at 45333 with 708 B1d bit errors, and PPP did not come up.
+  Not investigated.
+- **Upstream:** 24000 on 16 calls, 21600 on 14. **Recoveries:** 10 USB
+  resets, 8 burst redials, 1 SIT redial.
+
 The bench program, its engine hooks and the soak scripts are in
 `tools/ht802_bench/` (README there).

@@ -135,7 +135,7 @@ static void fill(slot *s){
    are loud.  Measure the 4.0-4.6 kHz band against the 1.4-2.2 kHz band over the
    2.0-3.0 s after ANS (our CM against the peer JM); APPLE_BENCH_DUPLEX_GUARD=<dB>
    drops our TX by APPLE_BENCH_DUPLEX_DB (default 3) when the ratio exceeds it. */
-static void dg_check(void);
+static void dg_check(void); static void trn_feed(double h);
 static double tx_gain=1.0, dg_e1, dg_e2; static int dg_done, dg_hangup;
 static double dg_z[5][2];
 static double dg_bq(int i,const double *c,double x){double y=c[0]*x+dg_z[i][0];dg_z[i][0]=c[1]*x-c[4]*y+dg_z[i][1];dg_z[i][1]=c[2]*x-c[5]*y;return y;}
@@ -147,6 +147,7 @@ static long dg_t, dg_cm=-1; static int dg_cm_seen;
 static void dg_feed(double x){
  double h=dg_bq(4,dg_hf3,dg_bq(1,dg_hf2,dg_bq(0,dg_hf1,x))), m=dg_bq(3,dg_jm2,dg_bq(2,dg_jm1,x));
  dg_t++;
+ trn_feed(h);
  if(dg_cm<0||dg_done)return;
  if(dg_t>=dg_cm+4800&&dg_t<dg_cm+14400){dg_e1+=h*h;dg_e2+=m*m;}
  else if(dg_t>=dg_cm+14400)dg_check();
@@ -173,6 +174,28 @@ static void dg_check(void){
  fprintf(stderr,"[DUPLEX] CM+0.5-1.5 s: >3.9 kHz %.1f dB re 1.4-2.2 kHz%s\n",rel,act?" -> bursts; TX lowered":"");
  if(act)fprintf(stderr,"[DUPLEX] TX gain %.3f (-%.1f dB)\n",tx_gain,db);
 }
+/* TRN guard (bench, 2026-12-10): a session can start bursting after the CM
+   window, at the end of INFO1 or at our TRN.  v90d then never answers our Ja
+   (no Sd) and the call dies at the 9.3.2 deadline 3 s later.  v90d is silent
+   during our TRN, so the 4.0-4.6 kHz band holds only our own bursts: over
+   TRN+0.1-0.5 s (engine hook me_bench_v90a_trn_entries) 374 bench calls that
+   got Sd read -81.9 dBFS or less (one re-armed, misaligned call aside), and
+   31 of the 33 Ja deadlines read -70.6 or more.  APPLE_BENCH_TRN_GUARD=<dBFS>
+   (default -76) hangs up there under APPLE_BENCH_BURST_HANGUP (exit 5). */
+extern volatile int me_bench_v90a_trn_entries;
+static long trn_at=-1; static double trn_e; static int trn_n, trn_done;
+static void trn_feed(double h){
+ if(trn_done||trn_at<0||dg_t<trn_at)return;
+ trn_e+=h*h; if(++trn_n<3840)return;
+ trn_done=1;
+ double v=10*log10(trn_e/trn_n+1e-9)-20*log10(32768.0);
+ const char *g=getenv("APPLE_BENCH_TRN_GUARD"); double lim=g?atof(g):-76.0;
+ int hang=v>lim&&getenv("APPLE_BENCH_BURST_HANGUP")&&atoi(getenv("APPLE_BENCH_BURST_HANGUP"))>0;
+ fprintf(stderr,"[DUPLEX] TRN+0.1-0.5 s: 4.0-4.6 kHz %.1f dBFS (limit %.1f)%s\n",v,lim,
+         v>lim?(hang?" -> bursts; hanging up (exit 5: reset and redial)":" -> bursts"):"");
+ if(hang)dg_hangup=1;
+}
+static void trn_poll(void){if(trn_at<0&&me_bench_v90a_trn_entries>0)trn_at=dg_t+960;}
 /* Special information tone before answer (950, 1400, 1800 Hz, about 330 ms
    each: number unobtainable).  On this bench it follows a misdial: the TX tap's
    DTMF is clean but the exchange got other digits.  Each tone must hold 100 ms
@@ -215,7 +238,7 @@ static void rx_native(int16_t *b,int count){
      }
      if(mode){
       int16_t out[80];
-      me_rx_audio(r8buf,80);me_tx_audio(out,80);dg_tx_block(out,80);
+      me_rx_audio(r8buf,80);me_tx_audio(out,80);dg_tx_block(out,80);trn_poll();
       for(int k=0;k<80;k++){z=rs_put(&rtx,out[k],w,8);for(int a=0;a<z;a++)queue(clip16(w[a]*tx_gain));}
       ns+=80;
      }
