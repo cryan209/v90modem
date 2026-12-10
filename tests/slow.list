@@ -7,10 +7,13 @@
 # the FSE adapts; no LAPM hides bit errors (docs/v90_upstream_data_path.md).
 ./v90_upstream_hold_test
 
-# V.42 7.2.1.3 / V.34 11.5 and 11.6: after the V.90-to-V.34 retrain,
-# a lost receive channel must stay offline until error control establishes.
-# A confirmed loss before CONNECT can use the next bounded recovery at once.
-./engine_pair_test --alaw --expect V34 --both-env ME_MODE=v90 --call-env ME_V90_ROLE=analogue --loop-echo-db 10 --loop-echo-delay 2136 --both-at ATS2=255 --answer-log "withholding V.14 fallback" --answer-log "V34 startup receive loss recovery before default dwell" --both-log "V.42 LAPM connected" --both-nolog "no error-control peer" --seconds 145 --hold-seconds 6 --payload-random-bytes 6528 --payload-on-connect --payload-first
+# V.90 9.4.2 / V.42 7.2.1.3: retry after severe TRN2d errors under a
+# long hybrid return, then deliver the first DTE payload over V.34 LAPM.
+./engine_pair_test --alaw --expect V34 --both-env ME_MODE=v90 --call-env ME_V90_ROLE=analogue --loop-echo-db 10 --loop-echo-delay 2136 --both-at ATS2=255 --call-log "early TRN2d retrain" --both-log "V.42 LAPM connected" --both-nolog "no error-control peer" --seconds 100 --hold-seconds 6 --payload-random-bytes 6528 --payload-on-connect --payload-first
+
+# V.42 7.2.1.3 / V.34 11.5 and 11.6: keep a lost receive channel offline
+# until error control establishes on the recovered V.34 bearer.
+./engine_pair_test --alaw --expect V34 --both-env ME_MODE=v90 --call-env ME_V90_ROLE=analogue --loop-echo-db 9.9 --loop-echo-delay 2136 --both-at ATS2=255 --answer-log "withholding V.14 fallback" --both-log "MNP connected" --both-nolog "no error-control peer" --seconds 100 --hold-seconds 6 --payload-random-bytes 6528 --payload-on-connect --payload-first
 
 # K56flex Draft 0.23 4.12: 64 KiB random binary each way at 60k, then
 # hold DATA for another 20 s. Both laws, LAPM/V.42bis and raw V.14.

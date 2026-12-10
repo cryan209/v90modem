@@ -643,6 +643,20 @@ bool v90_analogue_phase3_full_dil_no_cp(const v90_analogue_phase3_t *s)
     return s && s->full_dil_no_cp;
 }
 
+bool v90_analogue_phase3_poor_initial_trn2d(const v90_analogue_phase3_t *s,
+                                            int *errors, int *bits)
+{
+    const v90_dil_measurement_t *m = v90_analogue_phase3_measurement(s);
+
+    /* §9.4.2 permits an early §9.5.2.1 retrain. Use it only when a full
+     * DIL sweep gave a weak CP and more than one third of the demapped
+     * §8.6.5 training bits are wrong. The deadline still covers erasures. */
+    return m != NULL && m->coverage >= 1.0 && s->cp_margin <= 1.0
+        && !s->startup_data_reached
+        && v90_analogue_phase4_initial_trn2d_errors(s->p4, errors, bits)
+        && *errors*3 > *bits;
+}
+
 bool v90_analogue_phase3_phase4_retrain_due(const v90_analogue_phase3_t *s)
 {
     if (s == NULL)

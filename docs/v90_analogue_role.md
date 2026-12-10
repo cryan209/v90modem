@@ -2065,3 +2065,45 @@ after a Table 11 choice (§9.2.1.1.8). On the clean forced-V.34 control,
 the digital side initiated the retrain, the analogue side responded in
 V.90 Phase 2, and both resumed their existing data link at 31200 bit/s.
 These are modeled loopback measurements.
+
+### Retry sooner when initial TRN2d confirms a weak constellation
+
+On the bilateral 267 ms / 10 dB A-law loop, a full DIL sweep built a
+1σ constellation on both initial tries. Of the first 9,153 demapped
+training bits, 3,306 (36.1%) were wrong on the first try and 3,108
+(34.0%) on the second. The comparable 20 dB A-law run measured 372 of
+9,860 wrong (3.8%) on its first try and none on its second.
+
+V.90 §8.6.5 and §9.4.1.2 define the first 2040T of TRN2d as known
+scrambled ones. During initial V.90 training on the level-tolerant path,
+the caller can use §9.4.2 and §9.5.2.1 to retrain early when a full DIL
+yielded at most 1σ of margin, at least half the training frames decoded,
+and more than a third of their bits were wrong. The bit-error threshold
+is a receiver policy. The existing Phase 4 deadline still applies when
+too few frames decode. The normal retry count and Table 11 selection
+still govern the choice of modulation.
+
+The first two retrains on the 267 ms / 10 dB A-law loop moved from
+24.48 and 42.16 s to 15.48 and 23.90 s. V.34 LAPM reported CONNECT at
+60.52 s on the caller and 60.46 s on the answerer, at 7200 and
+28800 bit/s respectively. With each DTE writing at its own CONNECT,
+both directions delivered all 6528 octets byte-exact as their first
+payload. The full exchange finished at 71.60 s, compared with 102.16 s
+on the previous recovery path.
+
+| Bilateral 10 dB A-law return | First CONNECT before → after | Both payloads complete before → after |
+|---|---:|---:|
+| 266 ms | 88.12 → 49.78 s | 101.62 → 57.70 s |
+| 267 ms | 74.94 → 60.46 s | 102.16 → 71.60 s |
+| 268 ms | 73.36 → 64.66 s | 83.62 → 74.92 s |
+| 269 ms | 87.84 → 44.36 s | 95.82 → 52.28 s |
+
+All four modeled returns delivered exact payloads over V.34 LAPM.
+At 267 ms / 20 dB, A-law and µ-law still connected over V.90 LAPM
+at 37.26 and 17.58 s respectively, with both payloads exact. At
+267 ms / 10 dB, the µ-law errors stayed below the early-retrain
+threshold and the call still connected over V.34 LAPM at 88.08 s.
+A 267 ms / 9.9 dB A-law control exercised the V.42 receive-loss gate.
+The answerer withheld V.14 during carrier loss, and both ends delivered
+the 6528-octet first payloads exactly after connecting over MNP at
+61.94 s on the caller and 61.98 s on the answerer.

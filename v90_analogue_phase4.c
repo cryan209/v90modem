@@ -94,6 +94,8 @@ struct v90_analogue_phase4_s {
     v90_shaped_rx_state_t shaper;
     int      trn2d_symbols;
     int      trn2d_ones;
+    int      trn2d_initial_bits;
+    int      trn2d_initial_errors;
     bool     trn2d_broke;
     int      demap_failures;
     /* Why a frame failed.  "Not in the constellation" and "the modulus value
@@ -611,6 +613,8 @@ static void start_training_mapper(v90_analogue_phase4_t *s, bool renegotiation)
     s->ed_zero_frames = 0;
     s->trn2d_symbols = 0;
     s->trn2d_ones = 0;
+    s->trn2d_initial_bits = 0;
+    s->trn2d_initial_errors = 0;
     s->trn2d_broke = false;
     s->mp_frames = 0;
     s->mp_seen = false;
@@ -852,7 +856,15 @@ static unsigned demap_frame(v90_analogue_phase4_t *s)
         return events;
     }
 
+    /* V.90 §8.6.5 / §9.4.1.2: the first 2040T carry known scrambled ones. */
+    bool initial_trn2d = s->stage == V90A4_RX_TRN2D
+        && !s->renegotiation_training && !s->control_handler
+        && p4_level_tolerant(s) && s->trn2d_symbols <= TRN2D_MIN_SYMBOLS;
+    if (initial_trn2d)
+        s->trn2d_initial_bits += n;
     for (int i = 0; i < n; i++) {
+        if (initial_trn2d)
+            s->trn2d_initial_errors += !out[i];
         /* §8.6.5 is scrambled ones from the first frame, so what this counts
          * is the run before the first zero -- which is MP's start bit, and
          * therefore also where TRN2d ended. */
@@ -1326,6 +1338,18 @@ int v90_analogue_phase4_r_symbols(const v90_analogue_phase4_t *s)
 int v90_analogue_phase4_trn2d_symbols(const v90_analogue_phase4_t *s)
 {
     return s ? s->trn2d_symbols : 0;
+}
+
+bool v90_analogue_phase4_initial_trn2d_errors(const v90_analogue_phase4_t *s,
+                                            int *errors, int *bits)
+{
+    if (s == NULL || s->stage != V90A4_RX_TRN2D
+        || s->trn2d_symbols < TRN2D_MIN_SYMBOLS
+        || s->trn2d_initial_bits < (TRN2D_MIN_SYMBOLS/6)*s->bits_per_frame/2)
+        return false;
+    *errors = s->trn2d_initial_errors;
+    *bits = s->trn2d_initial_bits;
+    return true;
 }
 
 int v90_analogue_phase4_mp_frames(const v90_analogue_phase4_t *s)

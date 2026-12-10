@@ -21788,7 +21788,10 @@ static void me_v90_analogue_progress_locked(void)
      */
     me_v90_analogue_phase4_progress_locked();
 
-    if (v90_analogue_phase3_phase4_retrain_due(g_v90a)) {
+    int trn2d_errors, trn2d_bits;
+    bool poor_trn2d = v90_analogue_phase3_poor_initial_trn2d(
+        g_v90a, &trn2d_errors, &trn2d_bits);
+    if (poor_trn2d || v90_analogue_phase3_phase4_retrain_due(g_v90a)) {
         if (!g_v90a_retrain_logged) {
             g_v90a_retrain_logged = true;
             if (v90_analogue_phase3_full_dil_no_cp(g_v90a)) {
@@ -21796,6 +21799,9 @@ static void me_v90_analogue_progress_locked(void)
                 ME_LOG("[ME] V.90 analogue: full DIL yielded no legal §8.5.2 CP/CPt pair; initiating §9.5.2.1 retrain\n");
             } else if (v90_analogue_phase3_phase4_failed(g_v90a)) {
                 ME_LOG("[ME] V.90 analogue: Phase 4 setup failed; initiating §9.5.2.1 retrain\n");
+            } else if (poor_trn2d) {
+                ME_LOG("[ME] V.90 analogue: early TRN2d retrain, %d/%d known bits wrong; initiating §9.5.2.1 retrain\n",
+                       trn2d_errors, trn2d_bits);
             } else {
                 ME_LOG("[ME] V.90 analogue: §9.4.2 B1d/constellation deadline; initiating §9.5.2.1 retrain\n");
             }

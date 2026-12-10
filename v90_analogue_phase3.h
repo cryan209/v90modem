@@ -126,6 +126,9 @@ const v90_analogue_phase4_t *v90_analogue_phase3_phase4_state(const v90_analogue
 bool v90_analogue_phase3_phase4_failed(const v90_analogue_phase3_t *s);
 /* One complete DIL sweep yielded no legal §8.5.2 CP/CPt pair. */
 bool v90_analogue_phase3_full_dil_no_cp(const v90_analogue_phase3_t *s);
+/* §9.4.2: a low-margin CP and severe errors in initial TRN2d. */
+bool v90_analogue_phase3_poor_initial_trn2d(const v90_analogue_phase3_t *s,
+                                            int *errors, int *bits);
 /* §9.4.2: no B1d within 15 s plus five round trips, or no usable CP. */
 bool v90_analogue_phase3_phase4_retrain_due(const v90_analogue_phase3_t *s);
 /* What is being transmitted, once Phase 4 has started.  NULL before that. */

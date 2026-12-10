@@ -127,6 +127,9 @@ const char *v90_analogue_phase4_stage_name(v90_analogue_phase4_rx_stage_t stage)
 
 int v90_analogue_phase4_r_symbols(const v90_analogue_phase4_t *s);
 int v90_analogue_phase4_trn2d_symbols(const v90_analogue_phase4_t *s);
+/* Initial V.90 TRN2d, with at least half of its six-symbol frames demapped. */
+bool v90_analogue_phase4_initial_trn2d_errors(const v90_analogue_phase4_t *s,
+                                            int *errors, int *bits);
 /* Allowed receive Ucodes for the next mapped symbol; capacity must be 128.
  * Zero means no mapped-symbol grid yet: use the unrestricted acquisition
  * slicer. Follows CPt/CP, per-interval DFI and corresponding codec masks. */
