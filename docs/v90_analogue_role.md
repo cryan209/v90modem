@@ -1926,3 +1926,26 @@ The clean controls in both laws carried 56000/31200 with 1.08 s downstream
 payload delivery before and after the change. The 18 ms / 40 and 50 dB
 A-law controls repeated their previous rates and payload times. All of
 these measurements use the modeled bearer.
+
+### Confirm J’d when echo shifts the Jd level
+
+On the 18 ms / 20 dB A-law loop, the first attempt's level detector opened
+DIL 96 symbols (12 ms) before the decoded §8.4.3 J’d boundary. It recorded
+part of Jd as DIL, so the §8.5.2 planner found a constellation only when it
+ignored noise. The analogue receiver then timed out waiting for B1d.
+
+When an eight-symbol off-level run begins near the trained Jd magnitude,
+the receiver now waits up to one §8.4.2 frame plus J’d. A CRC-valid Jd
+frame clears the run. Decoded J’d starts DIL at the next symbol and releases S̄
+per §9.3.2.8. If the sign decoder loses framing, the level fallback can
+still use the held samples for §9.3.2.9. A distinct level change retains
+the short fallback.
+
+The corrected first attempt used 91% of the sweep and built a 4σ CP.
+B1d decoded all 48 frames with zero bit errors. The A-law caller connected
+in V.90 at 16.88 s, down from 36.58 s with one retrain. It carried
+28000/28800 bit/s downstream/upstream, with all 6528 octets exact each way.
+The downstream payload finished 2.24 s after the first CONNECT. The other
+modeled echo controls repeated their rates and delivery times, including
+the 18 ms / 40 dB A-law case that still needed a retrain. Clean controls
+in both laws reached 56000/31200 bit/s.

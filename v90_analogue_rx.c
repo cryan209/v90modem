@@ -40,10 +40,11 @@
  * symbol or two; the window is generous rather than tight. */
 #define JD_SEARCH_BACK      64
 #define JD_SEARCH_FORWARD   8
-/* Consecutive codewords off the Jd/J'd level that say DIL has started.  Jd and
- * J'd never leave it, so this cannot fire early; §8.4.1's first segment can sit
- * on it, so a handful of symbols rather than one. */
+/* A run off the Jd/J'd level is a fallback when the sign decoder loses its
+ * framing. For a run that starts near the Jd level, allow one §8.4.2 Jd
+ * frame and the §8.4.3 J'd to finish before using it. */
 #define JD_EXIT_SYMBOLS     8
+#define JD_EXIT_HOLD        (JD_EXIT_SYMBOLS + JD_BITS + JD_PRIME_BITS)
 /* "Off the level" is judged against the spread TRN1d itself showed: a symbol
  * counts only beyond JD_EXIT_SIGMAS of it (see off_trn1d_level()). */
 #define JD_EXIT_SIGMAS      4.0
@@ -134,12 +135,12 @@ struct v90_analogue_rx_s {
     bool     jd_rr16;
     int      jd_prime_zeros;
     bool     in_jd_frame;
-    int      jd_exit_run;           /* consecutive codewords off the Jd level */
+    int      jd_exit_run;           /* held symbols since the level break */
     double   trn1d_lvl_sum;         /* |level| over TRN1d: its mean ... */
     double   trn1d_lvl_sq;          /* ... and spread, for off_trn1d_level() */
     int      trn1d_lvl_n;
-    uint8_t  jd_exit_hold[JD_EXIT_SYMBOLS];
-    int16_t  jd_exit_levels[JD_EXIT_SYMBOLS];
+    uint8_t  jd_exit_hold[JD_EXIT_HOLD];
+    int16_t  jd_exit_levels[JD_EXIT_HOLD];
 
     uint8_t *dil_rx;
     int16_t *dil_levels;
@@ -1096,19 +1097,29 @@ static unsigned put_one(v90_analogue_rx_t *s, uint8_t c, int16_t level)
          * textbook DIL for 23 s and this receiver sat in Jd through all of it.
          */
         ucode = codeword_ucode(s, c, &sign);
-        if (!s->v92_mode && off_trn1d_level(s, ucode, level)) {
-            if (s->jd_exit_run < (int) sizeof(s->jd_exit_hold)) {
-                s->jd_exit_hold[s->jd_exit_run] = c;
-                s->jd_exit_levels[s->jd_exit_run] = level;
+        if (!s->v92_mode && (s->jd_exit_run >= JD_EXIT_SYMBOLS
+                             || off_trn1d_level(s, ucode, level))) {
+            int hold = JD_EXIT_SYMBOLS;
+
+            /* Hybrid echo can move a run of Jd symbols out of the TRN1d
+             * band. Let a valid Jd frame or J'd take precedence over the
+             * level break before sending the §9.3.2.8 S-bar. Hold every
+             * symbol for §9.3.2.9 if the sign decoder lost framing. */
+            s->jd_exit_hold[s->jd_exit_run] = c;
+            s->jd_exit_levels[s->jd_exit_run] = level;
+            if (level_tolerant(s)) {
+                int first = codeword_ucode(s, s->jd_exit_hold[0], NULL);
+
+                if (level_is_w_slot(s, first, s->trn1d_ucode))
+                    hold = JD_EXIT_HOLD;
             }
-            /*endif*/
-            if (++s->jd_exit_run >= JD_EXIT_SYMBOLS) {
+            if (++s->jd_exit_run >= hold) {
                 events |= V90A_RX_EVENT_JD_PRIME;
                 if (s->dil_cycle_len > 0) {
                     int i;
 
-                    /* The first symbol off the Jd codeword is DIL's first, so
-                     * the run that proved it is DIL and belongs in the buffer. */
+                    /* Include the candidate start and the symbols held
+                     * while the sign decoder looked for J'd. */
                     s->dil_start = s->index - s->jd_exit_run + 1;
                     s->dil_len = 0;
                     for (i = 0; i < s->jd_exit_run  &&  s->dil_len < s->dil_cap; i++) {
@@ -1213,6 +1224,7 @@ static unsigned put_one(v90_analogue_rx_t *s, uint8_t c, int16_t level)
                 s->jd_bits[s->jd_bit_count++] = (uint8_t) plain;
                 if (s->jd_bit_count >= JD_BITS) {
                     if (jd_frame_errors(s->jd_bits) == 0) {
+                        s->jd_exit_run = 0;
                         s->jd_frames++;
                         s->jd_valid = true;
                         s->jd_trn16 = !s->v92_mode && s->jd_bits[47] != 0;
