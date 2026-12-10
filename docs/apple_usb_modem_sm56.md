@@ -5266,9 +5266,36 @@ canceller on), 60 s gaps.
 - **r-13 is not a burst.** TRN read -94.8 dBFS and v90d answered Ja.
   Phase 4 then hunted Ri for about 12 s without locking. A 9.5.2 retrain
   reached data at 45333 with 708 B1d bit errors, and PPP did not come up.
-  Not investigated.
+  It is the same bursting, starting after TRN (next paragraph).
 - **Upstream:** 24000 on 16 calls, 21600 on 14. **Recoveries:** 10 USB
   resets, 8 burst redials, 1 SIT redial.
+
+**The Phase 4 Ri stall (r-13) is the same bursting, starting after TRN.**
+Our receiver locked on v90d's Ri at 8.85 s and stayed in it for 12 s
+(96691T) without seeing R-bar_i. Its signs held the 8.6.4 pattern, so v90d
+really did send Ri throughout, and 9.4.1.1/9.4.1.2 have it do that until it
+receives our CPt. It never accepted the CPt. The CPt was not malformed: all
+30 calls in soak r sent the same CPt (drn 13) and 29 went on. While v90d
+plays Ri, the 4 kHz band is full of Ri's own 4000 Hz component (about -40
+dBFS), so the burst test there needs Ri removed first. Ri repeats every
+6 symbols, which is exactly 36 samples at 9600 Hz, so the receive minus
+itself 36 samples earlier cancels it. Over Ri +0.12 to +0.27 s:
+
+| Call | Ri stalled | 4.0-4.6 kHz of rx[n]-rx[n-36] |
+|---|---|---:|
+| r-1, r-3, r-14, r-20 | no | -85.2 to -85.4 dBFS |
+| r-13 | yes, 12 s | -62.8 dBFS |
+| soak-c-7, soak-c-9, sweep19r2, speed-28-wide-ppp | yes, 12 s | -58.3 to -67.4 dBFS |
+| oct-clock-safe2 (codec clock experiment) | yes, 12 s | -85.1 dBFS |
+
+8 of the 460 bench calls that reached Phase 4 stalled in Ri for 12 s. Six
+have taps, and five of those six read as bursting during our CPt. In r-13
+the band was clean during TRN (-94.8 dBFS) and Ja (-93), and bursting by
+9.0 s. Our TX was silent from 7.05 to 8.0 s while v90d sent Sd/TRN1d. So
+the bursts most likely began when our TX resumed after J'd, as in the
+other post-CM onsets. Later in the call it still read -57 dBFS. The 9.5.2
+retrain at 21 s came back to data with 708 B1d bit errors: our downstream
+was buried in the same bursts.
 
 The bench program, its engine hooks and the soak scripts are in
 `tools/ht802_bench/` (README there).
