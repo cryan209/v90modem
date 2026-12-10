@@ -2040,3 +2040,28 @@ the first CONNECT, respectively.
 The 18 ms / 10 dB A-law control still established V.34/MNP at 34.38 s on
 the caller and delivered the same payload exactly in each direction.
 These are modeled loopback measurements.
+
+### Retry a confirmed startup loss before the normal recovery dwell
+
+On the 267 ms / 10 dB A-law loop, the V.34 answerer declared loss about
+2 s into the 24000 bit/s attempt, but the default 20 s recovery dwell
+kept it on that channel until 71.4 s. When receive loss has already
+blocked the first CONNECT on a V.90 Table 11 fallback, the next bounded
+§11.5/§11.6 recovery can now start immediately. The existing attempt cap
+still applies. An explicit dwell setting still controls recovery timing,
+as does the normal dwell after CONNECT.
+
+The second recovery entered V.34 data at 74.14 s. LAPM reported CONNECT
+at 74.94 s on the caller and 75.00 s on the answerer, at 7200 and
+19200 bit/s in their respective receive directions. Each DTE received
+all 6528 octets byte-exact as its first payload. The downstream transfer
+finished at 102.16 s from call start, compared with 109.10 s and 110.50 s
+in the previous two runs. Sending the second loss recovery straight to
+retrain instead of trying §11.6 connected at 71.66 s, but did not finish
+the full exchange until 117.34 s in the tested run.
+
+An answerer-initiated direct retrain from V.34 now also uses V.90 Phase 2
+after a Table 11 choice (§9.2.1.1.8). On the clean forced-V.34 control,
+the digital side initiated the retrain, the analogue side responded in
+V.90 Phase 2, and both resumed their existing data link at 31200 bit/s.
+These are modeled loopback measurements.

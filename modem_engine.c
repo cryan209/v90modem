@@ -8770,17 +8770,27 @@ static void v34_answer_reneg_done_locked(void)
 
 static bool retrain_on_loss_due(int cap)
 {
-    int64_t now;
-
     if (cap <= 0)
         return false;
     if ((int) g_loss_retrains >= cap)
         return false;
-    now = trace_now_ms();
-    if (g_last_loss_retrain_ms != 0
-        && now - g_last_loss_retrain_ms < me_loss_retrain_dwell_ms())
-        return false;
-    return true;
+    int64_t now = trace_now_ms();
+
+    if (g_last_loss_retrain_ms == 0
+        || now - g_last_loss_retrain_ms >= me_loss_retrain_dwell_ms())
+        return true;
+
+    /* V.34 §11.5.2.1: retrain a failed signal converter. The default dwell
+       protects established calls from repeated interruptions. On the V.90
+       Table 11 path, a confirmed receive loss while CONNECT is still held
+       can use the next bounded recovery immediately. */
+    const char *configured_dwell = getenv("ME_V90_RETRAIN_ON_LOSS_DWELL_MS");
+    bool startup_recovery = g_mod == ME_MOD_V34 && g_v90_fallback_v34_logged
+        && !g_data_connect_reported && g_data_loss_recovering
+        && (!configured_dwell || !*configured_dwell);
+    if (startup_recovery)
+        trace_phase("V34 startup receive loss recovery before default dwell");
+    return startup_recovery;
 }
 
 /* V.34 §11.6 rate renegotiation, engine side.
@@ -11498,6 +11508,12 @@ static bool restart_v34_phase2_ex_locked(const char *reason, bool responding);
 
 static bool restart_v34_phase2_locked(const char *reason)
 {
+    /* V.90 §9.2.1.1.8: after INFO1a selects V.34, subsequent retrains
+       still use V.90 Phase 2. The far end expects the compact exchange. */
+    if (g_mod == ME_MOD_V34 && g_v90_fallback_v34_logged) {
+        g_mod = ME_MOD_V90;
+        return restart_v90_phase2_locked(reason);
+    }
     return restart_v34_phase2_ex_locked(reason, false);
 }
 
@@ -20484,15 +20500,7 @@ skip_8k_codewords:
                                        "§11.6; no more rate renegotiations "
                                        "from us this call\n");
                             }
-                            if (g_v90_fallback_v34_logged) {
-                                /* V.90 9.2.1.1.8: retrains use V.90 Phase 2. */
-                                g_mod = ME_MOD_V90;
-                                (void) restart_v90_phase2_locked(
-                                    "rate renegotiation timeout");
-                            } else {
-                                (void) restart_v34_phase2_locked(
-                                    "rate renegotiation timeout");
-                            }
+                            (void) restart_v34_phase2_locked("rate renegotiation timeout");
                         }
                     } else if ((v34_answer_reneg_done_locked(), false)) {
                     } else if (g_mod == ME_MOD_V34 && v34_b1_rate_check_locked()) {
