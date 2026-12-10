@@ -4893,6 +4893,7 @@ static bool me_v90a_choose_v34(void)
     if (g_v90a_full_dil_no_cp && (!configured || !*configured))
         return true;
 
+    /* Choose V.34 after N Phase 4 failures (0 disables this trigger). If unset, a full DIL without legal CP/CPt can also trigger fallback. */
     int after = parse_env_int("ME_V90A_V34_AFTER_FAILURES", 2);
     return after > 0 && g_v90a_phase4_failures >= (unsigned) after;
 }

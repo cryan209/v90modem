@@ -71,7 +71,7 @@ or the makefile, `s` a script, `d` a current doc, `h` `docs/project_history.md`
 | `ME_G711_CAPTURE` | line_supervisor_test.c, modem_engine.c | Record the wire codewords both ways. |
 | `VPCM_ME_VERBOSE` | modem_engine.c | Engine log verbosity. |
 
-## Live-path switches (172, 17 with no test/script/doc reference)
+## Live-path switches (172, 16 with no test/script/doc reference)
 
 | name | read in | default | refs | nearest comment |
 |---|---|---|---|---|
@@ -149,7 +149,7 @@ or the makefile, `s` a script, `d` a current doc, `h` `docs/project_history.md`
 | `ME_V90A_PR4_MU` | modem_engine.c | V90A_PR4_MU_MILLI | d | (v90_analogue_pr4.c track()), in thousandths; 0 holds. |
 | `ME_V90A_TRACK_MU` | modem_engine.c |  | d | MP.  ME_V90A_TRACK_MU=<step> tracks instead, for experiments. |
 | `ME_V90_4POINT_FIXED_FIT` | v34rx.c |  | d | ME_V90_4POINT_FIXED_FIT=1 keeps the pre-MP measurement on the single fixed |
-| `ME_V90_ANALOGUE_INFO0A_RESEND` | v34tx.c |  | - | ME_V90_ANALOGUE_INFO0A_RESEND=0: on an unanswered Tone A reversal only |
+| `ME_V90_ANALOGUE_INFO0A_RESEND` | v34tx.c |  | d | ME_V90_ANALOGUE_INFO0A_RESEND=0: on an unanswered Tone A reversal only |
 | `ME_V90_B1_DEADLINE_MS` | modem_engine.c | 15000 | d | ME_V90_B1_DEADLINE_MS replaces the 15 s (0 disables the deadline). |
 | `ME_V90_B1_DEADLINE_RTD_MS` | modem_engine.c | 1000 | - | no Phase 2 estimate: a margin per round trip, ms |
 | `ME_V90_B1_MISMATCH_OFF` | v34rx.c |  | d | A template right everywhere but at a symbol or two -- a Diva card's B1 |
@@ -269,12 +269,12 @@ or the makefile, `s` a script, `d` a current doc, `h` `docs/project_history.md`
 | `ME_V90A_SLOT_LEVELS` | modem_engine.c | 1 | d | V.90 analogue role: configuration and the open real-loop investigation |
 | `ME_V90A_TRN1D_ADAPT` | modem_engine.c |  | - | open investigation: V.90 analogue role over a real loop |
 | `ME_V90A_TRN1D_MU` | modem_engine.c |  | - | open investigation: V.90 analogue role over a real loop |
-| `ME_V90A_V34_AFTER_FAILURES` | modem_engine.c | 2 | d | Explicitly choose V.34 in INFO1a after N Phase 4 failures (0 disables this trigger). With the setting unset, a full DIL with no legal CP/CPt also triggers the choice after one failure. |
+| `ME_V90A_V34_AFTER_FAILURES` | modem_engine.c | 2 | d | V.90 analogue role: choose V.34 in INFO1a after N 9.4.2 Phase 4 failures (default 2, 0 never) |
 | `ME_V90_ANALOGUE_DIL` | modem_engine.c |  | d | V.90 analogue role: configuration and the open real-loop investigation |
 | `ME_V90_ANALOGUE_INFO1A_REPEATS` | v34tx.c |  | dh | V.90 analogue role: configuration and the open real-loop investigation |
 | `ME_V90_ANALOGUE_INFO1D_TIMEOUT` | v34tx.c |  | dh | V.90 analogue role: configuration and the open real-loop investigation |
 | `ME_V90_ANALOGUE_INFO1D_WAIT_MS` | v34tx.c |  | dh | V.90 analogue role: configuration and the open real-loop investigation |
-| `ME_V90_ANALOGUE_JA_SD_BAR_MS` | v90_analogue_tx.c |  | d | V.90 analogue role: configuration and the open real-loop investigation |
+| `ME_V90_ANALOGUE_JA_SD_BAR_MS` | v90_analogue_tx.c |  | sd | V.90 analogue role: configuration and the open real-loop investigation |
 | `ME_V90_ANALOGUE_LD` | modem_engine.c | 0 | d | V.90 analogue role: configuration and the open real-loop investigation |
 | `ME_V90_ANALOGUE_RATE_RENEGOTIATE_MS` | modem_engine.c | 0 | td | V.90 analogue role: configuration and the open real-loop investigation |
 | `ME_V90_ANALOGUE_SCR` | modem_engine.c | 1 | d | V.90 analogue role: configuration and the open real-loop investigation |
@@ -384,10 +384,10 @@ or the makefile, `s` a script, `d` a current doc, `h` `docs/project_history.md`
 | `V34_RETRAIN_TONE_DEBUG` | v34rx.c |  | dh |  |
 | `V34_TRACE` | v34rx.c | &cache | dh |  |
 | `V34_TRN_RX_DUMP` | v34rx.c |  | d | V34_TRN_RX_DUMP (diagnostic): one line per Phase 4 TRN symbol -- |
-| `V42_FRAME_LOG` | v42.c |  | td | V42_FRAME_LOG=1: one stderr line per received or transmitted U/S frame |
+| `V42_FRAME_LOG` | v42.c |  | tsd | V42_FRAME_LOG=1: one stderr line per received or transmitted U/S frame |
 | `V42_STATS` | v42.c |  | tsdh |  |
 | `V90A_CP_DUMP` | v90_analogue_phase3.c |  | td | a replay of one call and wrong for a server taking many. |
-| `V90A_RX_CODEWORD_DUMP` | modem_engine.c |  | d | handed TRN1d and asked to hunt Sd". |
+| `V90A_RX_CODEWORD_DUMP` | modem_engine.c |  | sd | handed TRN1d and asked to hunt Sd". |
 | `V90A_RX_TRACE` | modem_engine.c |  | - | a period whether or not anything changed. |
 | `V90A_SYM_DUMP` | modem_engine.c |  | d | [('sym','<f4'),('stage','u1')]. |
 | `V90A_T2_DUMP` | modem_engine.c |  | d | only through the requantised codewords. |
