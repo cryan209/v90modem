@@ -1899,3 +1899,30 @@ reached V.90 29333/26400 with the downstream transfer incomplete at 95 s.
 At 267 ms / 30 dB, µ-law delivered both payloads over V.90 28000/28800
 and A-law connected at the same rates with the downstream transfer
 incomplete at 95 s. These results use the modeled bearer.
+
+### Keep measuring until the preferred CP margin fits
+
+The V.90 §9.3.2.10 partial-DIL stop accepted a 3σ plan even though the
+§8.5.2 CP/CPt builder preferred 4σ. Both now use the builder's preferred
+margin for early termination. On the 18 ms / 30 dB A-law loop this
+extended DIL from 61% to 68% of the sweep (74 to 83 measured Ucodes).
+The wider sweep found enough separated points for 30,666 bit/s at 4σ.
+B1d went from 15 bit errors to zero, and the answerer went from repeated
+LAPM T401 expiry to none during the downstream transfer.
+
+Each row below sent 6528 octets in both directions on CONNECT, with LAPM
+and exact first-payload delivery required. Rates are the initial V.90
+downstream/upstream rates. Payload times are simulated seconds from
+the first CONNECT to receipt of the last downstream octet.
+
+| Bilateral echo | Previous downstream payload | New downstream payload | New rate (bit/s) | New caller CONNECT |
+|---|---:|---:|---:|---:|
+| A-law, 18 ms / 30 dB | 40.92 s | 2.06 s | 30666/31200 | 15.70 s |
+| A-law, 18 ms / 20 dB | Incomplete at 95 s | 2.40 s | 28000/26400 | 36.58 s, after one retrain |
+| A-law, 267 ms / 30 dB | Incomplete at 95 s | 2.38 s | 30666/28800 | 16.80 s |
+| µ-law, 18 ms / 30 dB | 6.02 s | 2.08 s | 28000/28800 | 15.70 s |
+
+The clean controls in both laws carried 56000/31200 with 1.08 s downstream
+payload delivery before and after the change. The 18 ms / 40 and 50 dB
+A-law controls repeated their previous rates and payload times. All of
+these measurements use the modeled bearer.

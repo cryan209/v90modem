@@ -830,7 +830,11 @@ PAIR_RETRAIN=answer ME_DATA_FRAMING=lapm ./v32bis_engine_pair_test alaw v8
 # V.90 9.3.2.9: measure DIL while transmitting so CP accounts for self-echo.
 # The µ-law row also drives Rd/R-bar-d through the echo (8.6.4, 9.6.2.2).
 ./engine_pair_test --expect V90 --both-env ME_MODE=v90 --call-env ME_V90_ROLE=analogue --loop-echo-db 30 --loop-echo-delay 144 --both-at ATS2=255 --both-log "V.42 LAPM connected" --answer-env ME_V90_RENEG_AFTER_MS=3500 --answer-log "Rate renegotiation 1: downstream data mode resumed after B1d" --seconds 95 --hold-seconds 14 --payload-random-bytes 6528 --payload-on-connect --payload-first
-./engine_pair_test --alaw --expect V90 --both-env ME_MODE=v90 --call-env ME_V90_ROLE=analogue --loop-echo-db 30 --loop-echo-delay 144 --both-at ATS2=255 --both-log "V.42 LAPM connected" --seconds 95 --hold-seconds 6 --payload-random-bytes 6528 --payload-on-connect --payload-first
+# V.90 9.3.2.10: wait for the preferred CP margin before stopping a partial
+# DIL sweep. The short 30 dB row bounds delivery time, including training.
+./engine_pair_test --alaw --expect V90 --both-env ME_MODE=v90 --call-env ME_V90_ROLE=analogue --loop-echo-db 30 --loop-echo-delay 144 --both-at ATS2=255 --both-log "V.42 LAPM connected" --seconds 30 --hold-seconds 6 --payload-random-bytes 6528 --payload-on-connect --payload-first
+./engine_pair_test --alaw --expect V90 --both-env ME_MODE=v90 --call-env ME_V90_ROLE=analogue --loop-echo-db 20 --loop-echo-delay 144 --both-at ATS2=255 --both-log "V.42 LAPM connected" --seconds 50 --hold-seconds 6 --payload-random-bytes 6528 --payload-on-connect --payload-first
+./engine_pair_test --alaw --expect V90 --both-env ME_MODE=v90 --call-env ME_V90_ROLE=analogue --loop-echo-db 30 --loop-echo-delay 2136 --both-at ATS2=255 --both-log "V.42 LAPM connected" --seconds 30 --hold-seconds 6 --payload-random-bytes 6528 --payload-on-connect --payload-first
 # V.90 9.4.2 / V.42 7.2.1: the digital answerer hears B1 on both attempts
 # while the caller still waits for B1d. Both PTYs send on their own CONNECT.
 # Use a short payload so the noisy V.34 downstream can carry it in one I frame.

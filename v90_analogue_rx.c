@@ -27,9 +27,6 @@
 /* Re-measuring on every codeword would be pointless work; a DIL-segment is
  * at least 6 symbols and the answer only changes when segments complete. */
 #define DIL_MEASURE_INTERVAL 600
-/* dil_enough(): the noise margin a half-pass DIL has to support before it
- * stops early (the margin modem_engine.c reports the plan at). */
-#define DIL_ENOUGH_SIGMAS   3.0
 /* Bits of scrambler output needed to bring a descrambler into step (§5.3). */
 #define SCRAMBLER_HISTORY   32
 /* How much of TRN1d has to read as §8.4.5's ones before the level the
@@ -650,11 +647,14 @@ static bool dil_enough(v90_analogue_rx_t *s)
          * pass on a noisy loop measures exactly the half that noise removes:
          * at -41 dBm0 behind a u-law codec the 53% DIL had no plan at 3 sigma
          * and v90_analogue_phase4_build_cp() fell to drn 1 at 1 sigma, whose
-         * B1d never decoded.  Keep measuring to the full pass while the plan
-         * has no 3 sigma margin.
+         * B1d never decoded. Keep measuring to the full pass while the
+         * partial measurement cannot support the preferred CP/CPt margin
+         * used by the §8.5.2 builder. A wider sweep may find more widely
+         * spaced points even when a lower-margin plan already fits.
          */
         if (m.coverage < 1.0
-            &&  !v90_dil_measure_plan_rate(&m, 0, DIL_ENOUGH_SIGMAS, 0.0, s->cfg.law, &plan))
+            &&  !v90_dil_measure_plan_rate(&m, 0, V90_DIL_TARGET_SIGMAS,
+                                           0.0, s->cfg.law, &plan))
             return false;
     }
     return true;

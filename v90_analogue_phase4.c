@@ -1603,7 +1603,9 @@ bool v90_analogue_phase4_build_cp(const v90_dil_measurement_t *m,
      * step the measured sigma is ~0 and both rungs give the same CP.
      */
     {
-        static const double ladder[] = { 4.0, 3.0, 2.0, 1.5, 1.0, 0.5, 0.0 };
+        static const double ladder[] = {
+            V90_DIL_TARGET_SIGMAS, 3.0, 2.0, 1.5, 1.0, 0.5, 0.0
+        };
         size_t li;
         bool got = false;
 

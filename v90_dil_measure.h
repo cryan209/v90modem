@@ -33,6 +33,10 @@
 
 #define V90_DIL_UCODES 128
 
+/* Receiver policy for the preferred CP/CPt margin. Share it with the
+ * V.90 §9.3.2.10 early-stop check so a partial DIL can support that plan. */
+#define V90_DIL_TARGET_SIGMAS 4.0
+
 typedef struct {
     int      tx_count;          /* training symbols sent at this Ucode */
     int      rx_ucode;          /* most frequently received Ucode */
