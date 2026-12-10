@@ -224,6 +224,8 @@ V34_DUPLEX_DELAY=5 V34_DUPLEX_CLEARDOWN=4000 ./v34_duplex_test 3200 9600 alaw
 # NO CARRIER only on the remote DTE. Exercise both roles and both laws.
 ./engine_pair_test --both-env ME_MODE=v34 --call-env ME_V34_SPAN_FLOW_LOG=1 --call-after ATH --after-hold-seconds 5 --seconds 40 --call-log 'S-bar complete, starting zero-rate MP' --call-log 'V34 cleardown complete (initiated)' --answer-log 'V34 cleardown complete (responded)' --answer-expect 'NO CARRIER' --call-absent 'NO CARRIER'
 ./engine_pair_test --alaw --delay-frames 2 --both-env ME_MODE=v34 --answer-after ATH --after-hold-seconds 5 --seconds 40 --answer-log 'V34 cleardown complete (initiated)' --call-log 'V34 cleardown complete (responded)' --call-expect 'NO CARRIER' --answer-absent 'NO CARRIER'
+# 11.7.2.3: a CRC-clean MP' with nonzero rates must not finish the responder's cleardown.
+./engine_pair_test --both-env ME_MODE=v34 --call-env V34_TEST_CLEARDOWN_NONZERO_ACK=1 --both-env ME_V34_SPAN_FLOW_LOG=1 --call-after ATH --after-hold-seconds 1 --seconds 40 --call-log 'test cleardown with nonzero-rate' --call-log 'V34 cleardown complete (initiated)' --answer-log 'ignoring nonzero-rate MP after zero-rate request' --answer-nolog 'V34 cleardown complete'
 # A peer that stays in DATA cannot hold ATH open or make us retrain.
 ./engine_pair_test --both-env ME_MODE=v34 --call-after ATH --after-hold-seconds 5 --seconds 40 --answer-env ME_V34_TEST_IGNORE_RENEG=1 --call-log 'V34 cleardown exchange timed out' --call-log 'SIP disconnected: prev_state=5 -> IDLE' --call-nolog 'cleardown complete' --call-absent 'NO CARRIER'
 # Once pinned to delay 23 as a "knife edge": the hook sent only three plain

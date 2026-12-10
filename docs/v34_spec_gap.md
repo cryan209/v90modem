@@ -60,6 +60,13 @@ zero. The two engines complete after sending and receiving MP-prime
 (§11.7.1.4 and §11.7.2.3). The remote DTE reports `NO CARRIER`; the local
 DTE gets `OK` from `ATH` without an unsolicited `NO CARRIER`.
 
+The responder previously completed on a CRC-valid MP-prime requesting
+2400 bit/s in both directions after an ordinary MP had requested zero.
+The regression sends exactly that sequence. The responder now requires
+both zero rates in the acknowledged frame itself (§11.7.2.3), and neither
+end uses E as a substitute during cleardown. The zero-rate frames also
+skip Table 20 rate-mask indexing, which starts at rate code 1.
+
 If the peer stays in data mode without answering, the engine uses the
 §11.6 exchange budget as a local guard, releasing instead of retraining.
 A second hangup request is still immediate. These are loopback results;

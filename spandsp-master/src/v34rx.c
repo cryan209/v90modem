@@ -3965,6 +3965,9 @@ static bool mp_apply_parameters(v34_state_t *s, const mp_t *remote)
         &&  s->tx.reneg_active)
     {
         s->rx.cleardown_requested = true;
+        if (remote->mp_acknowledged)
+            s->rx.cleardown_ack_seen = true;
+        /*endif*/
         return true;
     }
     /*endif*/
@@ -4100,6 +4103,8 @@ static bool mph_apply_parameters(v34_state_t *s, const mph_t *remote)
 
 static bool mp_semantic_ok_phase4(v34_rx_state_t *s, const mp_t *mp, int type, const uint8_t bits[])
 {
+    const v34_state_t *owner = (const v34_state_t *) ((const char *) s - offsetof(v34_state_t, rx));
+    bool zero_rates = (mp->bit_rate_a_to_c == 0  &&  mp->bit_rate_c_to_a == 0);
     int bit_idx;
 
     if (mp->type != type)
@@ -4117,14 +4122,17 @@ static bool mp_semantic_ok_phase4(v34_rx_state_t *s, const mp_t *mp, int type, c
                  type, bits[19]);
     }
     /*endif*/
-    if (mp->bit_rate_a_to_c == 0  &&  mp->bit_rate_c_to_a == 0
-        &&  ((v34_state_t *) ((char *)(s) - offsetof(v34_state_t, rx)))->tx.reneg_active)
+    if (s->cleardown_requested  &&  !owner->tx.cleardown  &&  !zero_rates)
     {
-        /* 11.7.1.1 cleardown request: legal, and handled by
-           mp_apply_parameters() rather than by rate selection. */
+        /* 11.7.2.3: the initiator's MP' must still request both zero rates. */
+        V34_RX_LOG(s->logging, SPAN_LOG_FLOW,
+                 "Rx - 11.7 cleardown: ignoring nonzero-rate MP after zero-rate request\n");
+        return false;
     }
-    else if (mp->bit_rate_a_to_c < 1  ||  mp->bit_rate_a_to_c > 14
-        ||  mp->bit_rate_c_to_a < 1  ||  mp->bit_rate_c_to_a > 14)
+    /*endif*/
+    if (!(zero_rates  &&  owner->tx.reneg_active)
+        &&  (mp->bit_rate_a_to_c < 1  ||  mp->bit_rate_a_to_c > 14
+             ||  mp->bit_rate_c_to_a < 1  ||  mp->bit_rate_c_to_a > 14))
     {
         V34_RX_LOG(s->logging, SPAN_LOG_FLOW,
                  "Rx - Phase 4: MP%d semantic reject (rate fields out of range a_to_c=%d c_to_a=%d)\n",
@@ -4155,20 +4163,25 @@ static bool mp_semantic_ok_phase4(v34_rx_state_t *s, const mp_t *mp, int type, c
                  type, mp->signalling_rate_mask & 0x7FFF);
     }
     /*endif*/
-    bit_idx = mp->bit_rate_a_to_c - 1;
-    if (!(mp->signalling_rate_mask & (1 << bit_idx)))
+    if (!zero_rates)
     {
-        V34_RX_LOG(s->logging, SPAN_LOG_FLOW,
-                 "Rx - Phase 4: MP%d a_to_c rate %d missing from mask 0x%04X, tolerating for analog interop\n",
-                 type, mp->bit_rate_a_to_c, mp->signalling_rate_mask & 0x7FFF);
-    }
-    /*endif*/
-    bit_idx = mp->bit_rate_c_to_a - 1;
-    if (!(mp->signalling_rate_mask & (1 << bit_idx)))
-    {
-        V34_RX_LOG(s->logging, SPAN_LOG_FLOW,
-                 "Rx - Phase 4: MP%d c_to_a rate %d missing from mask 0x%04X, tolerating for analog interop\n",
-                 type, mp->bit_rate_c_to_a, mp->signalling_rate_mask & 0x7FFF);
+        /* Table 20's mask starts at rate 1; zero is not a mask index. */
+        bit_idx = mp->bit_rate_a_to_c - 1;
+        if (!(mp->signalling_rate_mask & (1 << bit_idx)))
+        {
+            V34_RX_LOG(s->logging, SPAN_LOG_FLOW,
+                     "Rx - Phase 4: MP%d a_to_c rate %d missing from mask 0x%04X, tolerating for analog interop\n",
+                     type, mp->bit_rate_a_to_c, mp->signalling_rate_mask & 0x7FFF);
+        }
+        /*endif*/
+        bit_idx = mp->bit_rate_c_to_a - 1;
+        if (!(mp->signalling_rate_mask & (1 << bit_idx)))
+        {
+            V34_RX_LOG(s->logging, SPAN_LOG_FLOW,
+                     "Rx - Phase 4: MP%d c_to_a rate %d missing from mask 0x%04X, tolerating for analog interop\n",
+                     type, mp->bit_rate_c_to_a, mp->signalling_rate_mask & 0x7FFF);
+        }
+        /*endif*/
     }
     /*endif*/
     s->last_rx_mp = *mp;
@@ -11568,6 +11581,7 @@ static void process_primary_symbol(v34_rx_state_t *s, const complexf_t *sym)
                    MP frames, plus 20, after the last frame we did decode, with at
                    least one whole frame (the lost MP') in between. */
                 bool e_without_ack = false;
+                const v34_state_t *owner = (const v34_state_t *) ((const char *) s - offsetof(v34_state_t, rx));
                 if (s->mp_seen == 1
                     && !s->mp_remote_ack_seen
                     && s->mp_last_frame_bits > 0
@@ -11575,13 +11589,14 @@ static void process_primary_symbol(v34_rx_state_t *s, const complexf_t *sym)
                     && s->mp_bits_since_frame >= s->mp_last_frame_bits + 20
                     && ((s->mp_bits_since_frame - 20) % s->mp_last_frame_bits) == 0)
                 {
-                    v34_state_t *owner = ((v34_state_t *) ((char *)(s) - offsetof(v34_state_t, rx)));
-
                     e_without_ack = owner->tx.mp.mp_acknowledged
                                  && owner->tx.mp_prime_frames >= 1;
                 }
                 /*endif*/
+                /* 11.7 ends at MP', never at E, even if an MP prefix
+                   happens to resemble the 20-one E sequence. */
                 if (s->mp_seen == 1
+                    && !(owner->tx.reneg_active && (owner->tx.cleardown || s->cleardown_requested))
                     && ((s->mp_remote_ack_seen
                          && ((s->bitstream & 0xFFFFF) == 0xFFFFF  ||  e_on_grid))
                         ||  e_without_ack))
@@ -11914,7 +11929,8 @@ static void process_primary_symbol(v34_rx_state_t *s, const complexf_t *sym)
                             if (s->duplex)
                             {
                                 mp_pack_for_parser(s->info_buf, s->mp_frame_bits, type);
-                                if (first_mp_accept  ||  type == 1  ||  !s->mp_remote_ack_seen)
+                                if (first_mp_accept  ||  type == 1  ||  !s->mp_remote_ack_seen
+                                    ||  s->cleardown_requested)
                                 {
                                     process_rx_mp(s, &mp, s->info_buf);
                                     semantic_good = mp_semantic_ok_phase4(s, &mp, type, s->mp_frame_bits);

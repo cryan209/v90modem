@@ -2831,6 +2831,7 @@ typedef struct
     /*! 11.7: the peer's MP asked for zero rates in both directions during a
         renegotiation, and the exchange then completed. */
     bool cleardown_requested;
+    bool cleardown_ack_seen;        /* peer MP' requesting zero in both directions */
     bool cleardown_complete;
     int mp_bits_since_frame;
     int mp_last_frame_bits;

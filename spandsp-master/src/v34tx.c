@@ -10712,6 +10712,16 @@ static complex_sig_t get_mp_or_mph_baud(v34_state_t *s)
                 &&  !lost_mp_prime_hook_defer(s))
             {
                 s->tx.mp.mp_acknowledged = 1;
+                /* Test hook: leave the initial zero-rate MP intact, but
+                   acknowledge with nonzero rates and a valid CRC. */
+                if (s->tx.cleardown && getenv("V34_TEST_CLEARDOWN_NONZERO_ACK"))
+                {
+                    s->tx.mp.bit_rate_a_to_c = 1;
+                    s->tx.mp.bit_rate_c_to_a = 1;
+                    V34_TX_LOG(&s->logging, SPAN_LOG_FLOW,
+                             "Tx - test cleardown with nonzero-rate MP'\n");
+                }
+                /*endif*/
                 s->tx.txbits = mp_sequence_tx(&s->tx, &s->tx.mp);
                 s->tx.txptr = 0;
                 s->tx.mp_prime_ack_base = s->rx.mp_remote_ack_count;
@@ -10733,16 +10743,26 @@ static complex_sig_t get_mp_or_mph_baud(v34_state_t *s)
                    and skip transmission of our newly built MP' entirely. */
             }
             else if (s->tx.mp.mp_acknowledged  &&  s->tx.reneg_active
-                     &&  (s->tx.cleardown  ||  s->rx.cleardown_requested)
-                     &&  s->rx.mp_remote_ack_seen
-                     &&  mp_prime_may_end(s))
+                     &&  (s->tx.cleardown  ||  s->rx.cleardown_requested))
             {
-                /* 11.7.1.4 / 11.7.2.3: both receiving and sending MP' ends the
-                   connection.  No E, no B1, no data. */
-                V34_TX_LOG(&s->logging, SPAN_LOG_FLOW,
-                         "Tx - 11.7 cleardown complete: MP' sent and received\n");
-                s->rx.cleardown_complete = true;
-                s->tx.current_getbaud = get_cleardown_silence_baud;
+                /* 11.7.1.4 accepts the responder's ordinary MP'; 11.7.2.3
+                   requires the initiator's MP' itself to request both zero
+                   rates. Do not fall through to E (11.6) while waiting. */
+                bool ack_seen = s->tx.cleardown ? s->rx.mp_remote_ack_seen
+                                                : s->rx.cleardown_ack_seen;
+
+                if (ack_seen && mp_prime_may_end(s))
+                {
+                    V34_TX_LOG(&s->logging, SPAN_LOG_FLOW,
+                             "Tx - 11.7 cleardown complete: MP' sent and received\n");
+                    s->rx.cleardown_complete = true;
+                    s->tx.current_getbaud = get_cleardown_silence_baud;
+                }
+                else
+                {
+                    s->tx.mp_prime_frames++;
+                }
+                /*endif*/
                 s->tx.txptr = 0;
             }
             else if (s->tx.mp.mp_acknowledged
@@ -13147,6 +13167,9 @@ static int start_rate_renegotiation(v34_state_t *s, int rx_stage, bool retain_fr
 
     s->tx.reneg_active = true;
     s->tx.reneg_initiator = false;
+    s->rx.cleardown_requested = false;
+    s->rx.cleardown_ack_seen = false;
+    s->rx.cleardown_complete = false;
 
     /* 11.6.1.1.1: S goes out immediately.  Not V34_TX_STAGE_PHASE4_WAIT --
        that transmits 11.3.1.2.4's silence, which belongs to startup. */
@@ -13223,11 +13246,7 @@ SPAN_DECLARE(int) v34_start_cleardown(v34_state_t *s)
     rc = start_rate_renegotiation(s, V34_RX_STAGE_PHASE4_S, true,
                                   "11.7 cleardown: S, S-bar, MP requesting zero rates");
     if (rc == 0)
-    {
         s->tx.cleardown = true;
-        s->rx.cleardown_requested = false;
-        s->rx.cleardown_complete = false;
-    }
     /*endif*/
     return rc;
 }
@@ -14004,6 +14023,7 @@ SPAN_DECLARE(int) v34_restart(v34_state_t *s, int baud_rate, int bit_rate, bool 
     s->tx.reneg_active = false;
     s->tx.cleardown = false;
     s->rx.cleardown_requested = false;
+    s->rx.cleardown_ack_seen = false;
     s->rx.cleardown_complete = false;
     /* v34_start_retrain() sets this again if this restart is a retrain.  It
        must not survive into an ordinary startup, where INFO0 does arrive. */
