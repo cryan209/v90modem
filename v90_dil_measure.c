@@ -564,7 +564,7 @@ static int dil_drn_for_bits(double bits, int sr)
 {
     int d;
 
-    for (d = 22; d >= 0; d--) {
+    for (d = V90_DIL_MAX_DRN; d >= 0; d--) {
         int k = vpcm_cp_drn_to_k_sr((uint8_t) d, sr);
 
         if (k > 0 && (double) k <= bits)

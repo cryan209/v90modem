@@ -32,6 +32,8 @@
 #include <stdint.h>
 
 #define V90_DIL_UCODES 128
+/* V.90 Table 2: D <= 42, encoded in CP as D - 20. */
+#define V90_DIL_MAX_DRN 22
 
 /* Receiver policy for the preferred CP/CPt margin. Share it with the
  * V.90 §9.3.2.10 early-stop check so a partial DIL can support that plan. */

@@ -1949,3 +1949,34 @@ The downstream payload finished 2.24 s after the first CONNECT. The other
 modeled echo controls repeated their rates and delivery times, including
 the 18 ms / 40 dB A-law case that still needed a retrain. Clean controls
 in both laws reached 56000/31200 bit/s.
+
+### Finish the DIL sweep when a partial plan leaves rate headroom
+
+The 18 ms / 40 dB A-law loop still retrained. On the first attempt the
+answerer sent Ed and B1d while the analogue side stayed in MP/Ed. Its 4σ
+plan came from 53% of the DIL sweep and offered 33333 bit/s. Extending it to 100%
+gave the §8.5.2 planner enough widely spaced points for 50666 bit/s. The
+new constellation also connected on the first attempt when loaded into
+the original short-sweep run. With the short-sweep constellation loaded
+into the full-sweep run, the call connected on the first attempt at
+33333 bit/s but needed 8.76 s for the downstream payload. Both the training
+timing and the constellation changed in the full-sweep run.
+
+For §9.3.2.10, a partial sweep now ends early only if the measured points
+can support the Table 2 rate ceiling at the preferred margin before
+applying the digital transmit-power cap. The full-sweep and timeout exits
+still apply. The 40 dB call connected on its first attempt at 15.78 s,
+down from 35.96 s. All 48 B1d frames decoded without bit errors. Both
+directions delivered all 6528 octets exactly, and the downstream transfer
+completed 3.10 s after the first CONNECT. A separate 65536-octet transfer
+in each direction was also byte-exact. Its downstream delivery time fell
+from 31.66 s to 23.62 s after CONNECT.
+
+With the new policy the 18 ms / 30 dB downstream rates increased from
+30666 to 40000 bit/s in A-law and from 28000 to 36000 bit/s in µ-law. At
+18 ms / 20 dB A-law still connected on its first attempt at 28000 bit/s,
+this time at 15.78 s. The 267 ms / 30 dB A-law row went from 30666 to
+40000 bit/s downstream and took 19.14 s to connect, up from 16.80 s.
+Its downstream payload took 2.62 s after CONNECT, up from 2.38 s. Both
+clean controls still stopped at 53% and carried 56000/31200 bit/s.
+These measurements use the modeled bearer.

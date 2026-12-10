@@ -81,9 +81,9 @@ typedef struct {
      */
     double dil_coverage;
     /*
-     * Also require a constellation to exist (noise ignored) before §9.3.2.10's
-     * early exit fires -- see dil_enough().  Off keeps the coverage fraction
-     * alone, which is what the digital bearer's fixtures expect.
+     * Require a plan before §9.3.2.10 ends DIL. A partial sweep must also
+     * support the rate ceiling at the preferred margin (see dil_enough()).
+     * Off uses the coverage fraction alone for exact-bearer fixtures.
      */
     bool   dil_require_plan;
     /*

@@ -649,13 +649,16 @@ static bool dil_enough(v90_analogue_rx_t *s)
          * at -41 dBm0 behind a u-law codec the 53% DIL had no plan at 3 sigma
          * and v90_analogue_phase4_build_cp() fell to drn 1 at 1 sigma, whose
          * B1d never decoded. Keep measuring to the full pass while the
-         * partial measurement cannot support the preferred CP/CPt margin
-         * used by the §8.5.2 builder. A wider sweep may find more widely
-         * spaced points even when a lower-margin plan already fits.
+         * partial measurement leaves headroom at the preferred CP/CPt
+         * margin. The §8.4.1 descriptors that sweep low levels first can
+         * fit a plan early, yet leave out the wider spacings up the ladder.
+         * For §9.3.2.10, stop early only when the §8.5.2 planner already
+         * sees enough points for the Table 2 rate ceiling.
          */
         if (m.coverage < 1.0
-            &&  !v90_dil_measure_plan_rate(&m, 0, V90_DIL_TARGET_SIGMAS,
-                                           0.0, s->cfg.law, &plan))
+            &&  (!v90_dil_measure_plan_rate(&m, 0, V90_DIL_TARGET_SIGMAS,
+                                            0.0, s->cfg.law, &plan)
+                 || plan.drn < V90_DIL_MAX_DRN || plan.intervals_unprobed))
             return false;
     }
     return true;
