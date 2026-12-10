@@ -1,5 +1,5 @@
 diff --git a/modem_engine.c b/modem_engine.c
-index 0bd1900c..1b509023 100644
+index 0bd1900c..8d86fa15 100644
 --- a/modem_engine.c
 +++ b/modem_engine.c
 @@ -1265,6 +1265,12 @@ static int data_stack_start_online_ex(int bit_rate, bool calling_party, bool red
@@ -15,17 +15,19 @@ index 0bd1900c..1b509023 100644
              if (v42_set_link_parameters(g_data_stack.v42, tx_k, rx_k, tx_n401, rx_n401) != 0)
                  result = -1;
          }
-@@ -21694,6 +21700,9 @@ static void prepare_v90_analogue_phase3_locked(void)
+@@ -21694,6 +21700,11 @@ static void prepare_v90_analogue_phase3_locked(void)
   */
  static void me_v90_analogue_phase4_progress_locked(void);
  
 +/* Bench hook: times our analogue Phase 3 TRN entered (§9.3.2.3). */
 +volatile int me_bench_v90a_trn_entries;
++/* Bench hook: times our analogue Phase 4 receiver locked on Ri (§9.4.1.1). */
++volatile int me_bench_v90a_ri_entries;
 +
  static void me_v90_analogue_progress_locked(void)
  {
      static v90_analogue_tx_stage_t last_tx = (v90_analogue_tx_stage_t) -1;
-@@ -21708,6 +21717,9 @@ static void me_v90_analogue_progress_locked(void)
+@@ -21708,6 +21719,9 @@ static void me_v90_analogue_progress_locked(void)
      tx_stage = v90_analogue_phase3_tx_stage(g_v90a);
      rx_stage = v90_analogue_phase3_rx_stage(g_v90a);
      rx = v90_analogue_phase3_rx_state(g_v90a);
@@ -35,7 +37,16 @@ index 0bd1900c..1b509023 100644
  
      if (tx_stage != last_tx) {
          last_tx = tx_stage;
-@@ -23949,10 +23961,13 @@ static bool me_v90a_pr4_locked(double decision)
+@@ -21960,6 +21974,8 @@ static void me_v90_analogue_phase4_progress_locked(void)
+     stage = v90_analogue_phase4_stage(p4);
+     if (stage != last) {
+         last = stage;
++        if (stage == V90A4_RX_R)
++            me_bench_v90a_ri_entries++;
+         ME_LOG("[ME] V.90 analogue Phase 4 RX: %s (Ri %dT, TRN2d %dT/%d ones, "
+                "MP %d frames, B1d %d/48 frames with %d bit errors, "
+                "%d demap failures, %d sliced codewords)\n",
+@@ -23949,10 +23965,13 @@ static bool me_v90a_pr4_locked(double decision)
      if (g_v90a_pr4 == NULL  ||  g_v90a == NULL)
          return false;
      if (!v90a_pr4_trained(g_v90a_pr4)) {
@@ -158,7 +169,7 @@ index 5b02f968..c1d96817 100644
       * redesign_rr_cp), so a retrain's new plan replaces the last one. */
      s->cp_phase3 = s->cp;
 diff --git a/v90_analogue_phase4.c b/v90_analogue_phase4.c
-index d70edcd7..36075244 100644
+index e033dfaa..51573463 100644
 --- a/v90_analogue_phase4.c
 +++ b/v90_analogue_phase4.c
 @@ -56,6 +56,7 @@

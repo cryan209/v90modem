@@ -50,7 +50,8 @@ for try in 1 2 3 4 5 6 7 8; do
     echo "[BENCH] attempt $try: SIT before answer (misdial); redialling" >> $n.log
   elif [ $rc -eq 5 ]; then
     redials=$((redials-1))
-    echo "[BENCH] attempt $try: TX bursts in CM; hung up; resetting the device and redialling" >> $n.log
+    where=$(grep -a "hanging up (exit 5" $n.log | tail -1 | sed -E 's/.*\[DUPLEX\] ([A-Za-z]+).*/\1/')
+    echo "[BENCH] attempt $try: TX bursts in ${where:-CM}; hung up; resetting the device and redialling" >> $n.log
   else
     echo "[BENCH] attempt $try: USB IN silent at start; resetting the device" >> $n.log
   fi

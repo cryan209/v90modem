@@ -15,7 +15,7 @@ for i in $(seq 1 "$calls"); do
   rs=$(grep -a -c "resending INFO0a" "$n.log")
   ra=$(grep -a -c "re-arming" "$n.log")
   rs2=$(grep -a -c "USB IN silent at start; resetting" "$n.log")
-  rd=$(grep -a -c "TX bursts in CM; hung up" "$n.log")
+  rd=$(grep -a -c "TX bursts in [A-Za-z]*; hung up" "$n.log")
   sr=$(grep -a -c "SIT before answer (misdial); redialling" "$n.log")
   st=$(grep -a -o "startup complete after B1d.*" <<<"$last" | tail -1 | sed 's/startup complete after B1d //')
   b1=$(grep -a -o "B1d [0-9]*/48 frames with [0-9]* bit errors" <<<"$last" | tail -1 | grep -o "with [0-9]*" )

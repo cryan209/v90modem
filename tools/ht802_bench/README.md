@@ -11,7 +11,7 @@ None of this is built by the main `makefile` or run by the test tiers.
 | `apple-native-call.c` | The call program: libusb audio at 9600 Hz, resampled to the engine's 8 kHz, clock fit, DTMF dialler, USB re-arm, duplex guard, TX/RX taps |
 | `apple_rs.h` | Polyphase resampler, scaled by the measured codec clock offset (V.34 5.2 loop timing) |
 | `apple.mk` | Extra make rule for `apple-native-call` |
-| `engine-bench.patch` | Bench-only engine hooks, all behind `APPLE_BENCH_*` (shared CP alphabets, data Ucode lists, B1 confirm, PR4 window, LAPM N401, Phase 3 TRN entry count) |
+| `engine-bench.patch` | Bench-only engine hooks, all behind `APPLE_BENCH_*` (shared CP alphabets, data Ucode lists, B1 confirm, PR4 window, LAPM N401, Phase 3 TRN and Phase 4 Ri entry counts) |
 | `txlevel_ab.sh` | One bounded call with the bench defaults; writes `<name>.log`, `.rx.s16`, `.tx.s16`, `.cw`, `.bits` |
 | `soak.sh` | `soak.sh <tag> <calls> [gap_s]`: repeated calls, one summary line each |
 | `cx_call.py` | Dials the same number from a CX93001 on `/dev/ttyACM0` (second HT802 port), for comparison |
@@ -53,9 +53,15 @@ value wins:
   TRN +0.1 to +0.5 s holds only our bursts (clean calls read -82 dBFS or
   less, bursting ones -71 or more). It needs the engine hook
   `me_bench_v90a_trn_entries` from `engine-bench.patch`.
+- `APPLE_BENCH_RI_GUARD=-75` (dBFS): bursts that start after TRN stop v90d
+  accepting our CPt, and it holds Ri until the 12 s Phase 4 deadline. Ri's
+  own 4000 Hz component fills the band, but Ri repeats every 36 samples at
+  9600 Hz, so the check measures 4.0-4.6 kHz of x[n]-x[n-36] over Ri +0.12
+  to +0.27 s (clean calls -85 dBFS, stalls -58 to -67). Engine hook:
+  `me_bench_v90a_ri_entries`.
 
 Under `APPLE_BENCH_BURST_HANGUP=1` (set by `txlevel_ab.sh` while redials
-remain) either guard hangs up with exit 5, and the script resets and
+remain) any of the three guards hangs up with exit 5, and the script resets and
 redials.
 
 - `APPLE_BENCH_EC=1` (`=0` turns it off): `near_echo`, least squares on

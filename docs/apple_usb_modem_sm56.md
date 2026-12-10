@@ -5297,5 +5297,27 @@ other post-CM onsets. Later in the call it still read -57 dBFS. The 9.5.2
 retrain at 21 s came back to data with 708 B1d bit errors: our downstream
 was buried in the same bursts.
 
+**Ri guard: soak s, 30 calls, 30 PPP.** `apple-native-call` now also
+measures 4.0-4.6 kHz of x[n]-x[n-36] over Ri +0.12 to +0.27 s. The start
+comes from a second engine hook, `me_bench_v90a_ri_entries`, counted when
+the Phase 4 receiver locks on Ri. Above `APPLE_BENCH_RI_GUARD` (default -75
+dBFS) it hangs up with exit 5. The redial line in the log now names the
+guard that fired (CM, TRN or Ri). Soak s: defaults (45333 down, canceller
+on), 60 s gaps.
+
+- **30 of 30 reached PPP at 45333 down.** Upstream was 24000 on 17 calls
+  and 21600 on 13.
+- **The Ri guard fired once and saved the call.** On s-8 it read -60.3
+  dBFS, hung up 0.27 s into Ri instead of waiting 12 s, and the redial
+  reached PPP. The other 30 readings (including the redial) were -85.4 to
+  -86.1 dBFS.
+- **The TRN guard did not fire:** all 31 readings were -94.1 to -95.0.
+- **The CM guard redialled 11 times on 8 calls** (-41.8 to -50.7 dB).
+  With 9 USB resets, every recovery reached PPP.
+
+Against soak r (29 of 30, r-13 lost to this same Ri stall), the three
+burst guards together now catch every burst onset seen on this bench:
+during V.8, during INFO1/TRN, and before CPt.
+
 The bench program, its engine hooks and the soak scripts are in
 `tools/ht802_bench/` (README there).
