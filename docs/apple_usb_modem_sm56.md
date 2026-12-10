@@ -5323,13 +5323,13 @@ during V.8, during INFO1/TRN, and before CPt.
 (2026-12-10, offline).** Measured over our Phase 3 TRN on bursting calls
 (v90d silent), after a 10-30 ms linear echo fit:
 
-- **It is a steady floor, not separate clicks.** 4.0-4.8 kHz peak/median
+- **It is a steady floor, not separate clicks.** Above 3.9 kHz, peak/median
   is 10-16 dB over 0.9 s, and impulses above 30x the median occur 0-3
   times a second. The "3-5 ms bursts" of the data-mode measurements are
   this floor's loudest parts.
 - **It rises with frequency and has no lines.** On q-on3, q-off10 and p-23
   the residual spectrum climbs about 14 dB from 300-1000 Hz to
-  3600-4000 Hz, 17-31 dB above clean calls (q-on1, q-off1: flat at -77
+  3600-4000 Hz, 13-33 dB above clean calls (q-on1, q-off1: flat, -77 to -78
   dBFS). Nothing sits at multiples of 1 kHz, so it is not per-USB-frame.
 - **It is not a wandering echo delay.** Fitting the echo afresh on each
   100 ms block lowers the residual by only 0.3-0.8 dB (q-on3).
