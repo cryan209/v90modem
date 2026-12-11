@@ -5395,3 +5395,8 @@ none in 15). The 24000 upstream difference (p = 0.14) is not significant.
 
 The bench program, its engine hooks and the soak scripts are in
 `tools/ht802_bench/` (README there).
+
+For a repeatable Apple/CX93001 comparison, see
+[Compare completed batches offline](../tools/ht802_bench/README.md#compare-completed-batches-offline).
+The summary distinguishes Apple's exact echo from CX receive-only PPP
+evidence. The historical batch c figures above have not been rescored.

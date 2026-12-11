@@ -86,3 +86,45 @@ alphabet.
 Outcome words in `soak.sh` lines: `PPP` (PPP frames verified through LAPM),
 `DATA` (data mode, no PPP check), `NODATA`, `BUSY` (no answer tone),
 `USBDEAD` (USB IN delivered nothing).
+
+## Compare completed batches offline
+
+Use fresh tags and the same HT802, digital destination, codec and time
+window. Alternate equal numbers of Apple and CX calls with the same idle
+gap after each. For example, from the bench root with BENCH_DIR and
+APPLE_BENCH_NUMBER set as above, run these one pair at a time on the rig
+(use a new i for each pair). Keep the CX hold time fixed.
+
+```bash
+i=1
+tools/ht802_bench/txlevel_ab.sh "pair-a-$i"
+sleep 60
+python3 tools/ht802_bench/cx_call.py "pair-c-$i" 25
+sleep 60
+```
+
+After all calls finish, from the directory containing the raw logs run
+(adjust the script path if the logs are elsewhere)
+
+```bash
+python3 tools/ht802_bench/summarize.py --apple pair-a-*.log --cx pair-c-*.cx.log
+```
+
+Existing soak logs work too, e.g. replace the Apple glob with
+`soak-o-*.log`. Supply all calls including failures. Keep CX logs binary.
+The tool warns about unequal counts and missing final reports. Check those
+warnings before interpreting results. It cannot detect absent files or
+verify matching settings.
+
+* One file counts as one call. Apple PPP requires an exact echo on the
+  last attempt. Rates use its last B1d startup, including data without PPP.
+  Analogue retrain starts count across all attempts (V.90 §9.5.2,
+  V.92 §9.7.2). A burst or SIT counts as a redial only if another attempt
+  follows. The soak's reset metric is silent-start reset requests.
+  Confirmed USB resets also include successful resets after bursts and SIT.
+* CX PPP means at least one received frame with valid FCS after CONNECT
+  (default async escaping). This is weaker evidence than Apple's two-way
+  echo. Flag presence alone is listed separately. RX is downstream and TX
+  upstream. Rates and local/remote retrains use AT&V1 only on connected
+  calls. Missing counters are excluded from totals. The CX holds for a
+  fixed interval while Apple can exit on echo, so retrain exposure differs.
