@@ -3688,7 +3688,9 @@ steps above their 28800 at 3200. The first version read about 5 dB lower and
 got 24000, because the 21-tap T/3 FSE (seven symbols) cannot equalise a band
 that runs to within 155 Hz of 4 kHz. The FSE length is per call now: 41 taps
 at 3429, 21 at 3000/3200 (`V90_T3_FSE_TAPS` overrides it for A/Bs). 41 taps
-also read 4.4 dB better on a 3200 tap offline, which has never run live.
+also read 4.4 dB better on a 3200 tap offline. The 2026-12-12 qualification
+at 3000/3200 (next section but one) won live, but the default stays 21 there
+because 41 taps break the echo-loop regression rows.
 `docs/dmodem_interop.md` ("Optional 3429-baud upstream") has the numbers and
 the two traps the 3429/33600 start profile set.
 
@@ -3722,3 +3724,95 @@ the live RasFinder runs of 2026-10-29 carried 31200 (9/10, 10/10 markers) as
 well as failing it, and 28800 is a 2400 bit/s cost. A fresh wired capture set
 with 4-point and DATA SNR per call is needed first. Tower SSH was unreachable
 on 2026-12-05, so none was taken.
+
+
+## 41-tap T/3 FSE at 3000/3200: wins live, breaks the echo rows (2026-12-12)
+
+**Not made the default.** `v90_t3_fse_taps_for()` still gives 21 taps at
+3000/3200 and 41 at 3429. `V90_T3_FSE_TAPS=41` selects the longer filter at
+every rate. The live A/B below wins on every peer. But with 41 taps four
+`slow.list` rows and one `fast.list` row fail, and all of them pass with 21.
+Three are `slow.list` rows 16, 24 and 39. They are
+the V.90 analogue role's echo-loop calls that fall back to V.34
+(`--loop-echo-db 10`, `--loop-echo-delay 2136`/`2155`). With 41 taps the
+answerer's B1 least-squares fit overfits: 82 real unknowns against B1's 128
+symbols (V.90 9.4.1, V.34 10.1.3.1). Its out-of-sample check then reads
+lattice distance 0.536 (0.353 at 21 taps) and rejects B1 with "an in-sample
+fit of 99.9% that does not generalise". The call takes the carried-scrambler
+path and loses MNP (rows 16 and 39) or the V.14 fallback hold (row 24).
+
+The 21-tap span (seven symbols) does cost 3200 baud about 4 dB on the peers
+whose upstream reads lowest. That is two rate steps: 28800, where 31200 is
+available. A default change has to keep the longer filter from overfitting
+B1 first. No live peer was seen at 3000 baud. Every live and matrix call here
+ran 3200.
+
+**Offline, v90ras taps on CT 117** (`v90_upstream_replay`, built on the CT at
+eebdc452). The journal's `VPCM_G711_TAP_DIR` line maps each tap to its law,
+carrier, symbol rate and rate. 511 calls since 2026-11-20 reached upstream
+data mode, all at 3200: 24000 to 31200, both carriers, u-law and A-law. Only
+seven taps finished before the replays were stopped for the live A/B. The
+figure is the median receive SNR of the first six non-white DATA blocks, at
+21 and then 41 taps:
+- **3200/24000 high carrier:**
+  - 32.8 -> 35.5, 32.3 -> 37.6, 28.3 -> 29.8 and 30.6 -> 33.4 dB.
+  - One tap read 94 -> 99 dB, a digital loop.
+- **3200/26400:** one tap gave three non-white blocks at 21 taps (32.4 dB) and
+  none at 41. The tap ends about 10 s into data.
+- **D-Modem Broadcom row tap** (`/root/tap32` on CT 128): 32.6 -> 37.0 dB, and
+  the per-block decision error went from 0.233 to 0.078.
+
+**D-Modem matrix** (`tools/dmodem_matrix.sh`, `CHECK=1`, CT 128,
+`/root/v90m3429/half_v90modem`): 27/27 rows pass with exact data both ways in
+both arms. The V.34-upstream rows:
+
+| row | 21 taps: up rate, 4-point / data SNR | 41 taps |
+|---|---|---|
+| agere_v90 | 28800, 34.0 / 33.3 dB | **31200**, 38.0 / 36.9 dB |
+| agere_v92 | 28800, 34.2 / 32.6 dB | **31200**, 38.5 / 37.3 dB |
+| broadcom_v90 | 28800, 34.0 / 32.5 dB | **31200**, 37.9 / 37.2 dB |
+| ess_v90 | 31200, 35.8 / 35.4 dB | 31200, 36.7 / 36.4 dB |
+| intel_v90 / intel_v92 | 31200, 37.2-37.4 / 37.2 dB | 31200, 38.0-38.2 / 37.8-37.9 dB |
+| pctel, sl, sm56 (v90) | 31200, 37.5-37.9 / 36.7-37.4 dB | 31200, 37.8-38.2 / 37.0-38.0 dB |
+
+**Live A/B on v90ras** (CT 117 on eebdc452; D-Modem peers dialling 2950 from
+CT 128 with `half_sip_call2.py --at 'ATX3;AT+MS=V90' --echoes 20`). The 41
+arm was a runtime drop-in setting `V90_T3_FSE_TAPS=41`, removed at the end.
+Only `v90ras` was restarted, and only while idle. Arms ran 21/41, 41/21,
+21/41, 3 calls a peer in each arm. Downstream rates were the same in both
+arms.
+
+| peer | 21 taps: up rate, 4-point SNR | 41 taps |
+|---|---|---|
+| Agere (`half_agdbg`) | 28800, then a 9.6 step to 26400 in data, 3/3; 33.9-34.1 dB | **31200** 3/3, no step; 37.9-38.0 dB |
+| Broadcom | 28800 3/3; 34.1 dB | **31200** 3/3; 37.7-38.2 dB |
+| Intel | 31200 3/3; 37.2 dB | 31200 3/3; 38.0 dB |
+| ESS | 31200, stepped to 28800 by 9.6 on 2/3; 35.3 dB | 31200 3/3, no step; 36.7-36.9 dB |
+| PPP check (20 LCP echoes, 20 pings) | 11/12 (ESS pings 11/20 on the call that stepped down) | 12/12 |
+
+The Agere's known first-attempt Phase 3/4 retrain (CONNECT at 31.9 s) came on
+2 of 3 calls with 21 taps and 1 of 3 with 41. That retrain is upstream of the
+FSE: it is the Sd arrival phase against its Ja (`docs/dmodem_interop.md`).
+
+**Side effect: slower loss on A-law silence.** In the x2 engine pair, an
+upstream mute in A-law is declared lost 4.06 s after the squelch with 41 taps,
+against 1.04 s with 21 (V.90 9.5.1.1). u-law reads 1.04 s with both. During
+the mute, the restored 41-tap filter's error keeps falling below
+`V34_V90_T3_LOST_ERR` and back above the restore threshold. Each restore
+(5 in place of 1) resets the 3200-symbol lost run. The declaration is bounded:
+a 10 s mute retrains at +4.1 s. That fails `fast.list` row 57 (A-law x2
+reversal retry, a 2 s mute): the retrain starts after the mute has ended, so
+the client never needs the retry the row asserts. With a 4.5 s or 5 s mute it
+passes in both laws. `slow.list` row 100 fails the same way, and passes with
+21: the courier-emu x2 host probe silences the server's upstream for 1 s, and
+the 41-tap receiver squelches there but never declares the loss, so the
+9.5.1.2 retrain the row expects never comes.
+
+**Before 41 can be the default:**
+- Stop the B1 fit overfitting under echo: fit over more than one B1 frame, or
+  regularise it, or refit at 21 when 41 fails out of sample.
+  `V90_T3_FSE_N(s)` sets group-delay offsets and anchors in 68 places, so
+  changing the tap count mid-search is not a local change.
+- Make loss on silence independent of the tap count.
+- Check 3429, which already uses 41 by default, against the same echo rows.
+

@@ -323,7 +323,7 @@ or the makefile, `s` a script, `d` a current doc, `h` `docs/project_history.md`
 | `V8_GUARD_TONE_HZ` | modem_engine.c |  | - | national V.8 guard-tone option, off by default |
 | `V8_GUARD_TONE_LEVEL` | modem_engine.c |  | - | national V.8 guard-tone option, off by default |
 | `V90_CARRIER_TRACK_P` | v34rx.c, v34tx.c |  | d | experiment (2026-11-26): proportional gain of the V.90 primary training carrier loop (default 40000; plain V.34 uses 2000000); D-Modem V.90 rows A/B 35/40 vs 34/40 at 2000000, no difference; docs/v34_carrier_loop.md |
-| `V90_T3_FSE_TAPS` | v34rx.c |  | d | pending experiment: a 41-tap T/3 upstream FSE at 3000/3200 (+4.4 dB on one D-Modem tap offline, never live); 3429 already uses 41 |
+| `V90_T3_FSE_TAPS` | v34rx.c |  | d | experiment: V.90 upstream T/3 FSE length (odd 7..41; default 21 at 3000/3200, 41 at 3429). 41 at 3200 won live 2026-12-12 (Agere/Broadcom 28800 -> 31200 up) but breaks the echo-loop slow rows (B1 overfit) |
 
 ## Live-path diagnostics (78, 19 with no test/script/doc reference)
 

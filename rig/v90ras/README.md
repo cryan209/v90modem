@@ -2737,3 +2737,25 @@ PASS, LCP echoes and pings 10/10 each.
 - Broadcom 46666, Intel 54666, ESS 50666, HSF 115200 (DTE rate).
 - Journal: 25 CP' received by the streaming decoder, 12 E events, and no
   Phase 4 retrain.
+
+## Live A/B: 41-tap T/3 FSE at 3200 (2026-12-12, no deploy)
+
+This was on eebdc452 (md5 `ced05420…`), unchanged. The 41 arm was a runtime
+drop-in, `/run/systemd/system/v90ras.service.d/fse41-exp.conf`, setting
+`V90_T3_FSE_TAPS=41`, and it was removed at the end. Only `v90ras` was
+restarted, each time with `/run/v90ras/busy` empty and no PPP interface up;
+each restart re-registered 20 lines.
+
+The callers were CT 128's `half_sip_call2.py --at 'ATX3;AT+MS=V90' --echoes
+20` to 2950. Arms ran 21/41, 41/21, 21/41, with 3 calls a peer in each arm.
+- **Agere:** 28800 up, stepped to 26400 by 9.6, with 21 taps. 31200 with 41.
+- **Broadcom:** 28800 with 21 taps, 31200 with 41.
+- **Intel:** 31200 in both arms.
+- **ESS:** 31200 in both arms, but stepped to 28800 on 2 of 3 calls with 21
+  taps.
+- **PPP check:** 11/12 with 21 taps, 12/12 with 41.
+
+Agere and Broadcom read 4-point SNR 34 dB with 21 taps and 38 dB with 41.
+The default is unchanged because 41 taps break three echo-loop regression
+rows (B1 overfit) and slow the loss declaration on silence. Details are in `docs/v90_upstream_data_path.md`, "41-tap
+T/3 FSE at 3000/3200".

@@ -74,7 +74,7 @@ SETTINGS = [
 # Switches kept deliberately although nothing in the tree sets them, with the
 # reason, so the removal backlog does not list them.
 KEPT = {
-    "V90_T3_FSE_TAPS": "pending experiment: a 41-tap T/3 upstream FSE at 3000/3200 (+4.4 dB on one D-Modem tap offline, never live); 3429 already uses 41",
+    "V90_T3_FSE_TAPS": "experiment: V.90 upstream T/3 FSE length (odd 7..41; default 21 at 3000/3200, 41 at 3429). 41 at 3200 won live 2026-12-12 (Agere/Broadcom 28800 -> 31200 up) but breaks the echo-loop slow rows (B1 overfit)",
     "ME_V90_UPSTREAM_T2": "pending experiment: the V.90 upstream through the ordinary V.34 receiver has never been compared",
     "ME_V90_PHASE_SWEEP": "diagnostic mode: holds one upstream frame-phase candidate for grading",
     "ME_V90_CP_BAUD_CODE": "offline CP search control (v90_cp_live.c)",
