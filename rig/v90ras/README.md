@@ -2756,6 +2756,7 @@ The callers were CT 128's `half_sip_call2.py --at 'ATX3;AT+MS=V90' --echoes
 - **PPP check:** 11/12 with 21 taps, 12/12 with 41.
 
 Agere and Broadcom read 4-point SNR 34 dB with 21 taps and 38 dB with 41.
-The default is unchanged because 41 taps break three echo-loop regression
-rows (B1 overfit) and slow the loss declaration on silence. Details are in `docs/v90_upstream_data_path.md`, "41-tap
-T/3 FSE at 3000/3200".
+41 taps became the default in the source on 2026-12-12, after the echo-loop
+step-down and the power-based loss cue removed the regressions that had held
+it back. v90ras carries it only after a deploy. Details are in
+`docs/v90_upstream_data_path.md`, "41-tap T/3 FSE at every rate".

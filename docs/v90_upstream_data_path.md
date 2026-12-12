@@ -3726,26 +3726,61 @@ with 4-point and DATA SNR per call is needed first. Tower SSH was unreachable
 on 2026-12-05, so none was taken.
 
 
-## 41-tap T/3 FSE at 3000/3200: wins live, breaks the echo rows (2026-12-12)
+## 41-tap T/3 FSE at every rate: the default since 2026-12-12
 
-**Not made the default.** `v90_t3_fse_taps_for()` still gives 21 taps at
-3000/3200 and 41 at 3429. `V90_T3_FSE_TAPS=41` selects the longer filter at
-every rate. The live A/B below wins on every peer. But with 41 taps four
-`slow.list` rows and one `fast.list` row fail, and all of them pass with 21.
-Three are `slow.list` rows 16, 24 and 39. They are
-the V.90 analogue role's echo-loop calls that fall back to V.34
-(`--loop-echo-db 10`, `--loop-echo-delay 2136`/`2155`). With 41 taps the
-answerer's B1 least-squares fit overfits: 82 real unknowns against B1's 128
-symbols (V.90 9.4.1, V.34 10.1.3.1). Its out-of-sample check then reads
-lattice distance 0.536 (0.353 at 21 taps) and rejects B1 with "an in-sample
-fit of 99.9% that does not generalise". The call takes the carried-scrambler
-path and loses MNP (rows 16 and 39) or the V.14 fallback hold (row 24).
+**Default.** `v90_t3_fse_taps_for()` now gives 41 taps at every symbol rate
+(it was 21 at 3000/3200, 41 at 3429). `V90_T3_FSE_TAPS=<odd 7..41>` still
+overrides it. The live A/B below wins on every peer. The 21-tap span (seven
+symbols) cost 3200 baud about 4 dB on the peers whose upstream reads lowest:
+two rate steps, 28800 where 31200 is available. No live peer was seen at 3000
+baud; every live and matrix call here ran 3200.
 
-The 21-tap span (seven symbols) does cost 3200 baud about 4 dB on the peers
-whose upstream reads lowest. That is two rate steps: 28800, where 31200 is
-available. A default change has to keep the longer filter from overfitting
-B1 first. No live peer was seen at 3000 baud. Every live and matrix call here
-ran 3200.
+Three things blocked the change at first, and none was what it looked like.
+
+**1. The echo-loop rows: not a B1 overfit, a wrong rate and no step-down.**
+The V.90 analogue role's echo-loop calls that fall back to V.34
+(`--loop-echo-db 10`, `--loop-echo-delay 2136`/`2155`) failed at 41 taps. The
+first reading was that the B1 least-squares fit overfits (82 real unknowns,
+V.90 9.4.1, V.34 10.1.3.1): its out-of-sample lattice distance read 0.536
+against 0.353 at 21. That compared different rates. Capping both arms at
+28800, 41 taps read 0.351 against 0.353, with the same data SNR. The real
+defect: under the echo the 4-point SNR overstates the data SNR (35.3 dB
+against 33 dB at 41 taps), so 41 taps lifted the MP offer (9.4.2.4, bits
+24:27) over the 31200 threshold. B1 never validated there, and every 9.5.1.1
+retrain offered 31200 again until the call was lost. Now a B1 abandoned after
+E lowers the next MP offer by one step (2400 bit/s, never below `LIM_MIN_RX`
+or 4800); the 9.6 fall-forward can still climb back. A new `slow.list` row
+asserts the step-down at 41 taps. Two of the old rows still deliver their
+payload exactly at 41 but by a different working recovery chain, so they are
+pinned to 21 taps to keep covering the path they were written for.
+
+**2. Loss on silence: now a power cue, independent of the tap count.** With
+41 taps an A-law upstream mute was declared lost 4.06 s after the squelch,
+against 1.04 s at 21. During the mute the CMA loop and the equalizer restores
+lift the output, so its error hovered at 0.55-0.65 around
+`V34_V90_T3_LOST_ERR` (0.55) and never ran the 3200 symbols the declaration
+needs. A symbol now also counts toward the lost run when the in-band input
+power, measured after the RRC and ahead of the equalizer, is 20 dB below its
+settled value (`V34_V90_T3_LOST_POWER_RATIO`, baseline taken when the error
+baseline settles; 9.5.1.1). A mute reads -62 dB. Both laws at both tap counts
+now declare loss at the same instant, and the A-law x2 reversal-retry row
+passes again with its original 2 s mute.
+
+**3. The courier-emu x2 host probe: the Courier's choice, not our receiver.**
+The `slow.list` row that mutes our x2 downstream for 1 s, 6 s into data,
+expects the emulated Courier to retrain (Tone A, 9.5.2.1). A tap sweep split
+cleanly: 21 taps 3/3, 25-37 taps 1/1 each, 39 taps 0/1, 41 taps 0/3. Our mute
+is the same octet in every arm, and our received upstream is identical up to
+it (error 0.026, 37.3 dB). What moves is our transmit: from 0.83 s into data
+the 37- and 39-tap downstreams differ (5% of octets agree, no lag aligns
+them), because the longer filter's decode latency moves our V.42 frames. The
+Courier then picks another recovery from its LAPM state: a 9.6 S
+renegotiation for a 1 s mute, and at 2 s its own DISC (V.42 8.5.4). A longer
+mute does not restore Tone A at 41 taps (1.5 s and 2 s: 0/1 each; 21 taps
+1/1 each). The row is pinned to 21 taps.
+
+**Still open:** 3429 always used 41 taps; the echo rows have not been run
+there.
 
 **Offline, v90ras taps on CT 117** (`v90_upstream_replay`, built on the CT at
 eebdc452). The journal's `VPCM_G711_TAP_DIR` line maps each tap to its law,
@@ -3794,25 +3829,4 @@ The Agere's known first-attempt Phase 3/4 retrain (CONNECT at 31.9 s) came on
 2 of 3 calls with 21 taps and 1 of 3 with 41. That retrain is upstream of the
 FSE: it is the Sd arrival phase against its Ja (`docs/dmodem_interop.md`).
 
-**Side effect: slower loss on A-law silence.** In the x2 engine pair, an
-upstream mute in A-law is declared lost 4.06 s after the squelch with 41 taps,
-against 1.04 s with 21 (V.90 9.5.1.1). u-law reads 1.04 s with both. During
-the mute, the restored 41-tap filter's error keeps falling below
-`V34_V90_T3_LOST_ERR` and back above the restore threshold. Each restore
-(5 in place of 1) resets the 3200-symbol lost run. The declaration is bounded:
-a 10 s mute retrains at +4.1 s. That fails `fast.list` row 57 (A-law x2
-reversal retry, a 2 s mute): the retrain starts after the mute has ended, so
-the client never needs the retry the row asserts. With a 4.5 s or 5 s mute it
-passes in both laws. `slow.list` row 100 fails the same way, and passes with
-21: the courier-emu x2 host probe silences the server's upstream for 1 s, and
-the 41-tap receiver squelches there but never declares the loss, so the
-9.5.1.2 retrain the row expects never comes.
-
-**Before 41 can be the default:**
-- Stop the B1 fit overfitting under echo: fit over more than one B1 frame, or
-  regularise it, or refit at 21 when 41 fails out of sample.
-  `V90_T3_FSE_N(s)` sets group-delay offsets and anchors in 68 places, so
-  changing the tap count mid-search is not a local change.
-- Make loss on silence independent of the tap count.
-- Check 3429, which already uses 41 by default, against the same echo rows.
 

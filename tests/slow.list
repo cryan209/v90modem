@@ -15,17 +15,26 @@
 # after two Phase 4 failures, with exact DTE payloads after error control.
 ./engine_pair_test --expect V34 --both-env ME_MODE=v90 --call-env ME_V90_ROLE=analogue --loop-echo-db 10 --loop-echo-delay 2136 --both-at ATS2=255 --call-log "INFO1a chose V.34 (Table 11)" --call-nolog "after 3 Phase 4 failure(s)" --both-log "MNP connected" --both-nolog "no error-control peer" --seconds 95 --hold-seconds 6 --payload-random-bytes 6528 --payload-on-connect --payload-first
 
+# V.90 9.5.1.1 / 9.4.2.4: a B1 that never validates at the measured rate
+# (10 dB echo loop: 4-point 35.3 dB, data 33 dB at 41 taps) retrains one
+# step down instead of re-offering the same rate until the call is lost.
+./engine_pair_test --expect V34 --both-env ME_MODE=v90 --call-env ME_V90_ROLE=analogue --loop-echo-db 10 --loop-echo-delay 2136 --both-at ATS2=255 --answer-env V90_T3_FSE_TAPS=41 --answer-log "B1 never generalised at 31200 bps" --call-log "INFO1a chose V.34 (Table 11)" --call-nolog "after 3 Phase 4 failure(s)" --both-log "MNP connected" --both-nolog "no error-control peer" --seconds 95 --hold-seconds 6 --payload-random-bytes 6528 --payload-on-connect --payload-first
+
 # V.90 8.6.1 / 9.4.2.6: a full count of badly corrupted B1d frames must
 # leave the DTE offline until the retrain establishes an error-control link.
 ./engine_pair_test --expect V34 --both-env ME_MODE=v90 --call-env ME_V90_ROLE=analogue --loop-echo-db 10 --loop-echo-delay 2152 --both-at ATS2=255 --call-log "B1d validation failed; initiating" --both-log "V.42 LAPM connected" --both-nolog "no error-control peer" --seconds 95 --hold-seconds 6 --payload-random-bytes 6528 --payload-on-connect --payload-first
 
 # V.42 7.2.1.3 / V.34 11.5 and 11.6: keep a lost receive channel offline
 # until error control establishes on the recovered V.34 bearer.
-./engine_pair_test --alaw --expect V34 --both-env ME_MODE=v90 --call-env ME_V90_ROLE=analogue --loop-echo-db 9.9 --loop-echo-delay 2136 --both-at ATS2=255 --answer-log "withholding V.14 fallback" --both-log "V.42 LAPM connected" --both-nolog "no error-control peer" --max-connect-gap-ms 3000 --seconds 120 --hold-seconds 6 --payload-random-bytes 6528 --payload-on-connect --payload-first
+# Pinned to the 21-tap T/3 FSE: with 41 taps this loop takes another
+# working recovery chain (payload exact) that skips the path under test.
+./engine_pair_test --alaw --expect V34 --both-env ME_MODE=v90 --call-env ME_V90_ROLE=analogue --loop-echo-db 9.9 --loop-echo-delay 2136 --both-at ATS2=255 --answer-env V90_T3_FSE_TAPS=21 --answer-log "withholding V.14 fallback" --both-log "V.42 LAPM connected" --both-nolog "no error-control peer" --max-connect-gap-ms 3000 --seconds 120 --hold-seconds 6 --payload-random-bytes 6528 --payload-on-connect --payload-first
 
 # V.90 Table 9 and Table 11: repeated receive loss at 3200 baud needs
 # another probe at 3000. The caller's first MNP attempt is still unconfirmed.
-./engine_pair_test --alaw --expect V34 --both-env ME_MODE=v90 --call-env ME_V90_ROLE=analogue --loop-echo-db 10 --loop-echo-delay 2140 --both-at ATS2=255 --answer-log "profile=3000/28800" --both-log "V.42 LAPM connected" --both-nolog "no error-control peer" --max-connect-gap-ms 3000 --seconds 145 --hold-seconds 6 --payload-random-bytes 6528 --payload-on-connect --payload-first
+# ME_V90_UPSTREAM_STEP=0: the B1-abandon step-down (9.4.2.4) otherwise
+# settles 3200/28800 first, 23 s sooner, and the 3000 probe never runs.
+./engine_pair_test --alaw --expect V34 --both-env ME_MODE=v90 --call-env ME_V90_ROLE=analogue --loop-echo-db 10 --loop-echo-delay 2140 --both-at ATS2=255 --answer-env ME_V90_UPSTREAM_STEP=0 --answer-log "profile=3000/28800" --both-log "V.42 LAPM connected" --both-nolog "no error-control peer" --max-connect-gap-ms 3000 --seconds 145 --hold-seconds 6 --payload-random-bytes 6528 --payload-on-connect --payload-first
 
 # V.34 11.5: recover at a lower symbol rate even after CONNECT, while LAPM
 # retains the first payload across the retrain.
@@ -36,7 +45,9 @@
 
 # V.42 7.2.1.3 and Annex A A.7.3.3.2: wait through peer recovery and
 # confirm MNP data phase before the first payload is written at CONNECT.
-./engine_pair_test --alaw --expect V34 --both-env ME_MODE=v90 --call-env ME_V90_ROLE=analogue --loop-echo-db 10 --loop-echo-delay 2155 --both-at ATS2=255 --both-log "MNP connected" --both-nolog "no error-control peer" --seconds 100 --hold-seconds 6 --payload-random-bytes 6528 --payload-on-connect --payload-first
+# Pinned to the 21-tap T/3 FSE: with 41 taps this loop takes another
+# working recovery chain (payload exact) that skips the path under test.
+./engine_pair_test --alaw --expect V34 --both-env ME_MODE=v90 --call-env ME_V90_ROLE=analogue --loop-echo-db 10 --loop-echo-delay 2155 --both-at ATS2=255 --answer-env V90_T3_FSE_TAPS=21 --both-log "MNP connected" --both-nolog "no error-control peer" --seconds 100 --hold-seconds 6 --payload-random-bytes 6528 --payload-on-connect --payload-first
 
 # K56flex Draft 0.23 4.12: 64 KiB random binary each way at 60k, then
 # hold DATA for another 20 s. Both laws, LAPM/V.42bis and raw V.14.
@@ -97,7 +108,11 @@ sh -c 'git -C ../courier-emu archive f1ccd92 | tar -x -C "$TMPDIR" && ln -s "$PW
 # answer (9.5.1.2), data resumes, and both lines arrive exactly with LAPM.
 # Pinned to d138dc2, the first courier-emu commit with --serial-output
 # (the probe passes it since bee47558; f1ccd92 rejects it).
-sh -c 'git -C ../courier-emu archive d138dc2 | tar -x -C "$TMPDIR" && ME_X2_SERVER_SILENCE_AFTER_MS=6000 ME_X2_SERVER_SILENCE_MS=1000 X2_HOST_EMU_ROOT="$TMPDIR" ../courier-emu/.venv/bin/python tools/probe_x2_host_courier.py --courier-at "S39=8&M5&K0" --engine-at "AT+MS=X2,0,0,40000" --output "$TMPDIR/out" --fast --pty-source --host-pace-samples 16 --instructions 300000000 && grep -q "answering the retrain (9.5.1.2)" "$TMPDIR/out/engine.log" && grep -q "X2 host enter DATA: .*(after a retrain)" "$TMPDIR/out/engine.log"'
+# Pinned to the 21-tap T/3 FSE: which recovery the emulated Courier picks
+# for the mute depends on its LAPM state, and the FSE's decode latency moves
+# our frames (37 taps and fewer: Tone A 9.5.2.1; 39 and 41: 9.6 S
+# renegotiation at 1 s, its DISC 8.5.4 at 2 s; upstream identical to the mute).
+sh -c 'git -C ../courier-emu archive d138dc2 | tar -x -C "$TMPDIR" && V90_T3_FSE_TAPS=21 ME_X2_SERVER_SILENCE_AFTER_MS=6000 ME_X2_SERVER_SILENCE_MS=1000 X2_HOST_EMU_ROOT="$TMPDIR" ../courier-emu/.venv/bin/python tools/probe_x2_host_courier.py --courier-at "S39=8&M5&K0" --engine-at "AT+MS=X2,0,0,40000" --output "$TMPDIR/out" --fast --pty-source --host-pace-samples 16 --instructions 300000000 && grep -q "answering the retrain (9.5.1.2)" "$TMPDIR/out/engine.log" && grep -q "X2 host enter DATA: .*(after a retrain)" "$TMPDIR/out/engine.log"'
 # Our x2 analogue client against the original Ie030002 I-modem in a clean
 # courier-emu export (../courier-emu), no ANSam knob: CONNECT and a line each way.
 sh -c 'git -C ../courier-emu archive f1ccd92 | tar -x -C "$TMPDIR" && ln -s "$PWD/../courier-emu/Ie030002.nac" "$TMPDIR/" && env -u ME_ANS_NOTCH_RATIO ../courier-emu/.venv/bin/python tools/probe_x2_client_imodem.py --emu "$TMPDIR" --output "$TMPDIR/out" --fast --engine-at "AT\\N0" --engine-send OUR-X2-CLIENT-0123456789! --answer-send IMODEM-X2-SERVER-0123456789'

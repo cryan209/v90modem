@@ -65,7 +65,10 @@
    (V.90 6.2, opt-in) 21 taps capped the D-Modem Broadcom row's upstream at
    27.5 dB and 41 taps reach 35.7 dB on the same tap; the band runs to within
    155 Hz of the bearer's 4 kHz Nyquist and seven symbols cannot equalise its
-   edges.  3000/3200 keep 21 unless V90_T3_FSE_TAPS says otherwise. */
+   edges.  41 is the default at 3000/3200 too since 2026-12-12: live on
+   v90ras (D-Modem Agere/Broadcom/Intel/ESS, 3 rounds alternated) it took
+   Agere and Broadcom from 28800 to 31200 up (4-point SNR 34 -> 38 dB) and
+   kept ESS at 31200 without a 9.6 step down.  V90_T3_FSE_TAPS overrides. */
 #define V34_V90_T3_FSE_TAPS_MAX             41
 /* Retain the B1 waveform until the CP-bitstream E detector catches up
    (V.90 9.4.2.4-.5). The SmartLink corpus needed only ~5100 T/3 samples,
@@ -252,6 +255,14 @@ static __inline__ int v34_ja_window_get(const uint8_t *cap, int total, int i)
     burst, and short against the 48 s this link runs clean for. */
 #define V34_V90_T3_LOST_ERR                 0.55f
 #define V34_V90_T3_LOST_SYMBOLS             3200
+/*! In-band received power (after the T/3 RRC, ahead of the FSE and the
+    blind loop) below this fraction of its settled value also counts towards
+    the lost run: 20 dB down is a mute, not a noisy eye.  The decision error
+    alone cannot say so -- the CMA loop lifts whatever is left to
+    constellation power, and on an A-law mute (idle 0xD5, +8) the 41-tap
+    filter's output read 0.55-0.65 against LOST_ERR 0.55, so loss came 4.1 s
+    after the squelch instead of 1.0 s, and in a 1 s mute never. */
+#define V34_V90_T3_LOST_POWER_RATIO         0.01f
 /*! A discontinuity is reported before the one-second carrier-loss timer when
     this many consecutive early slip searches cannot find a viable local
     timing solution.  Three 48-symbol windows are about 45 ms at 3200 baud:
@@ -1573,6 +1584,11 @@ typedef struct
         healthy receiver. */
     float v90_t3_err_base;
     int v90_t3_err_base_n;
+    /*! Running in-band received power per T/3 sample (post-RRC), and its
+        value when the error baseline completed; 0 until then
+        (V34_V90_T3_LOST_POWER_RATIO). */
+    float v90_t3_in_pow_ema;
+    float v90_t3_in_pow_base;
     /*! \brief Consecutive data-mode symbols whose distance from the
         constellation has been at the white level.  V.90 9.6 rate
         renegotiation is the recovery for this: a search over the state the

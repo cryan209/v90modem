@@ -9013,6 +9013,40 @@ static void v90_upstream_step_down_locked(void)
            "the renegotiation offers %d bps (§9.6, MP bits 24:27)\n",
            settled, current, next);
 }
+
+/* Called when the B1 search gave up after E and a §9.5.1.1 retrain follows:
+ * the retrain's MP (§9.4.2.4, bits 24:27) offers one step below the rate
+ * whose B1 never generalised.  Without it every retrain re-measured the same
+ * 4-point SNR and re-offered the same rate: a 10 dB echo loop (slow.list,
+ * V.90 analogue role) reads 35.3 dB at 4-point but 33 dB in data, so 31200's
+ * B1 was rejected out of sample on all three attempts and the call was lost,
+ * where 28800 decodes.  A B1 abandoned for another reason costs one step
+ * that the upstream rate controller's §9.6 fall-forward can win back (its
+ * target bypasses this cap).  ME_V90_UPSTREAM_STEP=0 disables it. */
+static int g_v90_upstream_prepared_bps;   /* defined below */
+static void v90_upstream_abandon_step_down_locked(void)
+{
+    int current, next, floor_bps;
+    const char *e = getenv("ME_V90_UPSTREAM_STEP");
+
+    if ((e && atoi(e) == 0) || !g_v90)
+        return;
+    current = g_v90_upstream_prepared_bps > 0 ? g_v90_upstream_prepared_bps
+                                              : v90_mp_upstream_max_bps(g_v90);
+    if (current <= 4800)
+        return;
+    next = current - 2400;
+    floor_bps = (g_lim[LIM_MIN_RX] > 4800) ? g_lim[LIM_MIN_RX] : 4800;
+    if (next < floor_bps)
+        next = floor_bps;
+    if (next >= current
+        || (g_v90_upstream_learnt_cap > 0 && g_v90_upstream_learnt_cap <= next))
+        return;
+    g_v90_upstream_learnt_cap = next;
+    ME_LOG("[ME] V.90 upstream B1 never generalised at %d bps; the retrain "
+           "offers at most %d bps (§9.5.1.1, §9.4.2.4 MP bits 24:27)\n",
+           current, next);
+}
 /* §9.6.1.1.1: set while the receiver is watching for the peer's S/S-bar
  * answer to Rd, cleared when it hands over to the CP search. */
 static bool g_v90_reneg_await_s = false;
@@ -22914,6 +22948,7 @@ static bool generate_v90_raw_codewords_locked(uint8_t *codewords, int len)
                 ME_LOG("[ME] V.90 upstream never acquired after E; initiating "
                        "a §9.5.1.1 retrain (%d of %d)\n",
                        g_v90_abandon_retrains, ME_V90_MAX_ABANDON_RETRAINS);
+                v90_upstream_abandon_step_down_locked();
                 trace_phase("V90 upstream B1 abandoned -> retrain");
                 (void) restart_v90_phase2_locked(
                     "no upstream B1 after E; retraining per 9.5.1.1");

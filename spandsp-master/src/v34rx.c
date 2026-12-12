@@ -14964,16 +14964,25 @@ static void v90_t3_emit_ready(v34_rx_state_t *s)
            indefinitely. Keep the same slow-error threshold and duration. */
         /* Latch a completed loss until clear_carrier_lost() acknowledges
            recovery; a brief return to the grid does not prove frame sync. */
-        if (s->v90_t3_sym_err_ema >= V34_V90_T3_LOST_ERR)
+        if (s->v90_t3_sym_err_ema >= V34_V90_T3_LOST_ERR
+            || (s->v90_t3_in_pow_base > 0.0f
+                && s->v90_t3_in_pow_ema
+                       < V34_V90_T3_LOST_POWER_RATIO*s->v90_t3_in_pow_base))
         {
             if (s->v90_t3_lost_run < V34_V90_T3_LOST_SYMBOLS
                 && ++s->v90_t3_lost_run == V34_V90_T3_LOST_SYMBOLS)
             {
                 V34_RX_LOG(s->logging, SPAN_LOG_WARNING,
                          "Rx - V.90 upstream carrier lost: %.3f from the "
-                         "constellation for %d symbols (baseline ready=%d)\n",
+                         "constellation for %d symbols (baseline ready=%d, "
+                         "in-band power %.1f dB from settled)\n",
                          s->v90_t3_sym_err_ema, s->v90_t3_lost_run,
-                         s->v90_t3_err_base_n >= V34_V90_T3_ERR_BASE_SYMBOLS);
+                         s->v90_t3_err_base_n >= V34_V90_T3_ERR_BASE_SYMBOLS,
+                         (s->v90_t3_in_pow_base > 0.0f
+                          && s->v90_t3_in_pow_ema > 0.0f)
+                             ? 10.0f*log10f(s->v90_t3_in_pow_ema
+                                            /s->v90_t3_in_pow_base)
+                             : 0.0f);
             }
             /*endif*/
         }
@@ -15011,6 +15020,7 @@ static void v90_t3_emit_ready(v34_rx_state_t *s)
             if (s->v90_t3_err_base_n == V34_V90_T3_ERR_BASE_SYMBOLS)
             {
                 s->v90_t3_err_base /= V34_V90_T3_ERR_BASE_SYMBOLS;
+                s->v90_t3_in_pow_base = s->v90_t3_in_pow_ema;
                 V34_RX_LOG(s->logging, SPAN_LOG_WARNING,
                          "Rx - V.90 upstream settled at %.3f from the "
                          "constellation; keeping the equalizer below %.3f, "
@@ -17317,6 +17327,7 @@ commit:
     s->v90_t3_err_base = 0.0f;
     s->v90_t3_err_base_n = 0;
     s->v90_t3_lost_run = 0;
+    s->v90_t3_in_pow_base = 0.0f;
     s->data_snr_symbols = 0;
     s->data_snr_err_ema = 0.0f;
     s->data_snr_sig_ema = 0.0f;
@@ -17645,6 +17656,10 @@ static void v90_t3_put_sample(v34_rx_state_t *s, complexf_t value)
     }
 #endif
     s->v90_t3_matched[s->v90_t3_raw_count & V34_V90_T3_RAW_MASK] = filtered;
+    /* About 256 symbols of memory at three samples a symbol, as the slow
+       decision-error estimate has. */
+    s->v90_t3_in_pow_ema += (filtered.re*filtered.re + filtered.im*filtered.im
+                             - s->v90_t3_in_pow_ema)/768.0f;
     s->v90_t3_raw_count++;
     s->v90_t3_output_count++;
     if (!s->v90_t3_acquired)
@@ -21367,6 +21382,7 @@ SPAN_DECLARE(void) v34_v90_upstream_rearm(v34_state_t *s)
     s->rx.v90_t3_prepared = false;
     s->rx.v90_t3_lost_run = 0;
     s->rx.v90_t3_err_base_n = 0;
+    s->rx.v90_t3_in_pow_base = 0.0f;
 }
 /*- End of function --------------------------------------------------------*/
 
@@ -22292,11 +22308,14 @@ bool v34_rx_t2_data_path(const v34_rx_state_t *s)
    3845 Hz, within 155 Hz of the 8 kHz bearer's Nyquist, and seven symbols of
    taps do not equalise those edges: on the D-Modem Broadcom row's upstream
    (2026-11-29 tap, v90_upstream_replay) 21 taps gave 27.5 dB and 41 taps
-   35.7 dB, against 35.4 dB from the L2 probe of the same line.  Only
-   3429 -- itself opt-in, ME_V90_UPSTREAM_3429 -- takes 41 by default.  The
-   same 41 taps read 37.0 dB against 32.6 dB on the 3200 row's tap, but
-   that is untested live, so 3000/3200 keep 21; V90_T3_FSE_TAPS=<odd 7..41>
-   overrides every rate for A/Bs. */
+   35.7 dB, against 35.4 dB from the L2 probe of the same line.  The same
+   short span costs 3000/3200 too, so every rate takes 41: live on v90ras
+   (2026-12-12, D-Modem peers via SIP, 3 rounds alternated, 12 calls an arm)
+   Agere and Broadcom went from 28800 up (4-point 33.9-34.1 dB) to 31200
+   (37.7-38.2 dB), Intel's 31200 read 38.0 dB against 37.2, and ESS held
+   31200 on 3/3 against two 9.6 steps to 28800 with 21 taps.  B1 still
+   over-determines it: 82 real unknowns, 256 equations (V.90 9.4.1).
+   V90_T3_FSE_TAPS=<odd 7..41> overrides every rate for A/Bs. */
 static int v90_t3_fse_taps_for(int baud_rate)
 {
     static int cached = -2;
@@ -22312,7 +22331,8 @@ static int v90_t3_fse_taps_for(int baud_rate)
     if (cached > 0)
         return cached;
     /*endif*/
-    return (baud_rate == V34_BAUD_RATE_3429)  ?  V34_V90_T3_FSE_TAPS_MAX  :  V34_V90_T3_FSE_TAPS;
+    (void) baud_rate;
+    return V34_V90_T3_FSE_TAPS_MAX;
 }
 /*- End of function --------------------------------------------------------*/
 
