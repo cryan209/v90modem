@@ -19197,9 +19197,12 @@ static bool line_signal_absent_check_locked(const int16_t *amp, const uint8_t *c
     if (g_state != ME_DATA && g_state != ME_TRAINING)
         return false;
     int s10 = di_carrier_loss_delay();
-    /* G.711 A-law's two zero-level codewords decode to +/-8, not 0.
+    /* G.711 Table 1a idle decodes to +/-8, not 0. That also holds on
+     * a PCMU leg whose linear copy uses the detected A-law image.
+     * Keep native mu-law and physical linear input at exact zero.
      * On raw input ignore the sign bit instead of converting the bearer. */
-    int idle_limit = g_rx_from_g711 && g_law == ME_LAW_ALAW ? 8 : 0;
+    int idle_limit = g_rx_from_g711
+                  && (g_law == ME_LAW_ALAW || g_rx_alaw_image_latched) ? 8 : 0;
     int idle_word = codewords ? pcm_idle() & 0x7f : 0;
     for (int i = 0; i < len; i++) {
         bool idle = codewords ? (codewords[i] & 0x7f) == idle_word : abs(amp[i]) <= idle_limit;

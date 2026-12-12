@@ -393,4 +393,23 @@ end of a receive block. A 502 ms mute starting 10 ms into a 20 ms block
 escaped S10=5: the run crossed 500 ms, but returning signal in the same
 block cleared the count before the check. The detector now checks on each
 idle sample. V.91 and V.32bis loopbacks both log expiry at 4000 idle samples
-and report NO CARRIER in the block containing the deadline.
+and report NO CARRIER in the block containing the deadline. A 502 ms
+A-law mute also expires S10=5 inside that block on the V.92 analogue
+receiver, the asymmetric x2 server, and the K56flex server.
+
+## S10 on a PCMU leg carrying an A-law source
+
+The [A-law image detector](v90_upstream_data_path.md) can identify a PCMU
+leg whose samples came from an A-law source. Its linear RX copy then uses
+A-law values, including ±8 for digital idle (`fe`/`7e` on the PCMU wire;
+G.711 Tables 1a and 2a). The S10 detector was still requiring exact zero
+because the bearer was tagged µ-law. It now accepts A-law idle when the
+image is latched, without changing the wire bytes, demodulator input,
+or sample count.
+
+In a replay of the captured Diva V.90 upstream with that image latched,
+a 502 ms mute once left the modem in DATA with S10=5. It now expires at
+500 ms even if signal returns later in the same RX block. A 498 ms mute
+leaves DATA up, and with image detection disabled the same `fe`/`7e`
+sequence does not count as µ-law idle. The mute was injected offline;
+this does not qualify live disconnect behavior.
