@@ -4388,6 +4388,23 @@ of step (the client ends in `CALL_Infofail`). The gap gate is right per
 11.5.1.2 and shared with live V.34/V.90, so it stays: a line that is still
 that noisy when the retrain starts will not train either.
 
-Remaining: a retrain against the MT5634MU and the 7910 (the native HSF
-client is the only peer covered), and V.42 across a retrain (the harness
-runs V.14, `+ES=1`).
+Those hardware/emulator runs used V.14 (`+ES=1`). A retrain against the
+MT5634MU or the 7910 still has not been qualified.
+
+### Our client answers a server retrain without dropping LAPM
+
+An upstream mute made our server send Tone A (V.34 §11.5.2.1). Our client
+recognized it and restarted V.34 Phase 2, but left its old K56flex PCM
+receiver and upstream script armed. They mistook the transition out of
+Phase 3 for a failed startup and hung up. Now the client discards that
+training state, sends silence then Tone B (§11.5.1.2), and rebuilds its PCM
+receiver after Phase 2. Neither end re-runs V.8 or replaces the established
+V.42 link: LAPM sequence state, outstanding frames and V.42bis history
+survive the modem retrain (§11.5).
+
+On both G.711 laws, a 1.2 s mute into the server during a 32 KiB transfer
+in each direction caused one retrain. The server returned to DATA about
+13.1 s after it initiated the retrain, again at 31200 up / 52000 down. Both
+payloads arrived byte-exact, with one LAPM connection on each end and no
+`NO CARRIER`. This is engine-pair coverage of a server-initiated retrain,
+not hardware validation or coverage of client-initiated retrains.

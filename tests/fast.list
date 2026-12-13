@@ -87,6 +87,10 @@ python3 tools/test_x2_rate_capture.py
 ./engine_pair_test --both-at AT+MS=K56 --both-at AT+DS=0 --call-at ATS10=5 --gap-ms 2400 --gap-to-call --gap-after-ms 0 --gap-hangup-s 0.50 0.54 --expect-hangup --call-expect 'CONNECT 52000|NO CARRIER' --call-log 'K56flex: no line signal for 500 ms' --seconds 36
 ./engine_pair_test --alaw --both-at AT+MS=K56 --payload-printable RR --payload-reps 128 --gap-ms 40 --gap-after-ms 0 --expect-connect 52000 --both-absent 'NO CARRIER' --seconds 42
 ./engine_pair_test --alaw --both-at AT+MS=K56 --both-at AT+DS=0 --answer-at ATS10=5 --gap-ms 502 --gap-after-ms 30 --gap-hangup-s 0.49 0.54 --expect-hangup --answer-expect 'CONNECT 52000|NO CARRIER' --answer-log 'K56flex: no line signal for 500 ms' --seconds 36
+# V.34 11.5.2.1/11.5.1.2: the K56flex server initiates retrain after an
+# upstream mute. Fresh Phase 2 and PCM training, but the same LAPM link.
+./engine_pair_test --both-at AT+MS=K56 --both-at ATS2=255 --answer-at ATS10=255 --payload-random-bytes 32768 --gap-ms 1200 --gap-after-ms 1000 --seconds 70 --answer-log 'K56flex retrain 1 initiated' --both-log 'K56flex retrain complete; resuming the existing data link' --both-log 'V.42 LAPM connected' --both-nolog 're-running detection' --both-absent 'NO CARRIER'
+./engine_pair_test --alaw --both-at AT+MS=K56 --both-at ATS2=255 --answer-at ATS10=255 --payload-random-bytes 32768 --gap-ms 1200 --gap-after-ms 1000 --seconds 70 --answer-log 'K56flex retrain 1 initiated' --both-log 'K56flex retrain complete; resuming the existing data link' --both-log 'V.42 LAPM connected' --both-nolog 're-running detection' --both-absent 'NO CARRIER'
 # K56flex Draft 0.23 4.12 / V.250 6.4.1: AT-only 56/58/60k, both laws,
 # 32 KiB of full-octet pseudorandom payload each way, with default LAPM/V.42bis.
 ./engine_pair_test --call-at 'AT+MS=K56,1,0,31200,56000,56000' --answer-at 'AT+MS=K56,1,56000,56000,0,31200' --both-at ATS2=255 --expect-connect 56000 --payload-random-bytes 32768 --seconds 90

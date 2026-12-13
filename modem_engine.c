@@ -5871,7 +5871,26 @@ static bool g_k56c_options_from_record;
 static bool g_k56c_ds_started;
 
 static void me_data_rx_first_bit(void);
+static void me_ec_redetect_after_retrain_locked(void);
+static bool me_ec_redetect_on_resume_locked(int rate);
 static bool g_v34_b1_rate_checked;
+
+/* V.34 §11.5: clamp the modem bit paths during retrain, not the DTE link.
+ * Restarting LAPM here would lose the outstanding frames and compressor
+ * history. A retrain before CONNECT may still need to re-run detection. */
+static bool me_k56_start_or_resume_data_locked(int rate, bool calling)
+{
+    if (g_retrain_from_data) {
+        if (!me_ec_redetect_on_resume_locked(rate)) {
+            g_retrain_from_data = false;
+            g_data_connect_rate = rate;
+            ds_line_restored(&g_data_stack, rate);
+            trace_phase("K56flex retrain complete; resuming the existing data link");
+        }
+        return true;
+    }
+    return data_stack_start_online(rate, calling) == 0;
+}
 
 /* Draft 0.23 4.12: after the priming frames the server's data frames carry
    the DTE stream; the model hands over descrambled bits. */
@@ -6262,11 +6281,13 @@ static void me_k56c_data_progress_locked(void)
             me_k56c_stop_locked("downstream outside AT+MS bounds");
             return;
         }
-        if (data_stack_start_online(rate, true)) {
+        bool defer_t400 = !g_retrain_from_data || g_data_link_redetect;
+
+        if (!me_k56_start_or_resume_data_locked(rate, true)) {
             me_k56c_stop_locked("data stack would not start");
             return;
         }
-        if (g_data_framing == DS_FRAMING_V42) {
+        if (defer_t400 && g_data_framing == DS_FRAMING_V42) {
             ds_v42_restart_t400(&g_data_stack, ME_V42_T400_DEFER_MS);
             g_data_t400_deferred = true;
         }
@@ -6607,11 +6628,12 @@ static void me_k56_startup_progress_locked(void)
         trace_phase("K56flex startup failed (no data fallback)");
     } else {
         trace_phase("K56flex Phase 2 complete; starting PCM probes");
-        /* The startup ran V.8 itself, so make the framing decision the
-           ordinary V.8 path makes (me_log_v8_peer_summary): our CM/JM named
-           LAPM, and so did the client's, so V.42 detection, not V.14. */
-        g_peer_lapm_signalled = k56flex_startup_peer_lapm(g_k56_startup) != 0;
-        me_decide_data_framing();
+        if (!g_retrain_from_data) {
+            /* The first startup ran V.8 itself. On a §11.5 retrain there
+             * is no V.8, and the existing framing and peer offer survive. */
+            g_peer_lapm_signalled = k56flex_startup_peer_lapm(g_k56_startup) != 0;
+            me_decide_data_framing();
+        }
         ME_LOG("[ME] DTE framing from the K56flex V.8 protocol: %s\n",
                g_data_framing != DS_FRAMING_V42 ? "V.14 8N1"
                    : g_ec_alt_only ? "MNP only" : "V.42 LAPM");
@@ -6682,6 +6704,8 @@ static void me_k56_retrain_locked(bool initiated)
         g_state = ME_HANGUP;
         return;
     }
+    me_ec_redetect_after_retrain_locked();
+    g_retrain_from_data = true;
     g_state = ME_TRAINING;
     g_mod = ME_MOD_NONE;
     g_phase_start_ms = trace_now_ms();
@@ -11674,6 +11698,14 @@ static bool restart_v34_phase2_ex_locked(const char *reason, bool responding)
         g_retrain_from_data = true;
         g_state = ME_TRAINING;
         g_phase_start_ms = trace_now_ms();
+    }
+    if (g_k56c_active && me_k56c_call()) {
+        /* Discard the old PCM receiver and its upstream script. If left
+         * armed they see the restarted V.34 receiver leave Phase 3 and
+         * request hangup, and can mask the §11.5.1.2 silence/Tone B TX. */
+        me_k56c_reset_locked();
+        v34_set_info0_max_baud_difference(g_v34, 0);
+        v34_set_info1c_frequency_offset(g_v34, true, 1);
     }
     /* §11.5 always puts silence and then this role's tone on the wire, NOT
        the INFO0 exchange v34_restart() re-enters at.  This must not be scoped
@@ -19410,7 +19442,7 @@ void me_rx_audio(const int16_t *amp, int len)
                 && k56flex_train_phase(g_k56_train) == K56T_DATA
                 && v34_v90_upstream_rx_acquired(g_v34)) {
                 g_state = ME_DATA;
-                if (data_stack_start_online(g_k56_train->cfg.rate_bps, g_calling_party))
+                if (!me_k56_start_or_resume_data_locked(g_k56_train->cfg.rate_bps, g_calling_party))
                     g_state = ME_HANGUP;
                 else {
                     g_report_tx_rate = g_k56_train->cfg.rate_bps;
