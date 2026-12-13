@@ -73,6 +73,11 @@ python3 tools/test_x2_rate_capture.py
 # Tone A); our server answers it (9.5.1.2) and the V.42 payload arrives
 # intact both ways across it.
 ./engine_pair_test --both-at 'AT+MS=X2' --call-env ME_X2_CLIENT_DEAF_AFTER_MS=1000 --call-env ME_X2_CLIENT_DEAF_MS=1000 --call-log '(after our retrain)' --answer-log 'answering the retrain (9.5.1.2)' --answer-log 'upstream=31200 (after a retrain)' --payload-printable RR --payload-reps 400 --expect X2 --seconds 60
+# V.90 9.5.2.1: a one-codeword shift modulo six causes persistent bank
+# errors, not uninterrupted loss. Retrain for the slip, not an aligned mute.
+./engine_pair_test --both-at AT+MS=X2 --both-at ATS2=255 --payload-random-bytes 32768 --gap-ms 80.375 --gap-insert --gap-to-call --gap-after-ms 1000 --seconds 55 --call-log 'X2 client: downstream lost' --call-log '(after our retrain)' --answer-log 'upstream=31200 (after a retrain)' --both-absent 'NO CARRIER'
+./engine_pair_test --alaw --both-at AT+MS=X2 --both-at ATS2=255 --payload-random-bytes 32768 --gap-ms 80.375 --gap-insert --gap-to-call --gap-after-ms 1000 --seconds 55 --call-log 'X2 client: downstream lost' --call-log '(after our retrain)' --answer-log 'upstream=31200 (after a retrain)' --both-absent 'NO CARRIER'
+./engine_pair_test --alaw --both-at AT+MS=X2 --both-at ATS2=255 --payload-random-bytes 32768 --gap-ms 140 --gap-to-call --gap-after-ms 1000 --seconds 40 --answer-nolog 'after a retrain' --call-nolog 'X2 client: downstream lost' --both-absent 'NO CARRIER'
 # Our x2 client opens an in-data rate change (15 -> 6) mid-payload; both
 # ends must complete it and the V.42 text must arrive intact both ways.
 ./engine_pair_test --both-at 'AT+MS=X2' --call-env ME_X2_CLIENT_RENEG_AFTER_MS=1000 --call-env ME_X2_CLIENT_RENEG_INDEX=6 --call-log 'X2 client rate change complete: index=6 downstream=44000' --answer-log 'X2 rate change complete: index=6' --payload-printable RR --payload-reps 128 --expect X2 --seconds 40

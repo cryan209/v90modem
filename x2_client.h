@@ -42,11 +42,13 @@ typedef enum {
     X2C_DN_WAIT_B, X2C_DN_B, X2C_DN_TRAIN, X2C_DN_RECORD, X2C_DN_DATA,
     X2C_DN_FAILED, X2C_DN_RR_RECORD
 } x2_client_dn_t;
-/* 250 ms of six-octet frames. On a byte-exact bearer every data frame
- * decodes, so a run of this many outside the banks is a lost downstream. It
- * is longer than a server's own retrain takes to show (70 ms of silence,
- * then 40 ms of Tone B), so that is still answered as the server's. */
+/* Local loss policy, in quarter-frame units: 333 bad frames without a
+ * good one (~250 ms). Charge 4 per bad frame and let each good frame clear
+ * 1, so sustained error rates above 20% grow the score. This still allows
+ * time to hear peer Tone B (70 ms silence + 40 ms qualification). */
 #define X2_CLIENT_LOSS_FRAMES 333
+#define X2_CLIENT_BAD_WEIGHT 4
+#define X2_CLIENT_LOSS_SCORE (X2_CLIENT_LOSS_FRAMES * X2_CLIENT_BAD_WEIGHT)
 typedef void (*x2_client_put_bit_t)(void *context, unsigned bit);
 
 /* One frame-phase decoder: six-octet frames through the training or data
@@ -107,9 +109,8 @@ typedef struct {
     int16_t tone_window[40];
     unsigned tone_pos, tone_b_blocks, tone_b;
     /* V.90 9.5.2.1: the analogue modem retrains when its receiver fails.
-       Consecutive data frames outside the banks; dn_lost once there have
-       been X2_CLIENT_LOSS_FRAMES of them. */
-    unsigned bad_frames, dn_lost;
+       Loss score for data frames outside the banks; dn_lost latches. */
+    unsigned loss_score, dn_lost;
     /* A-law bearer: received octets XOR this first (X2_ALAW_XOR), back to
        the µ-law domain every table here is in. */
     uint8_t law_xor;

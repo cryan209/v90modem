@@ -79,16 +79,35 @@ static void downstream(uint16_t pcm_mask, unsigned expected_index, unsigned expe
     size_t offset=sink.count-source.count;
     for(size_t i=0;i<offset;++i)CHECK(sink.bits[i]==1);
     for(size_t i=0;i<source.count;++i)CHECK(sink.bits[offset+i]==source.bits[i]);
-    /* V.90 9.5.2.1's trigger: clean data never sets dn_lost; silence
-       (0xff, outside every data bank) does, after exactly
-       X2_CLIENT_LOSS_FRAMES frames. */
-    CHECK(!client.dn_lost && client.bad_frames==0);
+    /* V.90 9.5.2.1: clean data never sets loss; uninterrupted silence
+     * still takes exactly 333 frames. */
+    CHECK(!client.dn_lost && client.loss_score==0);
+    static const uint8_t quiet[6]={0xff,0xff,0xff,0xff,0xff,0xff};
+    x2_client_t muted=client;
     unsigned frames=0;
-    for(;frames<X2_CLIENT_LOSS_FRAMES+10 && !client.dn_lost;++frames) {
-        uint8_t quiet[6]={0xff,0xff,0xff,0xff,0xff,0xff};
+    for(;frames<X2_CLIENT_LOSS_FRAMES && !muted.dn_lost;++frames)
+        x2_client_rx_codewords(&muted,quiet,6);
+    CHECK(muted.dn_lost && frames==X2_CLIENT_LOSS_FRAMES);
+
+    /* Sparse bad frames drain away. Sustained 30% bank errors, like a
+     * slipped frame grid, still cause a retrain even with seven good
+     * frames out of each ten. */
+    for(unsigned i=0;i<X2_CLIENT_LOSS_FRAMES;++i) {
         x2_client_rx_codewords(&client,quiet,6);
+        for(unsigned j=0;j<X2_CLIENT_BAD_WEIGHT+1;++j) {
+            uint8_t good[6];
+            CHECK(x2_session_tx(&server,good,6)==6);
+            x2_client_rx_codewords(&client,good,6);
+        }
+        CHECK(!client.dn_lost && client.loss_score==0);
     }
-    CHECK(client.dn_lost && frames==X2_CLIENT_LOSS_FRAMES);
+    for(frames=0;frames<3*X2_CLIENT_LOSS_SCORE && !client.dn_lost;++frames) {
+        uint8_t symbols[6];
+        memcpy(symbols,quiet,6);
+        if(frames%10>=3)CHECK(x2_session_tx(&server,symbols,6)==6);
+        x2_client_rx_codewords(&client,symbols,6);
+    }
+    CHECK(client.dn_lost && frames>X2_CLIENT_LOSS_FRAMES);
     printf("  index %2u (%u bit/s down, upstream N=%u)%s: %zu payload bits exact after %zu ones\n",
            expected_index,x2_client_downstream_rate(&client),expected_n,
            no_align?", no alignment word":"",source.count,offset);

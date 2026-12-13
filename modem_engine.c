@@ -15456,16 +15456,16 @@ static void me_x2_client_progress_locked(void)
         bool ours=!c->tone_b;
         if(g_x2.retrains>=ME_X2_CLIENT_MAX_RETRAINS || x2_session_client_retrain(&g_x2)) {
             if(ours)
-                trace_phase("X2 client: downstream lost (%u frames outside the banks); no retrain left after %u, ending the call",
-                            c->bad_frames,g_x2.retrains);
+                trace_phase("X2 client: downstream lost (bank error score %u); no retrain left after %u, ending the call",
+                            c->loss_score,g_x2.retrains);
             else
                 trace_phase("X2 client: Tone B from the server in data (a V.90 9.5.1.1 retrain); not answered after %u, ending the call",
                             g_x2.retrains);
             x2_session_fail(&g_x2,ours?X2_FAILURE_CLIENT:X2_FAILURE_PEER_RETRAIN);return;
         }
         if(ours)
-            trace_phase("X2 client: downstream lost (%u frames outside the banks); retraining (V.90 9.5.2.1), %u of %u",
-                        c->bad_frames,g_x2.retrains,ME_X2_CLIENT_MAX_RETRAINS);
+            trace_phase("X2 client: downstream lost (bank error score %u); retraining (V.90 9.5.2.1), %u of %u",
+                        c->loss_score,g_x2.retrains,ME_X2_CLIENT_MAX_RETRAINS);
         else
             trace_phase("X2 client: Tone B from the server in data (V.90 9.5.1.1); answering the retrain (9.5.2.2), %u of %u",
                         g_x2.retrains,ME_X2_CLIENT_MAX_RETRAINS);

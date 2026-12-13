@@ -1529,8 +1529,8 @@ side answers the other's:
 | server (Ie030002, ours) | 70 ms silence, Tone B (9.5.1.1) | our client (9.5.2.2) |
 | client (Courier, ours) | 70 ms silence, Tone A (9.5.2.1) | our server (9.5.1.2), Ie030002 |
 
-**Trigger.** On a byte-exact bearer every data frame decodes. The client
-now counts consecutive data frames that fall outside the banks
+**Original trigger.** On a byte-exact bearer every data frame decodes. The
+client counted consecutive data frames that fell outside the banks
 (`x2_pcm_decode` fails), which it already refused to deliver. At
 `X2_CLIENT_LOSS_FRAMES` (333 frames, 250 ms) it sets `dn_lost`, and the
 engine retrains through `x2_session_client_retrain()`. Those steps are
@@ -1539,9 +1539,9 @@ heard and Tone A has run 50 ms. 250 ms is longer than a server's own
 retrain takes to show (70 ms of silence, then 40 ms of Tone B), so that
 case is still recognised as the server's. The client's two retrains a call
 are shared between the two causes. Any data frame that decodes clears the
-count. `x2_client_test` checks the trigger at every allocation it tests:
-48000 clean payload samples never set it, and 0xff silence sets it at
-exactly 333 frames.
+count in the original detector. The frame-grid slip fix below keeps the
+333-frame threshold for uninterrupted loss but no longer clears the count
+on one good frame.
 
 `ME_X2_CLIENT_DEAF_AFTER_MS`/`_MS` is the test hook. It feeds the client's
 decoder silence in place of the downstream for a while, once per call.
@@ -1576,6 +1576,28 @@ Phase 2 deadline. `x2_client_test` checks the 16000-sample wait; the engine
 pair sees one retry and transfers 32 KiB byte-exact each way through the
 same two-second mute in both laws. This is loopback, not a hardware or SIP
 qualification of the new recovery path.
+
+### Retraining after a frame-grid slip
+
+An 80.375 ms downstream insertion adds 643 samples, a one-codeword shift
+modulo the six-codeword mapper frame (x2 Draft 0.33 §§10–11). In a PCMU tap,
+363 of 1,300 frames failed bank validation on the old grid, with at most
+five failures in a row; the shifted grid decoded all 1,300. The old
+consecutive-failure detector did not react until about 25 s after the
+insertion, after the server's LAPM had given up.
+
+The client now adds four points per invalid frame and subtracts one per
+valid frame, flooring at zero. The score grows with a sustained error rate
+above 20%, and uninterrupted loss still needs 333 frames (~250 ms). This
+changes only the decision to retrain (§9.5.2.1/V.90); the receiver does not
+move its frame grid based on unverified data.
+
+On both G.711 laws, the 80.375 ms insertion now starts one retrain after
+about 1.8 s. The call resumes at 56000/31200 and delivers 32 KiB byte-exact
+in each direction over the original LAPM link. A separate 44000/31200
+PCMU control also recovers. A longer, grid-preserving 140 ms PCMA mute
+recovers the same payload without retraining. These are software pairs,
+not live bearer measurements.
 
 ## First live x2 calls, through Asterisk (30 October 2026)
 

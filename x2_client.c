@@ -398,9 +398,16 @@ static void main_frame(x2_client_t *c)
         unsigned drop=c->drop_frames ? (--c->drop_frames,3u) : 1u;
         if(decode_frame(c,d,&c->data,drop)<0) {
             ++c->decode_errors;
-            if(++c->bad_frames>=X2_CLIENT_LOSS_FRAMES)c->dn_lost=1;
+            /* A DS0 sample slip can put the receiver off the six-octet
+             * grid (Draft 0.33 §§10–11). Even many off-grid frames can
+             * fit the banks by chance, so one must not clear the evidence. */
+            c->loss_score+=X2_CLIENT_BAD_WEIGHT;
+            if(c->loss_score>=X2_CLIENT_LOSS_SCORE) {
+                c->loss_score=X2_CLIENT_LOSS_SCORE;
+                c->dn_lost=1;
+            }
         }
-        else c->bad_frames=0;
+        else if(c->loss_score)--c->loss_score;
         return;
     }
     int ones=decode_frame(c,d,&c->training,0);
@@ -478,6 +485,7 @@ static void rr_record_frame(x2_client_t *c, unsigned k)
     if(c->record_valid && ones==1 && start>=d->record_start && (start-d->record_start)%96==0) {
         c->final_seen=1;c->main=*d;c->data=c->rr_next;c->dn=X2C_DN_DATA;c->rr=0;
         c->data_sample=c->dn_samples;c->drop_frames=DATA_STARTUP_CODEWORDS/6;
+        c->loss_score=0;
     }
 }
 static int ulaw_linear(uint8_t code)
