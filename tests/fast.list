@@ -91,6 +91,11 @@ python3 tools/test_x2_rate_capture.py
 # upstream mute. Fresh Phase 2 and PCM training, but the same LAPM link.
 ./engine_pair_test --both-at AT+MS=K56 --both-at ATS2=255 --answer-at ATS10=255 --payload-random-bytes 32768 --gap-ms 1200 --gap-after-ms 1000 --seconds 70 --answer-log 'K56flex retrain 1 initiated' --both-log 'K56flex retrain complete; resuming the existing data link' --both-log 'V.42 LAPM connected' --both-nolog 're-running detection' --both-absent 'NO CARRIER'
 ./engine_pair_test --alaw --both-at AT+MS=K56 --both-at ATS2=255 --answer-at ATS10=255 --payload-random-bytes 32768 --gap-ms 1200 --gap-after-ms 1000 --seconds 70 --answer-log 'K56flex retrain 1 initiated' --both-log 'K56flex retrain complete; resuming the existing data link' --both-log 'V.42 LAPM connected' --both-nolog 're-running detection' --both-absent 'NO CARRIER'
+# V.34 11.5.1.1/11.5.2.2: the client opens a retrain after downstream
+# frame sync is lost, or after sustained silence. S10 still bounds a dead line.
+./engine_pair_test --both-at AT+MS=K56 --both-at ATS2=255 --payload-random-bytes 32768 --gap-ms 80.375 --gap-insert --gap-to-call --gap-after-ms 1000 --seconds 70 --call-log 'K56flex client initiating retrain: downstream PCM decoder failed' --answer-log 'K56flex retrain 1: peer' --both-log 'resuming the existing data link' --both-absent 'NO CARRIER'
+./engine_pair_test --alaw --both-at AT+MS=K56 --both-at ATS2=255 --payload-random-bytes 32768 --gap-ms 600.375 --gap-insert --gap-to-call --gap-after-ms 1000 --seconds 85 --call-log 'K56flex client initiating retrain: downstream silence' --answer-log 'K56flex retrain 1: peer' --both-log 'resuming the existing data link' --both-absent 'NO CARRIER'
+./engine_pair_test --alaw --both-at AT+MS=K56 --both-at AT+DS=0 --gap-ms 2400 --gap-to-call --gap-after-ms 30 --gap-hangup-s 1.39 1.44 --expect-hangup --call-expect 'CONNECT 52000|NO CARRIER' --call-log 'K56flex client initiating retrain: downstream silence' --call-log 'K56flex: no line signal for 1400 ms' --seconds 36
 # K56flex Draft 0.23 4.12 / V.250 6.4.1: AT-only 56/58/60k, both laws,
 # 32 KiB of full-octet pseudorandom payload each way, with default LAPM/V.42bis.
 ./engine_pair_test --call-at 'AT+MS=K56,1,0,31200,56000,56000' --answer-at 'AT+MS=K56,1,56000,56000,0,31200' --both-at ATS2=255 --expect-connect 56000 --payload-random-bytes 32768 --seconds 90

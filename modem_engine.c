@@ -5869,6 +5869,7 @@ static int g_k56c_expanded_forced;  /* ME_K56FLEX_CLIENT_DATA_EXPANDED, -1 = fol
 static int g_k56c_nonlinear_forced; /* ME_K56FLEX_CLIENT_DATA_NONLINEAR, -1 = follow the record */
 static bool g_k56c_options_from_record;
 static bool g_k56c_ds_started;
+static uint64_t g_k56c_failed_since;
 
 static void me_data_rx_first_bit(void);
 static void me_ec_redetect_after_retrain_locked(void);
@@ -6175,6 +6176,7 @@ static void me_k56c_reset_locked(void)
     g_k56c_active = g_k56c_hangup = false;
     g_k56c_data_law = -1;
     g_k56c_ds_started = false;
+    g_k56c_failed_since = 0;
     g_k56c_samples = g_k56c_rms_acc = 0;
     g_k56c_rms_n = 0;
 }
@@ -11668,6 +11670,14 @@ static bool restart_v34_phase2_ex_locked(const char *reason, bool responding)
     }
     if (g_mod != ME_MOD_V34 || !g_v34)
         return false;
+    bool k56_client = g_k56c_active && me_k56c_call();
+
+    if (k56_client && g_state == ME_DATA && ++g_k56_retrains > K56_MAX_RETRAINS) {
+        trace_phase("K56flex client retrain exceeds %d on this call; ending call",
+                    K56_MAX_RETRAINS);
+        g_state = ME_HANGUP;
+        return true;
+    }
     v34_ff_abandon_locked("retrain before it was confirmed");
 
     baud = v34_restart_baud_locked();
@@ -11699,7 +11709,7 @@ static bool restart_v34_phase2_ex_locked(const char *reason, bool responding)
         g_state = ME_TRAINING;
         g_phase_start_ms = trace_now_ms();
     }
-    if (g_k56c_active && me_k56c_call()) {
+    if (k56_client) {
         /* Discard the old PCM receiver and its upstream script. If left
          * armed they see the restarted V.34 receiver leave Phase 3 and
          * request hangup, and can mask the §11.5.1.2 silence/Tone B TX. */
@@ -19290,6 +19300,27 @@ static void me_v91_rx_locked(const uint8_t *codewords, int count)
     v91_live_receive_codewords_locked(codewords, count);
 }
 
+/* V.34 §11.5.1.1: the call modem can request a retrain when the
+ * downstream fails. The 500 ms hold is local policy; short bearer gaps
+ * need not disturb the link, and the peer's Tone A gets first chance to be
+ * recognized when it has already started a retrain. */
+static const char *me_k56c_retrain_reason_locked(void)
+{
+    enum { HOLD_SAMPLES = 4000 };
+
+    if (g_state != ME_DATA || !g_k56c_active || !me_k56c_call() || g_k56c_data_law < 0)
+        return NULL;
+    if (g_line_absent_from_data && g_line_absent_samples >= HOLD_SAMPLES)
+        return "downstream silence";
+    if (g_k56c[g_k56c_data_law]->failed) {
+        if (!g_k56c_failed_since)
+            g_k56c_failed_since = g_rx_audio_samples;
+        else if (g_rx_audio_samples - g_k56c_failed_since >= HOLD_SAMPLES)
+            return "downstream PCM decoder failed";
+    }
+    return NULL;
+}
+
 void me_rx_audio(const int16_t *amp, int len)
 {
     g_rx_audio_samples += (uint64_t)len;
@@ -19307,10 +19338,12 @@ void me_rx_audio(const int16_t *amp, int len)
     }
 
     pthread_mutex_lock(&g_state_mtx);
-    /* K56flex Phase 2 temporarily uses ME_MOD_NONE on retrain. Keep an
-     * already-running S10 timer through it, but only arm in ME_DATA. */
-    bool k56_line = g_k56_train || (g_k56_startup && g_k56_retrains > 0)
-                 || (g_k56c_active && me_k56c_call());
+    /* On retrain the K56flex server temporarily uses ME_MOD_NONE and
+     * the client disarms its PCM receiver. Keep a running S10 across
+     * either Phase 2 transition, but only arm in ME_DATA. */
+    bool k56_client_line = me_k56c_call()
+        && (g_k56c_active || (g_k56_retrains > 0 && g_retrain_from_data));
+    bool k56_line = g_k56_train || (g_k56_startup && g_k56_retrains > 0) || k56_client_line;
     bool x2_linear = !g_rx_from_g711 && g_mod == ME_MOD_X2 && !g_x2.symmetric;
     if ((k56_line || x2_linear) && line_signal_absent_check_locked(amp, NULL, len,
                                       k56_line ? "K56flex" : "x2", true, false)) {
@@ -20546,6 +20579,8 @@ skip_8k_codewords:
                     } else {
                         g_v34_phase3_wait_s_ms = 0;
                     }
+                    const char *k56_retrain = me_k56c_retrain_reason_locked();
+
                     if (v34_cleardown_complete(g_v34)) {
                         /* §11.7.1.4/11.7.2.3: MP' sent and received. */
                         trace_phase("V34 cleardown complete (%s)",
@@ -20580,6 +20615,10 @@ skip_8k_codewords:
                         v34_reneg_clear_locked();
                         (void) respond_v34_retrain_locked(
                             "peer retrain tone detected; responding per 11.5");
+                    } else if (k56_retrain) {
+                        trace_phase("K56flex client initiating retrain: %s (11.5.1.1)", k56_retrain);
+                        if (!restart_v34_phase2_locked(k56_retrain))
+                            g_state = ME_HANGUP;
                     } else if (rx_event == V34_EVENT_PEER_RENEG_S) {
                         /* §11.6.1.2: the peer has opened a rate
                          * renegotiation.  Responding is the same sequence it

@@ -4406,5 +4406,23 @@ On both G.711 laws, a 1.2 s mute into the server during a 32 KiB transfer
 in each direction caused one retrain. The server returned to DATA about
 13.1 s after it initiated the retrain, again at 31200 up / 52000 down. Both
 payloads arrived byte-exact, with one LAPM connection on each end and no
-`NO CARRIER`. This is engine-pair coverage of a server-initiated retrain,
-not hardware validation or coverage of client-initiated retrains.
+`NO CARRIER`. This is engine-pair coverage, not hardware validation.
+
+### The client can also initiate a retrain after downstream loss
+
+An 80.375 ms inserted PCMU gap shifted the downstream by 643 samples
+(three samples modulo the eight-sample PCM frame). The client locked up
+on an invalid frame and stopped decoding; the far end still heard clean
+upstream and had no reason to retrain. The client now asks for retrain
+(V.34 §11.5.1.1) after 500 ms of continuous digital idle or 500 ms with
+its selected PCM decoder failed. The hold is local policy, not a spec
+constant; it gives an existing peer Tone A (§11.5.1.2) priority. The client
+uses the same three-retrain limit as the server, and S10 still times out a
+dead line while Phase 2 is in progress.
+
+In software loopback, the 80.375 ms PCMU delay jump triggered the failed
+PCM decoder path, and a 600.375 ms PCMA delay jump triggered the silence
+path. In both cases the server answered the client's Tone B (§11.5.2.2)
+and 32 KiB arrived byte-exact in each direction over the original LAPM
+link. With a sustained PCMA mute, the client started retraining after
+500 ms and still reported `NO CARRIER` at the default S10 of 1.4 s.
