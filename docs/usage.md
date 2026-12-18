@@ -287,7 +287,7 @@ See [stored profiles](at_stored_profiles.md) for restore and error behaviour.
 | SIP call answers but training times out | Verify bidirectional RTP, PCMU/PCMA agreement, no transcoding/audio processing, and the far-end modem role. SIP answer is not modem `CONNECT`. |
 | `CONNECT` but no prompt or useful data | Check what application is attached at each end, combined versus split console use, and the negotiated error control/compression (`ATI6`). |
 | Repeated retrains, corruption or V.34 fallback | Check the bearer and timing before changing DSP settings. Compare a V.34 call and preserve diagnostics; `CONNECT` alone is not a payload test. |
-| Answering instance segfaults just after `ATH`, so the next caller gets `BUSY` | Fixed in a9350b5b (issue #3): the held-back TX frame was sent into a stream pjsua had already destroyed. Through Asterisk 20 at V.34, the build before the fix crashed on 5 of 13 answerer hangups and a9350b5b on 0 of 16 (8 runs per arm, alternated). Older builds: `ME_TX_DEFER=0` avoids it. |
+| Answering instance segfaults just after `ATH`, so the next caller gets `BUSY` | Fixed in a9350b5b (issue #3): the held-back TX frame was sent into a stream pjsua had already destroyed. Through Asterisk 20 at V.34, the build before the fix crashed on 5 of 13 answerer hangups and a9350b5b on 0 of 16 (8 runs per arm, alternated). On older builds `ME_TX_DEFER=0` should avoid it (untested). |
 | Log says `falling back to linear PCM bridge` | The PJSIP build lacks G.711 passthrough. Rebuild the bundled tree with `pj_config_site.h`; the linear bridge is not suitable for V.90. |
 
 After a failed call, collect `ATI3`, `ATI6`, `ATI11` and `ATY11`, the exact
