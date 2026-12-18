@@ -2775,7 +2775,7 @@ Built in `/root/deploy-5640b4d3` (`/root/deploy-a9350b5b.build.log`), md5
 `c6f6ea6e…`, kept as `/opt/v90ras/sip_v90_modem.a9350b5b` (previous, eebdc452,
 as `.pre-a9350b5b`). Installed by `/root/inst-a9350b5b.sh` with
 `/run/v90ras/busy` empty and no PPP interface up; only `v90ras` was restarted
-(20 registrations). `v90isdn` still runs the eebdc452 image until it restarts.
+(20 registrations). `v90isdn` was restarted onto it at 22:20 (both lines ready).
 
 Live from CT 128 (`half_sip_call2.py --harness-dir /root/D-Modem/build/dsp/test`,
 2950, `ATX3;AT+MS=V90`, 10 LCP echoes and 10 pings), 2/2 PASS:
