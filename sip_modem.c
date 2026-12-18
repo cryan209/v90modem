@@ -157,6 +157,7 @@ typedef struct modem_passthrough_port_s {
     pjmedia_port base;
     pj_pool_t *pool;
     pjmedia_port *downstream_port;
+    pj_bool_t holds_downstream_ref;     /* see modem_passthrough_port_create */
     unsigned payload_samples_per_frame;
     uint8_t tx_payload[320];
     uint8_t tx_ext_buf[2048];
@@ -208,6 +209,11 @@ static void clamp_linear_payload_samples(unsigned *count, unsigned max)
 static pthread_mutex_t g_tx_defer_lock = PTHREAD_MUTEX_INITIALIZER;
 static pjmedia_port *g_tx_defer_dst;       /* stream the deferred frame goes to */
 static int g_tx_defer_have;
+/* Set from the moment a call's stream starts to come down until the next
+ * stream exists: no frame is held back for a stream that is going away, so
+ * none goes out after the BYE.  The memory side of the same teardown is the
+ * wrapper's reference on the stream (modem_passthrough_port_create). */
+static int g_tx_defer_blocked;
 static uint8_t g_tx_defer_buf[2048];
 static int tx_defer_enabled(void);
 
@@ -217,6 +223,17 @@ static void tx_defer_flush(void)
     if (g_tx_defer_have && g_tx_defer_dst)
         pjmedia_port_put_frame(g_tx_defer_dst, (pjmedia_frame *) g_tx_defer_buf);
     g_tx_defer_have = 0;
+    pthread_mutex_unlock(&g_tx_defer_lock);
+}
+
+static void tx_defer_block(int on)
+{
+    pthread_mutex_lock(&g_tx_defer_lock);
+    g_tx_defer_blocked = on;
+    if (on) {
+        g_tx_defer_dst = NULL;
+        g_tx_defer_have = 0;
+    }
     pthread_mutex_unlock(&g_tx_defer_lock);
 }
 
@@ -272,9 +289,11 @@ static pj_status_t modem_passthrough_put_frame(pjmedia_port *this_port,
 
     if (tx_defer_enabled()) {
         pthread_mutex_lock(&g_tx_defer_lock);
-        memcpy(g_tx_defer_buf, port->tx_ext_buf, sizeof(g_tx_defer_buf));
-        g_tx_defer_dst = port->downstream_port;
-        g_tx_defer_have = 1;
+        if (!g_tx_defer_blocked) {
+            memcpy(g_tx_defer_buf, port->tx_ext_buf, sizeof(g_tx_defer_buf));
+            g_tx_defer_dst = port->downstream_port;
+            g_tx_defer_have = 1;
+        }
         pthread_mutex_unlock(&g_tx_defer_lock);
         return PJ_SUCCESS;
     }
@@ -437,6 +456,10 @@ static pj_status_t modem_passthrough_on_destroy(pjmedia_port *this_port)
     modem_passthrough_port_t *port = (modem_passthrough_port_t *) this_port;
     if (port)
         tx_defer_forget(port->downstream_port);
+    /* Only now, with no deferred frame left pointing at it, may the stream
+     * go (see modem_passthrough_port_create). */
+    if (port && port->holds_downstream_ref)
+        pjmedia_port_dec_ref(port->downstream_port);
     if (port && port->pool)
         pj_pool_release(port->pool);
     return PJ_SUCCESS;
@@ -462,6 +485,16 @@ static pj_status_t modem_passthrough_port_create(const pjmedia_port *source_port
     port = PJ_POOL_ZALLOC_T(pool, modem_passthrough_port_t);
     port->pool = pool;
     port->downstream_port = (pjmedia_port *) source_port;
+    /* Keep the stream alive for as long as this wrapper.  The bridge holds a
+     * reference on the wrapper and drops it only when the media clock thread
+     * runs the queued removal (conference.c handle_op_queue), so our
+     * on_destroy -- and its tx_defer_forget -- comes a tick after
+     * pjsua_aud_stop_stream has already destroyed the stream.  Without this
+     * reference tx_defer_flush() sent the held frame into the freed stream
+     * (SIGSEGV in pjmedia_port_put_frame, issue #3). */
+    if (source_port->grp_lock
+        && pjmedia_port_add_ref((pjmedia_port *) source_port) == PJ_SUCCESS)
+        port->holds_downstream_ref = PJ_TRUE;
     port->payload_samples_per_frame = payload_samples_per_frame;
     port->base.info = source_port->info;
     port->base.put_frame = &modem_passthrough_put_frame;
@@ -1114,6 +1147,25 @@ static pjmedia_transport *on_create_media_transport(pjsua_call_id call_id,
     return &tap->base;
 }
 
+/* Hang a call up ourselves.  pjsua does not call on_stream_destroyed for a
+ * call it is hanging up (pjsua_aud.c, pjsua_aud_stop_stream), so stop holding
+ * frames back for its stream first. */
+static void sip_hangup(pjsua_call_id call_id)
+{
+    tx_defer_block(1);
+    pjsua_call_hangup(call_id, 0, NULL, NULL);
+}
+
+/* The far end's BYE, a re-INVITE, or any other teardown pjsua reports. */
+static void on_stream_destroyed(pjsua_call_id call_id, pjmedia_stream *strm,
+                                unsigned stream_idx)
+{
+    PJ_UNUSED_ARG(call_id);
+    PJ_UNUSED_ARG(strm);
+    if (stream_idx == 0)
+        tx_defer_block(1);
+}
+
 static void on_stream_created2(pjsua_call_id call_id,
                                pjsua_on_stream_created_param *param)
 {
@@ -1122,6 +1174,7 @@ static void on_stream_created2(pjsua_call_id call_id,
 
     if (!param || call_id != g_call_id || param->stream_idx != 0)
         return;
+    tx_defer_block(0);      /* a new stream: frames may be held for it again */
 
     if (param->port
         && param->port->info.fmt.type == PJMEDIA_TYPE_AUDIO
@@ -2079,6 +2132,7 @@ int main(int argc, char *argv[])
     ua_cfg.cb.on_call_media_state = on_call_media_state;
     ua_cfg.cb.on_incoming_call    = on_incoming_call;
     ua_cfg.cb.on_stream_created2  = on_stream_created2;
+    ua_cfg.cb.on_stream_destroyed = on_stream_destroyed;
     ua_cfg.cb.on_create_media_transport = on_create_media_transport;
     ua_cfg.max_calls              = 1;
 
@@ -2419,7 +2473,7 @@ int main(int argc, char *argv[])
                 PJ_LOG(2, ("sip_modem",
                            "No RTP for %d s; hanging up the stalled call",
                            RTP_IDLE_HANGUP_SEC));
-                pjsua_call_hangup(g_call_id, 0, NULL, NULL);
+                sip_hangup(g_call_id);
                 g_last_rtp_rx_time.sec = 0;
             }
         } else {
@@ -2440,7 +2494,7 @@ int main(int argc, char *argv[])
 
         /* Check if the modem engine requested a hang-up */
         if (state_now == ME_HANGUP && g_call_id != PJSUA_INVALID_ID) {
-            pjsua_call_hangup(g_call_id, 0, NULL, NULL);
+            sip_hangup(g_call_id);
             /* on_call_state DISCONNECTED will clean up */
         } else if (state_now == ME_HANGUP) {
             /* A hang-up with no SIP call to clear (ATH or an abort while the
@@ -2454,7 +2508,7 @@ int main(int argc, char *argv[])
     PJ_LOG(3, ("sip_modem", "Shutting down..."));
 
     if (g_call_id != PJSUA_INVALID_ID)
-        pjsua_call_hangup(g_call_id, 0, NULL, NULL);
+        sip_hangup(g_call_id);
 
     pjsua_handle_events(200); /* flush pending events */
     mclock_stop();
