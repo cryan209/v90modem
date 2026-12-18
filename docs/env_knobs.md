@@ -112,7 +112,7 @@ or the makefile, `s` a script, `d` a current doc, `h` `docs/project_history.md`
 | `ME_MEDIA_CLOCK` | modem_engine.c |  | cts | the two clocks agree; leave it unset there. |
 | `ME_PCMU_ALAW_BEARER` | sip_modem.c |  | d | numbers whose PCMU leg is transcoded to an A-law codec. |
 | `ME_PTY_RELEASE_SLAVE` | data_interface.c |  | - | default: it changes who owns the tty. |
-| `ME_RX_ALAW_IMAGE` | modem_engine.c |  | td | ME_RX_ALAW_IMAGE=0: decode a transcoded A-law source as plain μ-law (default 1). |
+| `ME_RX_ALAW_IMAGE` | modem_engine.c |  | tsd | ME_RX_ALAW_IMAGE=0: decode a transcoded A-law source as plain μ-law (default 1). |
 | `ME_RX_CLOCK_SLIP` | modem_engine.c |  | sdh | the connection and closes no loop, so it is off unless asked for. |
 | `ME_SLOW_CALLBACK_US` | modem_engine.c |  | sd | path. It does not change the sample-derived deadline counter. |
 | `ME_TX_CLOCK_SEED_FILE` | sip_modem.c |  | d | `--recycle` runs each call in a fresh process, so the seeds live in a |
@@ -198,7 +198,7 @@ or the makefile, `s` a script, `d` a current doc, `h` `docs/project_history.md`
 | `ME_V90_UPSTREAM_ADAPT` | modem_engine.c | 1 | d |  |
 | `ME_V90_UPSTREAM_MAX_BPS` | modem_engine.c |  | tsd | mask: otherwise INFO1d can advertise 31200 while MP/B1 expect 21600. |
 | `ME_V90_UPSTREAM_NO_SNR_CAP` | modem_engine.c |  | d | an empty common set must not silently preserve the initial ceiling. |
-| `ME_V90_UPSTREAM_STEP` | modem_engine.c |  | d | A loss on a clean upstream (a slip) keeps its rate.  ME_V90_UPSTREAM_STEP=0 |
+| `ME_V90_UPSTREAM_STEP` | modem_engine.c |  | td | A loss on a clean upstream (a slip) keeps its rate.  ME_V90_UPSTREAM_STEP=0 |
 | `ME_V90_V0_KEEP_BEST` | v34rx.c |  | td | ME_V90_V0_KEEP_BEST=0: drop the U0 constraint whenever the held epoch |
 | `ME_V90_V0_SEED` | v34rx.c |  | td | ME_V90_V0_SEED=0: decode a template-placed V.90 upstream B1 and the start |
 | `ME_V91_CONTROL_CHANNEL` | modem_engine.c |  | sd | 6.4: optional; on by default, it gives slip detection and in-band |
