@@ -2760,3 +2760,24 @@ Agere and Broadcom read 4-point SNR 34 dB with 21 taps and 38 dB with 41.
 step-down and the power-based loss cue removed the regressions that had held
 it back. v90ras carries it only after a deploy. Details are in
 `docs/v90_upstream_data_path.md`, "41-tap T/3 FSE at every rate".
+
+## Deployed a9350b5b (2026-12-18 21:50)
+
+Fix for issue #3: after our own hangup, the media clock thread could send
+the held-back TX frame into a stream pjsua had already destroyed (SIGSEGV in
+`pjmedia_port_put_frame` <- `tx_defer_flush`). The passthrough wrapper now
+holds a reference on the stream port until its own `on_destroy` has dropped
+the held frame, and no frame is held back from the start of a teardown until
+the next stream exists. Under `--recycle` every worker exits after its call,
+so v90ras was mostly shielded; the fix is in its teardown path all the same.
+
+Built in `/root/deploy-5640b4d3` (`/root/deploy-a9350b5b.build.log`), md5
+`c6f6ea6e…`, kept as `/opt/v90ras/sip_v90_modem.a9350b5b` (previous, eebdc452,
+as `.pre-a9350b5b`). Installed by `/root/inst-a9350b5b.sh` with
+`/run/v90ras/busy` empty and no PPP interface up; only `v90ras` was restarted
+(20 registrations). `v90isdn` still runs the eebdc452 image until it restarts.
+
+Live from CT 128 (`half_sip_call2.py --harness-dir /root/D-Modem/build/dsp/test`,
+2950, `ATX3;AT+MS=V90`, 10 LCP echoes and 10 pings), 2/2 PASS:
+- Agere: 50666 V42bis, CONNECT after 23.2 s.
+- Broadcom: 52000 LAPM/V42bis, CONNECT after 23.3 s.
