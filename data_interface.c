@@ -271,6 +271,81 @@ static di_answer_cb_t answer_cb = NULL;
 static di_hangup_cb_t hangup_cb = NULL;
 static void          *cb_user_data = NULL;
 
+/*
+ * Lock order: g_state_mtx (modem_engine.c) before t31_mtx.  The media thread
+ * takes t31_mtx under g_state_mtx (di_fax_active(), di_fax_rx/tx, the
+ * di_fax_v34hdx_* calls), so nothing may take g_state_mtx while t31_mtx is
+ * held.  The engine's dial and hangup do (me_dial(), me_hangup()), and the AT
+ * interpreter asks for them, and for answer, from inside t31_at_rx(), under
+ * t31_mtx (V.250 6.3.1 D, 6.3.5 A, 6.3.6 H).  An ATH on a V.34 data call
+ * deadlocked that way against the T.30 Annex F control-channel check in
+ * me_rx_audio().
+ *
+ * So while the PTY thread is inside the interpreter (at_from_pty, under
+ * t31_mtx), the handler queues these engine calls and the PTY thread makes
+ * them, in order, once it has released t31_mtx: dte_at_rx_done().  The DCE
+ * state the handler keeps (call_pending, local_hangup, the ATI record)
+ * still changes inside the command, so the result code is the same.  The
+ * interpreter's other callers (S0 auto-answer from di_on_ring(), a remote
+ * teardown reported as HANGUP) keep calling straight through, as before.
+ * fax_class2.c drops fc2_mtx around the same calls for the same reason.
+ */
+typedef enum { DTE_CALL_DIAL, DTE_CALL_ANSWER, DTE_CALL_HANGUP } dte_call_op_t;
+typedef struct {
+    dte_call_op_t op;
+    char number[256];
+} dte_call_t;
+static int        at_from_pty;     /* under t31_mtx */
+static dte_call_t dte_calls[4];    /* under t31_mtx */
+static int        dte_call_count;  /* under t31_mtx */
+
+static void dte_engine_call_now(dte_call_op_t op, const char *number)
+{
+    switch (op) {
+    case DTE_CALL_DIAL:   if (dial_cb) dial_cb(number, cb_user_data); break;
+    case DTE_CALL_ANSWER: if (answer_cb) answer_cb(cb_user_data); break;
+    case DTE_CALL_HANGUP: if (hangup_cb) hangup_cb(cb_user_data); break;
+    }
+}
+
+/* From the AT handler: make the engine call now, or queue it if the PTY
+ * thread holds t31_mtx around the interpreter. */
+static void dte_engine_call(dte_call_op_t op, const char *number)
+{
+    if (at_from_pty && dte_call_count < (int)(sizeof(dte_calls) / sizeof(dte_calls[0]))) {
+        dte_calls[dte_call_count].op = op;
+        snprintf(dte_calls[dte_call_count].number, sizeof(dte_calls[0].number),
+                 "%s", number ? number : "");
+        dte_call_count++;
+        return;
+    }
+    dte_engine_call_now(op, number);
+}
+
+/* The PTY thread's t31_at_rx(): caller holds t31_mtx, and calls
+ * dte_at_rx_done() once it has released it. */
+static void dte_at_rx(const char *buf, int n)
+{
+    at_from_pty = 1;
+    t31_at_rx(t31, buf, n);
+    at_from_pty = 0;
+}
+
+/* t31_mtx released: the engine calls the command line asked for. */
+static void dte_at_rx_done(void)
+{
+    dte_call_t calls[sizeof(dte_calls) / sizeof(dte_calls[0])];
+    int count;
+
+    pthread_mutex_lock(&t31_mtx);
+    count = dte_call_count;
+    memcpy(calls, dte_calls, sizeof(calls));
+    dte_call_count = 0;
+    pthread_mutex_unlock(&t31_mtx);
+    for (int i = 0; i < count; i++)
+        dte_engine_call_now(calls[i].op, calls[i].number);
+}
+
 static int64_t now_ms(void)
 {
     struct timespec ts;
@@ -1447,7 +1522,7 @@ static int at_modem_control_handler(t31_state_t *t31_state, void *user_data,
         call_pending = 1;
         call_pending_ms = now_ms();
         if (!dial_plan_cb && dial_cb && num && num[0])
-            dial_cb(num, cb_user_data);
+            dte_engine_call(DTE_CALL_DIAL, num);
         break;
 
     case AT_MODEM_CONTROL_ANSWER:
@@ -1457,7 +1532,7 @@ static int at_modem_control_handler(t31_state_t *t31_state, void *user_data,
         call_pending = 1;
         call_pending_ms = now_ms();
         if (answer_cb)
-            answer_cb(cb_user_data);
+            dte_engine_call(DTE_CALL_ANSWER, NULL);
         break;
 
     case AT_MODEM_CONTROL_HANGUP:
@@ -1473,7 +1548,7 @@ static int at_modem_control_handler(t31_state_t *t31_state, void *user_data,
                 link_record_failure("Local (ATH)", 1);
             local_hangup = 1;
             call_pending = 0;
-            hangup_cb(cb_user_data);
+            dte_engine_call(DTE_CALL_HANGUP, NULL);
         }
         break;
 
@@ -1647,9 +1722,10 @@ static void fc2_dispatch_line(void)
         int n = snprintf(line, sizeof(line), "%s\r", fc2_line);
 
         pthread_mutex_lock(&t31_mtx);
-        t31_at_rx(t31, line, n);
+        dte_at_rx(line, n);
         sync_fax_class();
         pthread_mutex_unlock(&t31_mtx);
+        dte_at_rx_done();
     }
     fc2_line_len = 0;
 }
@@ -1691,9 +1767,10 @@ static void handle_command_bytes(const uint8_t *buf, int n)
     }
 
     pthread_mutex_lock(&t31_mtx);
-    t31_at_rx(t31, (const char *)buf, n);
+    dte_at_rx((const char *)buf, n);
     sync_fax_class();
     pthread_mutex_unlock(&t31_mtx);
+    dte_at_rx_done();
     if (!split_mode && connected && di_mode == 0
         && at->at_rx_mode == AT_MODE_CONNECTED) {
         di_mode = 1;
