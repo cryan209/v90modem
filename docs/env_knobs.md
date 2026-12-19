@@ -435,7 +435,7 @@ or the makefile, `s` a script, `d` a current doc, `h` `docs/project_history.md`
 | `ME_V34_TEST_FIRST_MP_BPS` | modem_engine.c | 0 | td | ME_V34_TEST_FIRST_MP_BPS=<bps>: a TEST HOOK for the 11.6 fall-forward. |
 | `ME_V34_TEST_IGNORE_RENEG` | modem_engine.c | 0 | t | so the 11.6.2 timeout and its gate can be exercised. |
 | `ME_V8BIS_PROBE` | modem_engine.c | 0 | h |  |
-| `ME_V90_ANALOGUE_FORCE_3000` | v34tx.c |  | t | Test hook: ME_V90_ANALOGUE_FORCE_3000=1 selects the optional 3000 baud |
+| `ME_V90_ANALOGUE_FORCE_3000` | v34tx.c |  | td | Test hook: ME_V90_ANALOGUE_FORCE_3000=1 selects the optional 3000 baud |
 | `ME_V90_ANALOGUE_HOLD` | modem_engine.c | 0 | dh | Phase 3 until the training timeout, so a lab run says what happened. |
 | `ME_V90_CP_POWER_ENFORCE` | v90.c |  | dh | Default off -- see v90_cp_power_within_limit()'s header. |
 | `ME_V90_PHASE_FORCE_OFFSET` | v34rx.c |  | dh | ME_V90_PHASE_FORCE_OFFSET=n displaces the decoder n |
