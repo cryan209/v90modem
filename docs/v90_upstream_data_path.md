@@ -3830,3 +3830,31 @@ The Agere's known first-attempt Phase 3/4 retrain (CONNECT at 31.9 s) came on
 FSE: it is the Sd arrival phase against its Ja (`docs/dmodem_interop.md`).
 
 
+
+## A 3000-baud upstream lost its pre-MP measurement (2026-12-20)
+
+An analogue modem may select the optional 3000-symbol/s upstream (V.90 6.2,
+INFO1a Table 10 bits 34:36 = 3) whenever INFO1d's 3000 row is non-zero, and
+ours always is. The digital side starts every call on the 3200/31200 profile,
+and `v34_v90_upstream_capture_early()` built its B1 template model from that
+bit rate at the selected symbol rate. 31200 has no V.34 Table 2 mapping at
+3000 (the maximum is 28800), so the template could not be built, the pre-MP
+4-point measurement was lost, and the engine logged "upstream measurement
+unavailable; no MP rate offered" and restarted Phase 2, on every attempt.
+b0ed59d6 already capped `rx.bit_rate` at the selected symbol rate's maximum
+there, but only with `ME_V90_UPSTREAM_3429=1`, the case that made it visible
+(33600 has no mapping at 3000 or 3200). The cap is now unconditional.
+
+Reproduced against our own analogue role with the test hook
+`ME_V90_ANALOGUE_FORCE_3000=1`, which makes it pick 3000 whenever INFO1d
+allows it. With the 3429 knob off it restarted Phase 2 four times in 60 s
+and never reached MP. With the cap it reaches data at 3000/28800 upstream
+(`V.90 upstream RX data prepared (3000 baud, 28800 bps`), with V.14 exact
+both ways in both laws: two `tests/fast.list` rows.
+
+No peer in the D-Modem matrix selects 3000: all 26 V.90/V.92 upstream
+selections in it were 3200/31200, where the cap does nothing. The matrix on
+CT 128 (`CHECK=1`) was 36/36 with exact data both before and after. The
+downstream CONNECT rate moved in three rows, in both directions (ESS V.90
+50666 to 49333, ESS V.92 μ-law 50666 to 52000, SM56 46666 to 50666). That is
+run-to-run variation, as are the payload byte counts.

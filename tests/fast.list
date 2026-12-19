@@ -783,6 +783,13 @@ PAIR_RETRAIN=answer ME_DATA_FRAMING=lapm ./v32bis_engine_pair_test alaw v8
 # Both ends enabled: they meet at 3429 / 33600.  The default is off.
 ./engine_pair_test --expect V90 --both-env ME_V90_UPSTREAM_3429=1 --call-env ME_V90_ROLE=analogue --call-expect "CONNECT 33600" --answer-expect "CONNECT 56000" --answer-log "V.90 upstream RX data prepared (3429 baud, 33600 bps"
 ./engine_pair_test --payload-first --expect V90 --answer-env ME_V90_UPSTREAM_3429=1 --call-env ME_V90_UPSTREAM_3429=0 --both-env ME_DATA_FRAMING=v14 --call-env ME_V90_ROLE=analogue --payload-printable "line 6 " --payload-reps 100 --seconds 60 --answer-log "3200=13 3429=14" --answer-log "upstream selection: 3200 baud" --call-log "upstream V.34 31200 bps"
+# An analogue modem that selects the optional 3000-baud upstream (INFO1a
+# code 3; test hook ME_V90_ANALOGUE_FORCE_3000) with the 3429 knob off: the
+# 3200/31200 start profile has no V.34 Table 2 mapping at 3000, so the
+# pre-MP capture must cap the receive rate at 28800 or the measurement is
+# lost and Phase 2 restarts forever.  V.14 exact both laws.
+./engine_pair_test --payload-first --expect V90 --both-env ME_V90_UPSTREAM_3429=0 --both-env ME_DATA_FRAMING=v14 --call-env ME_V90_ROLE=analogue --call-env ME_V90_ANALOGUE_FORCE_3000=1 --payload-printable "line 6 " --payload-reps 100 --seconds 60 --answer-log "V.90 upstream RX data prepared (3000 baud, 28800 bps" --call-log "upstream V.34 28800 bps" --answer-nolog "upstream measurement unavailable"
+./engine_pair_test --payload-first --alaw --expect V90 --both-env ME_V90_UPSTREAM_3429=0 --both-env ME_DATA_FRAMING=v14 --call-env ME_V90_ROLE=analogue --call-env ME_V90_ANALOGUE_FORCE_3000=1 --payload-printable "line 6 " --payload-reps 100 --seconds 60 --answer-log "V.90 upstream RX data prepared (3000 baud, 28800 bps" --call-log "upstream V.34 28800 bps" --answer-nolog "upstream measurement unavailable"
 # ...and from the FIRST data frame.  The V0 epoch used to be found by parity
 # ~280 ms into DATA, unconstrained until then; with 40 ms more round trip a
 # symbol error landed there and put four junk characters ahead of every
