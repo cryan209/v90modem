@@ -760,6 +760,8 @@ PAIR_RETRAIN=answer ME_DATA_FRAMING=lapm ./v32bis_engine_pair_test alaw v8
 # Our V.90 analogue role against our digital side, whole engines (docs/v90_analogue_role.md).
 ./engine_pair_test --both-env ME_V90_UPSTREAM_3429=0 --expect V90 --call-expect "CONNECT 31200" --answer-expect "CONNECT 56000" --call-env ME_V90_ROLE=analogue
 ./engine_pair_test --alaw --expect V90 --call-env ME_V90_ROLE=analogue
+./engine_pair_test --both-at AT+MS=V34 --both-at ATS10=255 --both-env ME_TRAINING_TIMEOUT_MS=15000 --gap-ms 60000 --gap-after-ms 0 --expect-hangup --answer-expect 'CONNECT 33600|NO CARRIER' --answer-log 'V34 retrain timeout after data -> hangup' --both-absent 'CONNECT 1200' --seconds 60
+./engine_pair_test --alaw --expect-hangup --call-env ME_V90_ROLE=analogue --both-at ATS10=255 --both-env ME_TRAINING_TIMEOUT_MS=25000 --gap-ms 80000 --gap-after-ms 0 --answer-expect 'CONNECT 5|NO CARRIER' --answer-log 'V90 retrain timeout after data -> hangup' --both-absent 'CONNECT 1200' --seconds 80
 # The same pair at the production Ja fallback (500 ms).  The energy gate took
 # the 9.3.2.1 silence before S for a TRN-to-Ja gap and started that clock at
 # TRN, so Sd went out before Ja began, no descriptor parsed, no DIL was sent and

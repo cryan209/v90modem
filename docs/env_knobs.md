@@ -249,7 +249,7 @@ or the makefile, `s` a script, `d` a current doc, `h` `docs/project_history.md`
 | `V92_CP_LAW_STRICT` | v92_cp_rx.c |  | ctd |  |
 | `VPCM_V90_PP_PHASE` | v34rx.c |  | c | vpcm_decode's VPCM_V90_PP_SWEEP sets this to grade each phase. |
 
-## Kept on purpose (72, 26 with no test/script/doc reference)
+## Kept on purpose (72, 25 with no test/script/doc reference)
 
 | name | read in | default | refs | nearest comment |
 |---|---|---|---|---|
@@ -260,7 +260,7 @@ or the makefile, `s` a script, `d` a current doc, `h` `docs/project_history.md`
 | `ME_K56FLEX_ROLE` | modem_engine.c |  | d | client: client-model V.8bis octets, and no server call when answering; server: keep the calling-server exchange instead of a client call |
 | `ME_SOUNDER` | modem_engine.c |  | d | measurement mode: transmit the channel sounder instead of a modem |
 | `ME_SOUNDER_RMS` | v90_sounder.c |  | - | measurement: level of the channel sounder (ME_SOUNDER) |
-| `ME_TRAINING_TIMEOUT_MS` | modem_engine.c |  | - | interop: lengthens the 60 s training cap for multi-retrain calls |
+| `ME_TRAINING_TIMEOUT_MS` | modem_engine.c |  | t | interop: lengthens the 60 s training cap for multi-retrain calls |
 | `ME_V34_TX_PREEMP` | v34tx.c |  | - | diagnostic: forces Phase 3 pre-emphasis to measure a peer against a flat spectrum |
 | `ME_V8_TE_MS` | v8.c |  | dh | open experiment: enforce V.8's Te silence (live A/B owed) |
 | `ME_V8_X2_PHASE_REVERSAL` | modem_engine.c |  | d | 0 disables proprietary V.8 phase signature; default on for x2 offers without V.90 |
@@ -766,7 +766,7 @@ the tools' command lines; listed here so nothing reads an environment silently.
 | `V34_DUPLEX_ECHO_DELAY` | v34_duplex_test.c | td |
 | `V34_DUPLEX_ECHO_SIDE` | v34_duplex_test.c | t |
 | `V34_DUPLEX_EXPECT_BAUD` | v34_duplex_test.c | t |
-| `V34_DUPLEX_EXPECT_MAX_RATES` | v34_duplex_test.c | td |
+| `V34_DUPLEX_EXPECT_MAX_RATES` | v34_duplex_test.c | t |
 | `V34_DUPLEX_EXPECT_RATES` | v34_duplex_test.c | tsd |
 | `V34_DUPLEX_G711_SNR` | v34_duplex_test.c | tdh |
 | `V34_DUPLEX_HARDWARE_DIRECTION` | v34_duplex_test.c | ts |

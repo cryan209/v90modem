@@ -1793,3 +1793,14 @@ Mid-call, the peer is a V.34 modem: V.22bis is chosen in Phase 1 (V.8), not
 reached from a failed retrain. Since this fix, a call that has reached V.34
 or V.90 data clears down when its retrains are spent, and the DTE sees
 `NO CARRIER`. Fallback when start-up training fails is unchanged.
+
+**Two gaps in that fix (closed 2026-12-21, later the same day).** The
+"carried data" flag was set only where V.34 data begins, never at V.90 or V.92
+data entry (`enter_v90_data_locked()`, the analogue roles). A call that
+reached V.90 data, retrained and stayed on V.90 could still fall to V.22bis.
+Separately, the training watchdog took the start-up ladder when a retrain
+from data ran out its window (`ME_TRAINING_TIMEOUT_MS`, 60 s): V.22bis, or in
+the analogue role a Table 11 V.34 restart first. Both now clear down. An
+engine pair with an 80 s one-way gap after V.90 data showed the old path
+(`V.90 training timeout, falling back to V.22bis`) and now ends `NO CARRIER`
+(fast.list, V.34 and V.90-digital rows).

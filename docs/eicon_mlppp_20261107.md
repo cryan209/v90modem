@@ -227,6 +227,14 @@ line rate), no retrain in 1,351 s.
    member is dead: 10 s per successful retrain, 100–140 s per failed one
    (both pppds' 10 s x 6 LCP echo). Dropping the call when a retrain
    overruns, or shorter LCP echo on V.90 members, would cut that.
+   **2026-12-21:** a retrain taken from data that has not trained when the
+   training window (`ME_TRAINING_TIMEOUT_MS`, 60 s) expires now clears down
+   with `NO CARRIER`, so pppd sees the hangup at once. Before, the window ran
+   out into a second V.34 window (analogue role, Table 11) and then V.22bis.
+   The same change makes V.90/V.92 data entry count as "this call carried
+   data", which 736f028b had set only on V.34 data entry. fast.list has a
+   V.34 row and a V.90-digital row. The bundle has not been re-run on it:
+   on 2026-12-21 no Diva-originated call reached Asterisk, on any controller.
 4. Latency on a digital B channel: RTT 141–162 ms with `ME_JB_MS=40`,
    315 ms at the 200 ms default.
 5. The clear-channel summary line reports `rx 0 frames` in PPP mode
