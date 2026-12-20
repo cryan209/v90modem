@@ -1804,3 +1804,16 @@ the analogue role a Table 11 V.34 restart first. Both now clear down. An
 engine pair with an 80 s one-way gap after V.90 data showed the old path
 (`V.90 training timeout, falling back to V.22bis`) and now ends `NO CARRIER`
 (fast.list, V.34 and V.90-digital rows).
+
+### 600 s soak on 736f028b (2026-12-21 10:28-11:13)
+
+Three rounds of simultaneous 600 s calls to 6311 and 6313 (`rasfinder_call.sh`,
+accounts 2900/2902, PCMU, the deployed 736f028b binary, so d29e3143's send
+thread included; `rf-20261221c-soak-r{1,2,3}-631{1,3}`):
+- 6 of 6 calls entered V.90 data at about +28.5 s (49333 once, 50666 five
+  times; 31200 up) and held until the harness hung up. No retrain, no
+  upstream resync.
+- Largest TX inter-packet gap 23.0-25.0 ms. One `TX send late` (5.1 ms),
+  while the 5e3be35c build ran on the same CT.
+- No call needed the clear-down path, so this shows no regression, not the
+  path itself. That is covered by the engine-pair rows above.

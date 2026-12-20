@@ -21,22 +21,29 @@ would settle it.
 ## 1. Re-check what shipped on 21 December
 
 `d29e3143` (TX frames sent from their own thread at fixed media-clock instants,
-`ME_TX_LEAD_FRAMES=2`, +20 ms constant latency) and `736f028b` (clear down
-instead of V.22bis when retrains are spent after V.34/V.90 data) are on
-`v90ras` and `v90isdn` ([deploy notes](../rig/v90ras/README.md)).
+`ME_TX_LEAD_FRAMES=2`, +20 ms constant latency), `736f028b` and `5e3be35c`
+(a retrain after V.34/V.90 data that fails, or runs out its training window,
+clears down instead of falling to V.22bis) are on `v90ras` and `v90isdn`
+([deploy notes](../rig/v90ras/README.md)).
 
 - **Shown:**
-  - RasFinder: 4/4 connected calls held 150 s; the largest TX gap was 23.3 ms.
+  - RasFinder 600 s soak: 6/6 calls held V.90 data with no retrain; the
+    largest TX gap was 25.0 ms ([RasFinder note](v90_rasfinder_phase4.md)).
   - Our analogue role into the Diva 7920/7930: V.90 56000/31200, 60/60 pings,
     largest TX gap 21.2 ms.
+  - The clear-down path, in engine pairs only (fast.list, V.34 and V.90-digital
+    rows).
 - **Missing:**
-  - The Diva cards **dialling into** `v90ras`. The send-path change touches
-    every peer, so the USB modems (MT5634, MT9234, CX93001), the Courier, the
-    HT802 Apple bench and an MLPPP bundle each need a short regression pass.
-  - The new clear-down path has not yet fired on a live call. Before the fix,
-    5 of 27 RasFinder calls on 20 December showed a false `CONNECT 1200`. A
-    RasFinder soak should now show `NO CARRIER` in those cases, never
-    `CONNECT 1200`.
+  - The Diva cards **dialling into** `v90ras`. On 21 December every
+    Diva-originated call (controllers 3, 4, 7 and 8, speech or data, including
+    the ISDN call to 2691 that worked on 20 December) ended `NO ANSWER` within
+    4-9 s. The PBX captured no SIP from the TopRouter, so the fault is between
+    the Diva and the Cisco, before anything of ours runs. It needs a look at
+    the Cisco (`debug isdn q931`).
+  - The USB modems, the Courier, the HT802 Apple bench and an MLPPP bundle on
+    the new send path.
+  - The clear-down path on a live call. It only fires when a call fails, and
+    no live call has failed that way since the fix.
 
 ## 2. V.90 digital (the server)
 
@@ -53,7 +60,8 @@ instead of V.22bis when retrains are spent after V.34/V.90 data) are on
   - A retrain whose Tone A reversal we miss never recovers (3/3).
   - A failed retrain has no deadline, so the bundle stalls for 100-140 s.
   - `36a574cd` (V.90 9.2.2.2.2 Tone A re-reversal, 24 November) may cover the
-    first. The bundle has not been re-run since 7 November.
+    first. Since `5e3be35c` the second clears down when the training window
+    runs out. The bundle has not been re-run since 7 November.
 - **Diva 4BRI controller 3** still slips ±1 on 1 s marks, so V.90 soaks on
   that controller fail. Controllers 7 and 8 are clean.
 - **Deployed but never verified live on hardware:**
