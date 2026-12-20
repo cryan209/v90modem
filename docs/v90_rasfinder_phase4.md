@@ -1646,3 +1646,33 @@ Asterisk -> CT 117) during a long call to place the stall.
 V.22bis, we report `CONNECT 1200` and pass ~100 bytes of undecoded noise to
 the DTE with no V.42 (6311 and 6313, 16:32 and 16:35). A fallback that does not
 decode must not report CONNECT.
+
+### Three-point capture: the minute-boundary stall is inside OPNsense (2026-12-20 evening)
+
+Two more 11-minute calls (6311, 6313, 18:46-18:57) with kernel-timestamped
+RTP captures on the PBX (`eth0`) and on OPNsense on both sides of the
+MP-114 <-> Asterisk route (`vlan0.70`, MP-114 side; `bridge0`, PBX side).
+Both calls **held V.90 the whole 630 s** (50666/31200, login banner), so no
+loss to locate, but the one stall over 33 ms placed itself:
+
+| 18:56:00.38 | gap |
+|---|---|
+| PBX -> MP-114, at the PBX's `eth0` | none (sent on time) |
+| PBX -> MP-114, entering fw on `bridge0` | 32.9 ms |
+| MP-114 -> PBX, entering fw on `vlan0.70`, and onward to the PBX and CT 117 | 36.4 ms |
+
+A packet the PBX sent on time arrived at the router 33 ms late in the same
+instant as the opposite direction stalled: the router (or its bridge) stopped
+for ~35 ms at a whole minute. Asterisk passes gaps through unchanged
+(MP-114 -> PBX and PBX -> CT 117 gaps match to 0.1 ms) and adds none.
+Separately, the MP-114 emits ~30 ms jitter on its port-3 stream (6020) about
+once a minute at random seconds, already present entering fw; harmless.
+
+OPNsense runs two root cron jobs every minute at :00: `updaterrd.php` and
+`update_tables.py --quick` (pf alias tables). Which one stalls forwarding is
+not yet separated. The earlier losses had 45-58 ms bursts, often two in a row
+(16:29:00.14 and .19); this 36 ms one was survived. Working model: the router
+stalls at most minute boundaries, the stall length varies, and past ~40 ms the
+MP-114's playout toward the RasFinder underruns, the peer's signal breaks, and
+the peer retrains. Not yet shown: the router stall on a call that actually
+dropped.
