@@ -1597,3 +1597,52 @@ v90_engine_replay `--dial --sync` with `ME_RX_BIT_DUMP` on 24 RasFinder taps
 callback" wall-clock lines, which differ between two `-O0` runs too.  So
 v34tx.c is now bit-exact at `-O2` on these taps; the shipped flags are
 unchanged (the 3-of-24 whole-library `-O2` diffs are other files).
+
+## 2026-12-20: 2b327970 live, V.90 connects every time; the link drops on minute boundaries
+
+Binary: the v90ras deploy build of 2b327970 (`/root/deploy-5640b4d3` on CT 117,
+byte-identical to `/opt/v90ras/sip_v90_modem`), `tools/soak/rasfinder_call.sh`
+defaults (200 ms fixed jitter buffer), accounts 2900/2902, PCMU.
+
+**Rig outage first.** From the PBX's own reboot on 2026-12-11 22:10 until the
+MP-114 was rebooted today, no analogue gateway (MP-114, VG224, Grandstream ATA)
+sent a REGISTER, so 6311-6313 reached an Asterisk announcement (answered in
+30 ms, no ANSam). Asterisk's endpoints were loaded and correct; the MP-114
+answered OPTIONS but never registered until it was rebooted. If a RasFinder
+call is answered within 100 ms, check `pjsip show contacts | grep 631` first.
+
+**Connection: 8 of 8 calls on 6311/6313.** Every call went V.8 -> Phase 2/3 ->
+Ja/DIL -> CPt/CP -> B1 into V.90 data at about +28.5 s, first attempt, at
+49333 or 50666 down and 31200 up, and delivered the MultiTech `login:` banner
+through LAPM. 6312 never answers (rings 20 s, then Asterisk answers with tones):
+the RasFinder's port, not us.
+
+**Hold: one call held V.90 data 630 s** (6311, 16:09:37 to harness hangup).
+The other five long calls lost the link, and every loss started within 1 s
+after a whole minute, on both lines at once:
+
+| Wall clock | Lines | RX arrival gap (ms) | Result |
+|---|---|---|---|
+| 16:05:00 | 6311, 6313 | 51.5, 37.5 | upstream discontinuity resync, peer retrain, fallback |
+| 16:15:00 | 6313 (6311 rode through a 46.5 ms gap) | - / 46.5 | same |
+| 16:29:00 | 6311, 6313 | 44.6+38.3, 57.8+45.9 | same |
+| 16:10, 16:16, 16:35 | both | 0-50 | no effect |
+
+The gaps are late bursts with no sequence loss and our TX shows none, so the
+200 ms buffer absorbs them: they are the symptom, not the cause. What breaks is
+the peer's signal (our upstream receiver sees a real discontinuity and the peer
+retrains ~4 s later), consistent with a stall upstream of us that also starves
+the MP-114's playout toward the RasFinder.
+
+**Ruled out:** LibreNMS's 5-minute SNMP poll of the MP-114 (7.5 s per poll).
+With it disabled (device 13, 16:26-17:28) both lines still dropped at 16:29:00.
+A 20 ms ping from the PBX through OPNsense to the MP-114 showed max 13 ms over
+the 17:29 and 17:30 marks, but the event is intermittent, so that does not
+clear the router (OPNsense runs `updaterrd.php` and `update_tables.py --quick`
+every minute). Next: capture both PBX legs (MP-114 -> Asterisk and
+Asterisk -> CT 117) during a long call to place the stall.
+
+**Our defect seen on the way:** after the V.34 retrains fail and we fall back to
+V.22bis, we report `CONNECT 1200` and pass ~100 bytes of undecoded noise to
+the DTE with no V.42 (6311 and 6313, 16:32 and 16:35). A fallback that does not
+decode must not report CONNECT.
