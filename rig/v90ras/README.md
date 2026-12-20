@@ -2823,3 +2823,14 @@ v90 --role analogue --pings 60`): 7920 and 7930 each V.90 56000/31200 at
 (7920) and 20.8 ms (7930), no `TX send late`. Same rates as the 2026-11-17
 runs on the old send path. Not tested: the cards dialling v90ras (the Diva
 caller on eicon420).
+
+## Deployed 5e3be35c (2026-12-21 10:46)
+
+5e3be35c: a retrain taken from V.34/V.90 data that has not trained when the
+training window runs out clears down (`NO CARRIER`) instead of falling to
+V.22bis, and V.90/V.92 data entry now counts as "this call carried data"
+(736f028b had set it only at V.34 data entry). Built on CT 117 in
+`/root/deploy-5e3be35c` (the 736f028b tree plus `modem_engine.c` from the
+commit, fetched there with git: copying from the Mac timed out). Previous
+binary `/opt/v90ras/sip_v90_modem.pre-5e3be35c` (= 736f028b). v90ras and
+v90isdn restarted with no call up.
