@@ -1730,3 +1730,31 @@ dropped and every drop began within 1 s after a whole minute), and neither 6311
 loss had an RX arrival gap over 30 ms. 6311's two losses have a different
 signature and are open: one ~10 min into data at a random second, one in the
 first seconds of data. 6311 pair 1 is the known RasFinder close-redial refusal.
+
+### The two 6311 losses after the VLAN change
+
+**Pair 3 (lost 2.5 s into data) was ours.** At B1 the T/3 receiver runs its
+template search inside the media callback. On every call today that callback
+took 20-38 ms (6313: 23.8 ms). On this call it took 38.4 ms
+(`v34_rx 38.1 ms`), the TX tick waited on it (`TX tick stall ... bridge pass
+38.6 ms`), and our downstream RTP had a 38.7 ms hole at +30.59 s. Our
+upstream receiver reported an abrupt timing discontinuity 1.0 s later
+(+31.6 s), then the B1 deadline retrain and the V.22bis fallback. The
+analogue modem loop-times its transmitter from the downstream it receives, so
+a hole the MP-114 has to conceal shows up as a timing step in the upstream.
+That matches the earlier finding that >35 ms TX gaps at DIL start broke
+Phase 3/4 with this gateway. Only one other TX gap over 34 ms happened today
+(50 ms, rf-20261220g-p1-6311), and it fell during a retrain after that call
+had already dropped. Fix: keep B1 acquisition off the TX path, or keep TX on
+time while RX runs long.
+
+**Pair 2 (lost after 576 s of clean data) is not visible in our taps.** Up to
+the loss the receiver read 37.1 dB SNR, 0.14 decision error and 0 bad shell
+frames. Our TX was clean: max inter-packet gap 20.1 ms over 598-605 s, no
+seq/ts break. RX had no gap over 25.1 ms and no seq/ts break. At +604.76 s
+three local timing searches failed. The peer then did not answer our §9.6 Rd
+within 32000 symbols, and INFO0 was already arriving 77 ms after we
+restarted Phase 2. So the peer had lost the link at the same moment, which
+points to an event on the analogue side (MP-114 FXS port 1 / RasFinder line 1)
+rather than on the IP path. One such event in about 40 minutes of data on that
+line; 6313 had none.
