@@ -56,3 +56,29 @@ the harness's overall `ok` is false by design (`bool(tests)`); this result
 is a bundle-negotiation check, not a payload/throughput pass. Both calls
 ended and the lines were verified idle before handoff. Provenance: CT117
 `/var/tmp/2690-multilink-probe-20261108-r2/summary.json`.
+
+## Diva ISDN call into 2691 (2026-12-20, 2b327970)
+
+First call into v90isdn from a real ISDN card: the Diva on eicon420
+(spare `/dev/ttyds6`) through TopRouter and Asterisk, running
+`tools/soak/ppp_ping_soak.py` (user-space async PPP, one ping a second to
+the address IPCP assigns):
+
+```
+sudo python3 /tmp/ppp_ping_soak.py <out> --pty /dev/ttyds6 --dial 2691 \
+  --hold 60 --at 'AT&F9' --at 'ATV1E1' --at 'AT+iQ=o4' --at 'AT+iO7911' \
+  --at 'ATX4' --at 'AT&D0&K0'
+```
+
+Result: CONNECT 64000 5.1 s after ATD, IPCP up 0.84 s later (server
+10.254.201.1, client 10.254.201.2), 60 s held, 57 of 58 pings intact (the one
+lost was the last, in flight at hangup), 0 bad FCS, RTT median 188 ms.
+v90isdn line 0 recycled and `v90isdn-ppp@0` reattached to the new PTY.
+
+Diva traps:
+- Profile 14 is incoming-only autodetect: `ATD` under `AT&F14` answers
+  NO DIALTONE at once on every controller (3, 4, 7, 8). The outgoing PPP
+  profile is 9 (HDLC/transparent, AT.txt "Supported TTY Profiles"). It
+  defaults to numeric results, so `ATV1E1` follows it.
+- Under `AT&F5` (analogue modem) the call goes out as speech, and the
+  CLEARMODE-only isdn2691 endpoint leaves it unanswered (NO ANSWER).
