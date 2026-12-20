@@ -2781,3 +2781,26 @@ Live from CT 128 (`half_sip_call2.py --harness-dir /root/D-Modem/build/dsp/test`
 2950, `ATX3;AT+MS=V90`, 10 LCP echoes and 10 pings), 2/2 PASS:
 - Agere: 50666 V42bis, CONNECT after 23.2 s.
 - Broadcom: 52000 LAPM/V42bis, CONNECT after 23.3 s.
+
+## Deployed 2b327970 (2026-12-20 13:00)
+
+Fix for an ABBA deadlock between ATH on the PTY thread and the media thread:
+the AT interpreter held `t31_mtx` while `me_hangup()`/`me_dial()` took
+`g_state_mtx`, the reverse of the media thread's order (`di_fax_active()`
+under `g_state_mtx`). The handler now queues those engine calls and makes
+them after releasing `t31_mtx`. v90ras hangs up from the SIP side, not by
+ATH, so it was not known to hit this; the fix is in its AT path all the same.
+Also carries 1a77c316 (pre-MP upstream rate capped at a 3000-baud upstream's
+maximum, which no v90ras caller so far has selected).
+
+Built in `/root/deploy-5640b4d3` (`/root/deploy-2b327970.build.log`, spandsp
+rebuilt), md5 `78fa55df…`, kept as `/opt/v90ras/sip_v90_modem.2b327970`
+(previous, a9350b5b, as `.pre-2b327970`). Installed by `/root/inst-2b327970.sh`
+with `/run/v90ras/busy` empty and no PPP interface up; only `v90ras` was
+restarted (21 registrations). `v90isdn` still runs its older image until it
+restarts.
+
+Live from CT 128 (`half_sip_call2.py --harness-dir /root/D-Modem/build/dsp/test`,
+2950, `ATX3;AT+MS=V90`, 10 LCP echoes and 10 pings), 2/2 PASS:
+- Agere: 50666 V42bis, CONNECT after 23.2 s.
+- Broadcom: 46666 LAPM/V42bis, CONNECT after 23.0 s.
