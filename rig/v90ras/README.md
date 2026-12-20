@@ -2834,3 +2834,26 @@ V.22bis, and V.90/V.92 data entry now counts as "this call carried data"
 commit, fetched there with git: copying from the Mac timed out). Previous
 binary `/opt/v90ras/sip_v90_modem.pre-5e3be35c` (= 736f028b). v90ras and
 v90isdn restarted with no call up.
+
+## TopRouter ISDN stack out of timers (2026-12-21 11:31)
+
+From some time after the 03:30 check, no ISDN call crossed the TopRouter in
+either direction. Diva-originated calls (controllers 3, 4, 7 and 8) ended
+`NO ANSWER`. The Diva's D-channel trace (`divactrl dchannel -c 4 -dmonitor`)
+shows a well-formed SETUP (BC `90 90 a3`, called 2950) that gets no reply
+until T303 expires. Calls from Asterisk to 7920/7950 rang 30 s and were never
+presented. Layer 2 was up on every BRI, and `show isdn history` stayed empty.
+The router log names the cause:
+
+    %ISDN-6-NO_TIMER: No Free Timer Entry, caller 0x30D850FC, timers used 89262
+    %ISDN-1-NOMEMORY: no memory for L3_Init_NLCB: Timer block failure
+
+These ran alongside a stream of `%ISDN-4-ISDN_UNEXPECTED_EVENT ...
+isdnif_proc.c:1504` with tracebacks on BR0/2/0 and BR0/2/1, every few
+minutes. The likely remedy is a reload (`clear interface` is not known to
+return the timers).
+
+Diva controller to TopRouter port, read from the TEI on each D channel:
+ctrl 3 = BRI0/2/0 (TEI 82), ctrl 4 = BRI0/2/1 (TEI 101), ctrl 7 = BRI0/1/1
+(TEI 85), ctrl 8 = BRI0/1/0 (TEI 105). The Diva is the network side on all
+four.

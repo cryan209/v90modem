@@ -38,8 +38,11 @@ clears down instead of falling to V.22bis) are on `v90ras` and `v90isdn`
     Diva-originated call (controllers 3, 4, 7 and 8, speech or data, including
     the ISDN call to 2691 that worked on 20 December) ended `NO ANSWER` within
     4-9 s. The PBX captured no SIP from the TopRouter, so the fault is between
-    the Diva and the Cisco, before anything of ours runs. It needs a look at
-    the Cisco (`debug isdn q931`).
+    the Diva and the Cisco, before anything of ours runs. Cause found the
+    same day: the Cisco's ISDN process had run out of timers
+    (`%ISDN-6-NO_TIMER ... timers used 89262`, `%ISDN-1-NOMEMORY ...
+    L3_Init_NLCB`), so it could set up no ISDN call in either direction (see
+    [rig/v90ras/README.md](../rig/v90ras/README.md)). It needs a router reload.
   - The USB modems, the Courier, the HT802 Apple bench and an MLPPP bundle on
     the new send path.
   - The clear-down path on a live call. It only fires when a call fails, and
