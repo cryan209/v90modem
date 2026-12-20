@@ -1676,3 +1676,36 @@ stalls at most minute boundaries, the stall length varies, and past ~40 ms the
 MP-114's playout toward the RasFinder underruns, the peer's signal breaks, and
 the peer retrains. Not yet shown: the router stall on a call that actually
 dropped.
+
+### A drop caught under capture: OPNsense held the downstream 57 ms (2026-12-20 20:06)
+
+Pair 3 of a capture-until-drop loop (same three capture points plus
+`vmstat -w 1` on OPNsense). 6311 entered V.90 data at 20:01:20 and lost it at
+**20:06:00.709** ("upstream discontinuity resync", peer retrain 26 s later);
+6313 held the whole call. The 6311 call's media was MP-114 port 6010 <->
+PBX 15002 <-> PBX 10930 <-> CT 117 14000.
+
+| 6311, PBX -> MP-114 (toward the RasFinder) | gap at 20:06:00.438 |
+|---|---|
+| leaving the PBX (`eth0`) | none |
+| entering fw (`bridge0`) and leaving toward the MP-114 (`vlan0.70`) | **56.7 ms** (also 24.7 ms at .206 and 36.9 ms at 20:06:01.498) |
+
+The PBX sent on time; the router delivered 57 ms late, 270 ms before our
+receiver saw the peer's signal break. 6313's stream toward the MP-114 had no
+gap of 24 ms or more in that window and its call survived. Both directions
+toward the PBX had only 24-30 ms gaps, and our own receive side saw no gap
+over 30 ms near the drop, so the earlier receive-side bursts were a side
+effect, not the trigger: **what breaks the call is the router delaying the
+downstream toward the MP-114**, which then has nothing to play to the
+RasFinder.
+
+`vmstat` on OPNsense: every minute, in seconds :00-:01, 83-94 thousand page
+faults and CPU falling to 43-57 % idle (every other second ~97 % idle). That is
+process start-up from the every-minute cron (`updaterrd.php`,
+`update_tables.py --quick`); 20:06:00 was one of those bursts. The router is
+not CPU-saturated on average over the second, so forwarding is being held by
+something those jobs do (exec storm, or a pf table/rule lock), not by load
+alone. Which job is not yet separated.
+
+Pair 1 (19:35) also dropped on both lines (6311 +210 s, 6313 +450 s) but its
+captures were lost to a broken drop check in the loop script.
