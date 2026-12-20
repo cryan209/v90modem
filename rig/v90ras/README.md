@@ -2797,8 +2797,8 @@ Built in `/root/deploy-5640b4d3` (`/root/deploy-2b327970.build.log`, spandsp
 rebuilt), md5 `78fa55df…`, kept as `/opt/v90ras/sip_v90_modem.2b327970`
 (previous, a9350b5b, as `.pre-2b327970`). Installed by `/root/inst-2b327970.sh`
 with `/run/v90ras/busy` empty and no PPP interface up; only `v90ras` was
-restarted (21 registrations). `v90isdn` still runs its older image until it
-restarts.
+restarted (21 registrations). `v90isdn` was restarted onto it at 13:13 (both
+lines ready, both pppds reattached).
 
 Live from CT 128 (`half_sip_call2.py --harness-dir /root/D-Modem/build/dsp/test`,
 2950, `ATX3;AT+MS=V90`, 10 LCP echoes and 10 pings), 2/2 PASS:
