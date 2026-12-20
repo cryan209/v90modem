@@ -41,17 +41,14 @@ instead of V.22bis when retrains are spent after V.34/V.90 data) are on
 ## 2. V.90 digital (the server)
 
 - **Upstream at 3429 baud.**
-  - We advertise INFO0d bit 40 = 0, and some analogue modems pick INFO1a
-    upstream code 5 (3429) anyway. The Intel/Conexant serial modem does this
-    ([phase 3/4 audit, row 5](v90_phase3_4_spec_audit.md),
-    [dmodem_interop.md](dmodem_interop.md)).
-  - `v90_selected_upstream_baud_locked()` still maps an unenabled code 5 to
-    3200, so the SpanDSP Phase 3 receiver runs at 3429 while ours run at 3200.
-  - The proposed fix was to treat code 5 as invalid unless 3429 is enabled. It
-    was never committed or tested live.
-  - Separately, the opt-in 3429 upstream (`ME_V90_UPSTREAM_3429`; 24000 ->
-    33600 offline) lost its live A/B on the Agere and stays off.
-  - **To settle:** that modem dialling `v90ras`, with and without the fix.
+  - Some analogue modems pick INFO1a upstream code 5 (3429) even though we
+    advertise INFO0d bit 40 = 0. The Intel/Conexant serial modem does this.
+    Since f2ef2dea (7 October) we treat that INFO1a as invalid unless 3429 is
+    offered ([phase 3/4 audit, row 5](v90_phase3_4_spec_audit.md)).
+  - That fix has not been re-run against this modem, which left ext 8411 on
+    14 November.
+  - The opt-in 3429 upstream (`ME_V90_UPSTREAM_3429`; 24000 -> 33600
+    offline) lost its live A/B on the Agere and stays off.
 - **Diva MLPPP** ([open issues](eicon_mlppp_20261107.md#open-issues)):
   - A retrain whose Tone A reversal we miss never recovers (3/3).
   - A failed retrain has no deadline, so the bundle stalls for 100-140 s.
