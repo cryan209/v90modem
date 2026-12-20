@@ -1758,3 +1758,21 @@ restarted Phase 2. So the peer had lost the link at the same moment, which
 points to an event on the analogue side (MP-114 FXS port 1 / RasFinder line 1)
 rather than on the IP path. One such event in about 40 minutes of data on that
 line; 6313 had none.
+
+### Fix: frames leave on the media clock, not when the bridge pass ends (2026-12-21)
+
+`sip_modem.c` now sends from a TX sender thread. Each frame is due
+`ME_TX_LEAD_FRAMES` (default 2) ticks after the scheduled instant of the tick
+that made it, so a bridge pass can run up to 40 ms before a packet leaves
+late. That costs 20 ms of extra latency, constant from the first packet. Before,
+the bridge thread sent, and the gap equalled the pass (32.1 ms pass -> 32.3 ms
+gap, 38.4 -> 38.7). A late send is now logged as `TX send late`.
+
+Live on the RasFinder, three pairs of 150 s calls (rf-20261221a-txs-*):
+- 4 of 4 calls that reached the modem connected (49333/50666, `login:`) and
+  held 150 s with 0 resyncs.
+- Largest TX gap on any call: 23.3 ms. That includes a call with a 31.6 ms
+  bridge pass, where the largest gap was 23.1 ms.
+- Not counted: r2-6313 (the RasFinder refused a redial 23 s after the last
+  call) and r3-6311 (the MP-114 port returned BUSY 9 s after the last call;
+  Asterisk sent it to voicemail).

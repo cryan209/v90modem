@@ -202,47 +202,162 @@ static void clamp_linear_payload_samples(unsigned *count, unsigned max)
  * that much after its tick.  When the work fell away at the start of V.90
  * TRN1d our packets arrived ~15 ms earlier than before, and the Cisco
  * (TopRouter, fixed 40 ms playout) deleted a sample 0.31 s into TRN1d: the
- * Diva lost Sd's frame alignment (V.90 8.4.4) and never took Jd.  So the
- * frame made in one tick is sent at the start of the next, before any work:
- * a constant 20 ms of transmit latency, and send instants that only move
- * with the media clock. */
+ * Diva lost Sd's frame alignment (V.90 8.4.4) and never took Jd.  So frames
+ * leave at fixed instants on the media clock's own schedule, never when the
+ * work that made them happens to end.
+ *
+ * Those instants are kept by a sender thread of their own, not by the
+ * bridge thread.  When the bridge thread sent, a pass that ran long held up
+ * the send as well: at V.90 B1 the T/3 template search takes 20-38 ms of
+ * receive work inside one pass, and on the RasFinder (2026-12-20,
+ * rf-20261220j-v70-p3-6311) a 38.4 ms pass left a 38.7 ms hole in our RTP.
+ * The MP-114 concealed it, and the analogue modem -- whose transmitter is
+ * timed from the downstream it receives -- put a timing step into the
+ * upstream 1.0 s later; the call retrained and fell back.  Each frame is
+ * now due ME_TX_LEAD_FRAMES (default 2) ticks after the tick that made it,
+ * so a pass may run that many frame periods long before a packet leaves
+ * late.  The extra 20 ms over the old one-tick deferral is a constant
+ * latency from the first packet, which round-trip measurements absorb; what
+ * a gateway cannot absorb is send instants that move (above). */
+#define TX_QUEUE_LEN 8
+typedef struct {
+    pjmedia_port *dst;                 /* stream the frame goes to */
+    int64_t due_ns;                    /* CLOCK_MONOTONIC send instant */
+    uint8_t buf[2048];                 /* pjmedia_frame_ext */
+} tx_queued_t;
 static pthread_mutex_t g_tx_defer_lock = PTHREAD_MUTEX_INITIALIZER;
-static pjmedia_port *g_tx_defer_dst;       /* stream the deferred frame goes to */
-static int g_tx_defer_have;
+static pthread_cond_t g_tx_defer_cond = PTHREAD_COND_INITIALIZER;
+static tx_queued_t g_tx_queue[TX_QUEUE_LEN];
+static int g_tx_q_head, g_tx_q_count;
 /* Set from the moment a call's stream starts to come down until the next
  * stream exists: no frame is held back for a stream that is going away, so
  * none goes out after the BYE.  The memory side of the same teardown is the
  * wrapper's reference on the stream (modem_passthrough_port_create). */
 static int g_tx_defer_blocked;
-static uint8_t g_tx_defer_buf[2048];
+static int64_t g_tx_due_ns;            /* due instant for the frame this tick makes */
+static volatile int g_tx_sender_run;
+static pthread_t g_tx_sender_thread;
 static int tx_defer_enabled(void);
+static int64_t mclock_now_ns(void);
 
-static void tx_defer_flush(void)
+/* Caller holds g_tx_defer_lock.  Sending under the lock is what lets
+ * tx_defer_forget() promise the stream is no longer referenced. */
+static void tx_queue_send_head_locked(void)
 {
+    tx_queued_t *q = &g_tx_queue[g_tx_q_head];
+
+    if (q->dst)
+        pjmedia_port_put_frame(q->dst, (pjmedia_frame *) q->buf);
+    g_tx_q_head = (g_tx_q_head + 1) % TX_QUEUE_LEN;
+    g_tx_q_count--;
+}
+
+static void tx_defer_push(pjmedia_port *dst, const uint8_t *frame_buf, size_t len)
+{
+    tx_queued_t *q;
+
     pthread_mutex_lock(&g_tx_defer_lock);
-    if (g_tx_defer_have && g_tx_defer_dst)
-        pjmedia_port_put_frame(g_tx_defer_dst, (pjmedia_frame *) g_tx_defer_buf);
-    g_tx_defer_have = 0;
+    if (g_tx_defer_blocked) {
+        pthread_mutex_unlock(&g_tx_defer_lock);
+        return;
+    }
+    /* Never stall the bridge: if the sender has fallen this far behind,
+       the oldest frame is overdue anyway. */
+    if (g_tx_q_count == TX_QUEUE_LEN)
+        tx_queue_send_head_locked();
+    q = &g_tx_queue[(g_tx_q_head + g_tx_q_count) % TX_QUEUE_LEN];
+    q->dst = dst;
+    q->due_ns = g_tx_due_ns;
+    memcpy(q->buf, frame_buf, len < sizeof(q->buf) ? len : sizeof(q->buf));
+    g_tx_q_count++;
+    pthread_cond_signal(&g_tx_defer_cond);
     pthread_mutex_unlock(&g_tx_defer_lock);
+}
+
+static void *tx_sender_main(void *arg)
+{
+    pj_thread_desc desc;
+    pj_thread_t *self = NULL;
+    int64_t late_logged_ns = 0;
+
+    (void) arg;
+    pj_bzero(desc, sizeof(desc));
+    pj_thread_register("txsend", desc, &self);
+    if (self)
+        pj_thread_set_prio(self, pj_thread_get_prio_max(self));
+    pthread_mutex_lock(&g_tx_defer_lock);
+    while (g_tx_sender_run) {
+        int64_t now, due;
+
+        if (g_tx_q_count == 0) {
+            pthread_cond_wait(&g_tx_defer_cond, &g_tx_defer_lock);
+            continue;
+        }
+        due = g_tx_queue[g_tx_q_head].due_ns;
+        now = mclock_now_ns();
+        if (now < due) {
+            int64_t wait = due - now;
+            struct timespec req = { (time_t) (wait / 1000000000LL), (long) (wait % 1000000000LL) };
+
+            /* Not a timed cond wait: CLOCK_MONOTONIC condvars are not
+               portable to the Mac build, and a frame queued meanwhile is
+               due later than this one. */
+            pthread_mutex_unlock(&g_tx_defer_lock);
+            nanosleep(&req, NULL);
+            pthread_mutex_lock(&g_tx_defer_lock);
+            continue;
+        }
+        if (now - due > 5000000LL && now - late_logged_ns > 1000000000LL) {
+            late_logged_ns = now;
+            PJ_LOG(3, ("sip_modem", "TX send late: %.1f ms after its due instant (%d queued)",
+                       (now - due) / 1e6, g_tx_q_count));
+        }
+        tx_queue_send_head_locked();
+    }
+    pthread_mutex_unlock(&g_tx_defer_lock);
+    return NULL;
+}
+
+static void tx_sender_start(void)
+{
+    if (g_tx_sender_run)
+        return;
+    g_tx_sender_run = 1;
+    if (pthread_create(&g_tx_sender_thread, NULL, tx_sender_main, NULL) != 0) {
+        g_tx_sender_run = 0;
+        PJ_LOG(1, ("sip_modem", "TX: cannot start the sender thread"));
+    }
+}
+
+static void tx_sender_stop(void)
+{
+    if (!g_tx_sender_run)
+        return;
+    pthread_mutex_lock(&g_tx_defer_lock);
+    g_tx_sender_run = 0;
+    g_tx_q_count = 0;
+    pthread_cond_signal(&g_tx_defer_cond);
+    pthread_mutex_unlock(&g_tx_defer_lock);
+    pthread_join(g_tx_sender_thread, NULL);
 }
 
 static void tx_defer_block(int on)
 {
     pthread_mutex_lock(&g_tx_defer_lock);
     g_tx_defer_blocked = on;
-    if (on) {
-        g_tx_defer_dst = NULL;
-        g_tx_defer_have = 0;
-    }
+    if (on)
+        g_tx_q_count = 0;
     pthread_mutex_unlock(&g_tx_defer_lock);
 }
 
 static void tx_defer_forget(pjmedia_port *dst)
 {
     pthread_mutex_lock(&g_tx_defer_lock);
-    if (!dst || g_tx_defer_dst == dst) {
-        g_tx_defer_dst = NULL;
-        g_tx_defer_have = 0;
+    for (int i = 0; i < g_tx_q_count; i++) {
+        tx_queued_t *q = &g_tx_queue[(g_tx_q_head + i) % TX_QUEUE_LEN];
+
+        if (!dst || q->dst == dst)
+            q->dst = NULL;
     }
     pthread_mutex_unlock(&g_tx_defer_lock);
 }
@@ -288,13 +403,7 @@ static pj_status_t modem_passthrough_put_frame(pjmedia_port *this_port,
                                       (pj_uint16_t) port->payload_samples_per_frame);
 
     if (tx_defer_enabled()) {
-        pthread_mutex_lock(&g_tx_defer_lock);
-        if (!g_tx_defer_blocked) {
-            memcpy(g_tx_defer_buf, port->tx_ext_buf, sizeof(g_tx_defer_buf));
-            g_tx_defer_dst = port->downstream_port;
-            g_tx_defer_have = 1;
-        }
-        pthread_mutex_unlock(&g_tx_defer_lock);
+        tx_defer_push(port->downstream_port, port->tx_ext_buf, sizeof(port->tx_ext_buf));
         return PJ_SUCCESS;
     }
     return pjmedia_port_put_frame(port->downstream_port, (pjmedia_frame *) tx_ext);
@@ -490,7 +599,7 @@ static pj_status_t modem_passthrough_port_create(const pjmedia_port *source_port
      * runs the queued removal (conference.c handle_op_queue), so our
      * on_destroy -- and its tx_defer_forget -- comes a tick after
      * pjsua_aud_stop_stream has already destroyed the stream.  Without this
-     * reference tx_defer_flush() sent the held frame into the freed stream
+     * reference the deferred send put the held frame into the freed stream
      * (SIGSEGV in pjmedia_port_put_frame, issue #3). */
     if (source_port->grp_lock
         && pjmedia_port_add_ref((pjmedia_port *) source_port) == PJ_SUCCESS)
@@ -524,10 +633,11 @@ static pthread_t g_mclock_thread;
 static volatile int g_mclock_run;
 static pjmedia_port *g_mclock_conf;
 static int g_tx_defer = 1;   /* ME_TX_DEFER=0 sends at the end of the bridge pass */
+static int g_tx_lead_frames = 2; /* ME_TX_LEAD_FRAMES: ticks from making a frame to sending it */
 
 static int tx_defer_enabled(void)
 {
-    return g_loop_timing && g_mclock_run && g_tx_defer;
+    return g_loop_timing && g_mclock_run && g_tx_defer && g_tx_sender_run;
 }
 static int64_t g_mclock_last_log_ns;
 
@@ -700,9 +810,11 @@ static void *mclock_main(void *arg)
         if (store)
             mclock_seed_store(store_caller, store_ppm);
 
-        /* The frame the previous tick made goes out now, before this
-           tick's work (see g_tx_defer_lock). */
-        tx_defer_flush();
+        /* The frame this tick makes is due g_tx_lead_frames periods after
+           the tick's scheduled instant, on the sender thread (see
+           g_tx_defer_lock).  Scheduled, not actual: a late tick does not
+           move the send. */
+        g_tx_due_ns = (int64_t) (next + g_tx_lead_frames * period);
 
         /* What pjmedia_master_port's clock_callback does with a null port:
            silence into port 0, then pull port 0 -- which runs the bridge,
@@ -748,9 +860,16 @@ static pj_status_t mclock_install(void)
 
     if (v && *v)
         g_loop_timing = atoi(v) != 0;
+    /* 0 sends each frame at the end of the bridge pass that made it; default 1 sends it from the TX sender thread at a fixed media-clock instant */
     v = getenv("ME_TX_DEFER");
     if (v && *v)
         g_tx_defer = atoi(v) != 0;
+    /* ticks from the tick that makes a frame to its send instant (1-6, default 2); a bridge pass may run that many 20 ms periods before a packet leaves late */
+    v = getenv("ME_TX_LEAD_FRAMES");
+    if (v && *v) {
+        int n = atoi(v);
+        g_tx_lead_frames = n < 1 ? 1 : n > TX_QUEUE_LEN - 2 ? TX_QUEUE_LEN - 2 : n;
+    }
     if (!g_loop_timing) {
         PJ_LOG(3, ("sip_modem", "TX timing: host clock (null sound device)"));
         return pjsua_set_null_snd_dev();
@@ -768,6 +887,11 @@ static void mclock_start(void)
 {
     if (!g_loop_timing || g_mclock_run)
         return;
+    if (g_tx_defer) {
+        tx_sender_start();
+        PJ_LOG(3, ("sip_modem", "TX: frames leave %d ticks after the tick that makes them",
+                   g_tx_lead_frames));
+    }
     g_mclock_run = 1;
     if (pthread_create(&g_mclock_thread, NULL, mclock_main, NULL) != 0) {
         g_mclock_run = 0;
@@ -782,6 +906,7 @@ static void mclock_stop(void)
         return;
     g_mclock_run = 0;
     pthread_join(g_mclock_thread, NULL);
+    tx_sender_stop();
 }
 
 /* ------------------------------------------------------------------ */
