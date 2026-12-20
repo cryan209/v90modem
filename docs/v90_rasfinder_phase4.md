@@ -1709,3 +1709,24 @@ alone. Which job is not yet separated.
 
 Pair 1 (19:35) also dropped on both lines (6311 +210 s, 6313 +450 s) but its
 captures were lost to a broken drop check in the loop script.
+
+### Fix: MP-114 RTP moved off the router (VLAN 70 on the PBX, 2026-12-20 21:12)
+
+The PBX (CT 105 on tinyprox) got a VLAN 70 interface, 10.69.70.12, with the
+route to 10.69.70.0/24 sourced from 192.168.88.122 so registered devices are
+unaffected, and endpoints 6311-6314 got `media_address=10.69.70.12` +
+`bind_rtp_to_media_address=yes`. On a check call, 0 MP-114 RTP packets
+crossed OPNsense (vlan0.70) and ~2950 each way went over the PBX's `eth1`.
+
+Three pairs of 11-minute calls afterwards (21:14-21:48):
+
+| | Pair 1 | Pair 2 | Pair 3 |
+|---|---|---|---|
+| 6313 | 630 s V.90 hold | 630 s V.90 hold | 630 s V.90 hold |
+| 6311 | peer hung up 1.4 s after answer (70 s after the previous call to that line) | 576 s in V.90, lost at 21:36:04.89 | lost 2.5 s after B1 (21:38:08), B1 deadline retrain, fallback |
+
+**No drop on a minute boundary** (before the change, 5 of 8 comparable calls
+dropped and every drop began within 1 s after a whole minute), and neither 6311
+loss had an RX arrival gap over 30 ms. 6311's two losses have a different
+signature and are open: one ~10 min into data at a random second, one in the
+first seconds of data. 6311 pair 1 is the known RasFinder close-redial refusal.
