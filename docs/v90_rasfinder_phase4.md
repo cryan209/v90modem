@@ -1776,3 +1776,20 @@ Live on the RasFinder, three pairs of 150 s calls (rf-20261221a-txs-*):
 - Not counted: r2-6313 (the RasFinder refused a redial 23 s after the last
   call) and r3-6311 (the MP-114 port returned BUSY 9 s after the last call;
   Asterisk sent it to voicemail).
+
+### Fix: no V.22bis fallback once a call has carried V.34/V.90 data (2026-12-21)
+
+The false `CONNECT 1200` came from the end of the retrain budget. Once the three
+§9.5/§11.5 retrains after a data-mode loss had failed, the engine fell back to
+V.22bis, as it does when start-up training fails. The RasFinder was still
+sending V.34 Phase 2 signals. SpanDSP's V.22bis receiver reported
+TRAINING_SUCCEEDED on them 1.6 s later (rf-20261220e-nopoll-6311, +282.9 ->
++284.5 s), we reported `CONNECT 1200`, no V.42 or MNP peer answered, and
+buffered V.14 passed the decoded retrain patterns (0x55 runs, repeating
+`30 18 0c 06 03`) to the DTE. The carrier then flapped every 1-5 s. 5 of 27
+calls did this.
+
+Mid-call, the peer is a V.34 modem: V.22bis is chosen in Phase 1 (V.8), not
+reached from a failed retrain. Since this fix, a call that has reached V.34
+or V.90 data clears down when its retrains are spent, and the DTE sees
+`NO CARRIER`. Fallback when start-up training fails is unchanged.
