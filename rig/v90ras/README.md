@@ -2804,3 +2804,22 @@ Live from CT 128 (`half_sip_call2.py --harness-dir /root/D-Modem/build/dsp/test`
 2950, `ATX3;AT+MS=V90`, 10 LCP echoes and 10 pings), 2/2 PASS:
 - Agere: 50666 V42bis, CONNECT after 23.2 s.
 - Broadcom: 46666 LAPM/V42bis, CONNECT after 23.0 s.
+
+## Deployed d29e3143 and 736f028b (2026-12-21 01:17 and 03:20)
+
+d29e3143 sends each TX frame from a sender thread two media ticks after the tick
+that made it (`ME_TX_LEAD_FRAMES`, default 2): 20 ms more constant latency, and
+a bridge pass of up to 40 ms no longer delays a packet
+(docs/v90_rasfinder_phase4.md). 736f028b clears down instead of falling back
+to V.22bis when retrains fail after V.34/V.90 data. Built on CT 117 in
+`/root/deploy-736f028b` (2b327970 tree plus the two committed files); previous
+binaries `/opt/v90ras/sip_v90_modem.2b327970` and `.d29e3143`. v90ras restarted
+with no call up; v90isdn restarted at 03:20 while idle.
+
+TopRouter check of the new TX timing (03:30, our V.90 analogue role dialling
+the Diva cards from CT 117, A-law, `ME_JB_MS=40`, `eicon_ppp_direct.py --mode
+v90 --role analogue --pings 60`): 7920 and 7930 each V.90 56000/31200 at
++15.7 s, no retrain, PPP up, 60/60 pings. Largest TX inter-packet gap 21.2 ms
+(7920) and 20.8 ms (7930), no `TX send late`. Same rates as the 2026-11-17
+runs on the old send path. Not tested: the cards dialling v90ras (the Diva
+caller on eicon420).
