@@ -2857,3 +2857,17 @@ Diva controller to TopRouter port, read from the TEI on each D channel:
 ctrl 3 = BRI0/2/0 (TEI 82), ctrl 4 = BRI0/2/1 (TEI 101), ctrl 7 = BRI0/1/1
 (TEI 85), ctrl 8 = BRI0/1/0 (TEI 105). The Diva is the network side on all
 four.
+
+Fix: `write memory` then `reload` (13:42). The router was back on telnet
+about 3 minutes later. Diva V90A calling 2950 (v90ras on 5e3be35c, 150 s PPP
+ping hold):
+
+| Ctrl (BRI) | Result | Pings | Notes |
+|---|---|---|---|
+| 4 (0/2/1) | V.90 52000/31200, PPP up | 129/146, max RTT 9.7 s | upstream discontinuity 9 s into data; the Diva retrained, then fell to V.34 31200 and retrained 3 more times |
+| 7 (0/1/1) | V.90 56000/31200 | **145/145**, max RTT 0.36 s | no retrain |
+| 4 (0/2/1) | V.90 56000/31200 | 137/146, max RTT 9.1 s | no retrain; our upstream had 0 slips in 1074 reports, so the losses were on the Diva's receive side |
+
+This is the first Diva-into-v90ras run on the d29e3143 send path. Controller
+7 is clean. Controller 4 behaves like controller 3's known clock trouble (see
+"Diva 4BRI controller clocking"), not like a fault in our TX timing.

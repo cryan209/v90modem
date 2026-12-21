@@ -42,7 +42,9 @@ clears down instead of falling to V.22bis) are on `v90ras` and `v90isdn`
     same day: the Cisco's ISDN process had run out of timers
     (`%ISDN-6-NO_TIMER ... timers used 89262`, `%ISDN-1-NOMEMORY ...
     L3_Init_NLCB`), so it could set up no ISDN call in either direction (see
-    [rig/v90ras/README.md](../rig/v90ras/README.md)). It needs a router reload.
+    [rig/v90ras/README.md](../rig/v90ras/README.md)). After a reload (13:42), the Diva dialled `v90ras`
+    again: controller 7 V.90 56000/31200, 145/145 pings, no retrain;
+    controller 4 lost pings on its own receive side, as controller 3 does.
   - The USB modems, the Courier, the HT802 Apple bench and an MLPPP bundle on
     the new send path.
   - The clear-down path on a live call. It only fires when a call fails, and
