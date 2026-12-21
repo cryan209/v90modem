@@ -3007,3 +3007,38 @@ established (BRI0/0/0 and BRI0/0/1 are both network side, L1 active, L2 not
 activated). The likely fixes are to sync card 1331 to a clean reference, or
 to take sync off and accept the free-run drift measured in November. Either
 is a live change on eicon420; measure slips before and after.
+
+### Where controller 1 is cabled: to controller 5, not the Cisco (22:52-23:19)
+
+- Since the 13:42 reload, the Cisco's BRI0/0/0 and BRI0/0/1 (network side,
+  LT-S, L1 state G3) have received **0 packets** ("Last input never"). The
+  ISDN lines 7900/7910 that eicon420's PPP services name for ttyds1-4 are not
+  where controller 1 is cabled.
+- Timestamped D-channel monitors on controllers 1 and 5 together: controller
+  1 (TE, TEI 0) sends SABME (`00 01 7F`) once a second at about .265.
+  Controller 5 (NT on card 12196) sends SABME (`02 01 7F`, TEI 0) once a
+  second at about .261. Each skips the seconds the other fills. Controller 1
+  also logs the occasional NT-side SABME or UA on TEI 0, `MDL-ERROR(G)`
+  (SABME retries exhausted) and `MDL-ERROR(L)`. Controllers 2 and 6 carry no
+  traffic.
+- Both ports accumulate D-channel receive errors (controller 1 +57 and
+  controller 5 +28 in 5.3 min), and layer 2 never establishes.
+
+So controllers 1 and 5 form a back-to-back link between the two Diva cards.
+Card 1331 syncs to that link, which carries card 12196's clock. The Cisco
+also clocks from card 12196 (`show network-clocks`: primary BRI0/1/0 =
+controller 8, GOOD), so the reference is the right one. But the link carrying
+it is marginal: frames arrive corrupt often enough that layer 2 never comes
+up. That fits card 1331 making whole-second corrections and disturbing
+BRI0/2/x.
+
+Remedy candidates, each a physical or live change:
+1. Fix the controller 1 - controller 5 cable. Check for crossed pairs and
+   100-ohm termination at each end, then confirm that layer 2 comes up and
+   the rx error counters stop climbing. Then re-check the Cisco's BRI0/2
+   carrier transitions and `show isdn memory`.
+2. Take card 1331 out of sync mode (`L1SyncOpMode` 0) and accept the
+   November free-run drift (about 34 ppm on controllers 3 and 4).
+3. Give card 1331 a TE port facing a Cisco NT port. The Cisco's BRI0/0/x are
+   network side and idle, so this needs re-cabling, not a router config
+   change.
