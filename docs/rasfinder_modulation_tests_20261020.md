@@ -1,5 +1,7 @@
 # RasFinder modulation checks, 20 October 2026
 
+**Superseded for current builds by the [22 December re-run](#re-run-on-5e3be35c-21-22-december-2026-8-of-8): V.34, V.32bis, V.32 9600 and V.22bis 8/8 with LAPM, 300 s holds.**
+
 Twelve bounded outbound calls test the current working tree on extensions
 6311/6312/6313. V.34 reaches LAPM and the readable MULTITECH login banner
 on all three lines at `CONNECT 24000`. V.90 remains inconsistent: one
@@ -15,6 +17,39 @@ V.90 offers do not demonstrate a higher success rate or establish a
 regression. Direct V.34's three 24,000 login results are encouraging
 relative to the earlier 16,800 fallback observations, but differ in host,
 date and call path.
+
+## Re-run on 5e3be35c, 21-22 December 2026: 8 of 8
+
+Eight 300 s outbound calls from vmhost CT 117 with the deployed `v90ras`
+binary (`/root/deploy-5e3be35c`, so the `d29e3143` TX send thread is in),
+`tools/soak/rasfinder_call.sh`, accounts 2900/2902, PCMU, two lines at a
+time with 90 s between rounds (`rf-20261221m-r{1..4}-631{1,3}-*`). 6312
+was left out; it has not answered since 20 December.
+
+| Offer | 6311 | 6313 |
+| --- | --- | --- |
+| V.34 (`ME_MODE=v34`) | DATA 33600 at +17.3 s, then 31200 | DATA 33600 at +16.8 s, then 31200 |
+| V.32bis (`ME_MODE=v32bis`) | 14400 at +13.0 s | 14400 at +12.9 s |
+| V.32 9600 (`ME_MODE=v32 ME_V32BIS_MAX_BPS=9600`) | 9600 at +12.9 s | 9600 at +13.0 s |
+| V.22bis (`ME_MODE=v22`) | 2400 at +8.0 s | 2400 at +8.0 s |
+
+- Every call reached V.42 LAPM and delivered the `MULTITECH ... login:`
+  banner, then stayed in DATA until the harness hung up at +298 s:
+  no retrain, no resync, no `NO CARRIER` before the hangup.
+- V.34 opens at 33600 now (24000 on 20 October). B1 measures 34.6 dB, so we
+  ask for 31200 by §11.6 at +18 s. The peer opens one §11.6 of its own at
+  about +41 s, we answer for 31200 at 35.8 dB, and it opens no more in the
+  remaining 255 s. On 3 October it opened one every ~22 s. Data-mode SNR
+  held 34.7-36.2 dB to the end.
+- Largest TX inter-packet gap 20.6-23.4 ms; largest RX gap 29.5-32.4 ms.
+  No `TX send late`.
+- Only the banner crossed the link (86-87 PTY bytes). This shows the link
+  holds for about 280 s of idle LAPM in each modulation, not error-free
+  payload or throughput: that needs a login, which the maintainer does.
+
+So the 20 October open rows are closed on this binary: V.32bis now trains
+on every line (fixes in [v32bis_compliance_plan.md](v32bis_compliance_plan.md)),
+V.32 9600 held 2/2, and V.22bis LAPM 2/2.
 
 ## Method and provenance
 

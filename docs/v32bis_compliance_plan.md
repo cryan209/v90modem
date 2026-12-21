@@ -88,7 +88,7 @@ V.14: a readable login prefix is followed by corrupt bytes, no LAPM is
 established, and the call disconnects at +21.636 s. Its fit removes only
 10 dB of echo, versus 29.1 dB on the successful 9600/6312 call; the repeat's
 other fits are also weaker (12.0/12.2 dB), so that correlation alone does
-not establish the cause. V.32 9600 reliability and longer 14400 sessions are still open. Do not count
+not establish the cause. (Closed 22 December on 5e3be35c: 14400 2/2 and 9600 2/2 held 300 s calls with LAPM; see [the re-run](rasfinder_modulation_tests_20261020.md#re-run-on-5e3be35c-21-22-december-2026-8-of-8).) Do not count
 its bare CONNECT or login prefix as an error-controlled pass.
 
 The original failed-call replays are valid only until the corrected
