@@ -216,6 +216,16 @@ line rate), no retrain in 1,351 s.
   and live against the 7930 a2c went from 26400 to 31200 on 7/7 calls; see
   `docs/v34_data_mode_rates.md`, "3200 baud on the dense path".
 
+## Re-run on 5e3be35c, 21 December 2026
+
+Two V.90 members (7920 on controller 8, 7930 on controller 7; our analogue
+role, A-law, `ME_JB_MS=40`) in one bundle, after the TopRouter reload
+(`/root/mlrun/70-5e3-2xv90`, disposable): 4 MiB download, exact,
+**96.0 kbit/s**; 4 MiB upload, exact, **55.0 kbit/s**; then a 120 s hold.
+Both links stayed up about 1,140 s with no retrain on either. This is the
+first bundle on d29e3143's send thread. No retrain occurred, so open issues 1-3
+are neither reproduced nor re-tested by it.
+
 ## Open issues
 
 1. **One early retrain with loop timing** (run 31, 7930, 54 s into data).

@@ -45,8 +45,8 @@ clears down instead of falling to V.22bis) are on `v90ras` and `v90isdn`
     [rig/v90ras/README.md](../rig/v90ras/README.md)). After a reload (13:42), the Diva dialled `v90ras`
     again: controller 7 V.90 56000/31200, 145/145 pings, no retrain;
     controller 4 lost pings on its own receive side, as controller 3 does.
-  - The USB modems, the Courier, the HT802 Apple bench and an MLPPP bundle on
-    the new send path.
+  - The USB modems, the Courier and the HT802 Apple bench on the new send
+    path. (A 2 x V.90 Diva MLPPP bundle passed on it on 21 December.)
   - The clear-down path on a live call. It only fires when a call fails, and
     no live call has failed that way since the fix.
 
@@ -66,7 +66,9 @@ clears down instead of falling to V.22bis) are on `v90ras` and `v90isdn`
   - A failed retrain has no deadline, so the bundle stalls for 100-140 s.
   - `36a574cd` (V.90 9.2.2.2.2 Tone A re-reversal, 24 November) may cover the
     first. Since `5e3be35c` the second clears down when the training window
-    runs out. The bundle has not been re-run since 7 November.
+    runs out. A 2 x V.90 bundle re-run on 21 December was exact both ways
+    (96.0 / 55.0 kbit/s) with no retrain, so neither issue has been seen
+    again.
 - **Diva 4BRI controller 3** still slips ±1 on 1 s marks, so V.90 soaks on
   that controller fail. Controllers 7 and 8 are clean.
 - **Deployed but never verified live on hardware:**
