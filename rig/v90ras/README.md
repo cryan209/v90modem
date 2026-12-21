@@ -2963,3 +2963,47 @@ A config oddity to check before changing the clock setup:
 BRI0/2/0 in LT-T (TE) mode and the D channel shows controller 3 acting as the
 network side. Either the loaded config differs from the file or the index
 mapping is not what the November note assumed.
+
+### Diva card 1331 as it is actually running (21 December, read-only)
+
+Read with `divactrl mantool -c N -b -u -r"Config\NT"` and
+`-r"Config\Layer1"`. The card-level sync variables appear only on the first
+controller of each card.
+
+| | Live | `divas_cfg.rc` (2026-11-18 13:08) |
+|---|---|---|
+| Controller 3 role | **NT** | `CCardNT[3]="0"` (TE) |
+| Controller 4 role | NT | NT |
+| Controllers 1 and 2 role | TE | TE |
+| Card 1331 `L1SyncOpMode` | **1** (sync) | 1 |
+| Card 1331 `L1SyncPortNo` | **0 (controller 1)** | `CCard_SYNC_PORT[1]="2"` (controller 3) |
+| Card 12196 (controllers 5-8) | all NT, `L1SyncOpMode` 0, port 3 | |
+
+The running configuration matches neither the file nor the 10:55 backup
+(`.bak-ctrl3-te-20261118-105501`: controller 3 NT, sync off). It was probably
+written live on 18 November. eicon420 has been up since 2026-11-08 12:32, so
+**a driver reload or reboot would change the card's clocking** to whatever
+the file says.
+
+Card 1331 therefore takes its clock from controller 1, a TE port whose
+layer 1 is up but whose layer 2 never comes up. Its D channel is the noisiest
+on the card. The Diva's cumulative D-channel counters (`librenms-diva-collect`)
+read:
+
+| Controller | L1 / L2 | rx errors / tx errors | Change in 5.3 min |
+|---|---|---|---|
+| 1 (sync source) | up / down | 32351 / 4749 | **+57 / +3** |
+| 3 | up / up | 4265 / 0 | 0 |
+| 4 | up / up | 4015 / 0 | 0 |
+| 5 | up / up | 48634 / 0 | +28 |
+| 7 | up / up | 72 / 0 | 0 |
+| 8 | up / up | 76 / 0 | 0 |
+
+So the card slaves its NT ports (3 and 4, towards BRI0/2/x) to a reference
+port that is itself taking about 11 D-channel errors a minute. A
+once-a-second correction against a poor reference fits the whole-second
+B-channel bursts above. Which Cisco port controller 1 lands on is not yet
+established (BRI0/0/0 and BRI0/0/1 are both network side, L1 active, L2 not
+activated). The likely fixes are to sync card 1331 to a clean reference, or
+to take sync off and accept the free-run drift measured in November. Either
+is a live change on eicon420; measure slips before and after.
