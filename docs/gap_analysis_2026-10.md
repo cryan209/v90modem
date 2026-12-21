@@ -45,6 +45,11 @@ clears down instead of falling to V.22bis) are on `v90ras` and `v90isdn`
     [rig/v90ras/README.md](../rig/v90ras/README.md)). After a reload (13:42), the Diva dialled `v90ras`
     again: controller 7 V.90 56000/31200, 145/145 pings, no retrain;
     controller 4 lost pings on its own receive side, as controller 3 does.
+    The timers leak because of layer-1 flaps on the Cisco's slot-0/2 BRI
+    card (BRI0/2/x, controllers 3 and 4): about 105 flaps an hour, each
+    leaking one NLCB and about 22 LIF timers, so the pool empties about
+    37 h after a reload. Next, swap the 0/1 and 0/2 cables to separate the
+    card from the cabling.
   - The USB modems, the Courier and the HT802 Apple bench on the new send
     path. (A 2 x V.90 Diva MLPPP bundle passed on it on 21 December.)
   - The clear-down path on a live call. It only fires when a call fails, and

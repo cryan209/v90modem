@@ -2871,3 +2871,54 @@ ping hold):
 This is the first Diva-into-v90ras run on the d29e3143 send path. Controller
 7 is clean. Controller 4 behaves like controller 3's known clock trouble (see
 "Diva 4BRI controller clocking"), not like a fault in our TX timing.
+
+## Why the TopRouter runs out of ISDN timers (2026-12-21 17:50-18:10)
+
+The leak comes from layer 1 on the Cisco's **slot 0/2 BRI card**
+(VIC2-2BRI-NT/TE, VID V02, SN FOC11476KY3). Each time that card loses layer 1
+on BRI0/2/0 or BRI0/2/1, the Cisco re-establishes layer 2 and leaks one NLCB
+and about 22 LIF timers. Two samples, 19.4 minutes apart:
+
+| | 17:50:11 | 18:09:36 | delta |
+|---|---|---|---|
+| BRI0/2/0 carrier transitions | 170 | 186 | +16 |
+| BRI0/2/1 carrier transitions | 186 | 204 | +18 |
+| NLCBs in use (no calls up) | 374 | 408 | **+34** |
+| LIF timers in use (limit 90210) | 8240 | 8988 | +748 |
+| BRI0/1/0, BRI0/1/1 carrier transitions | - | 1, 1 | |
+
+The NLCB delta matches the transition delta exactly. BRI0/2/x also carry
+CRC and abort errors (26/25 and 33/31 since boot). BRI0/1/x have 0 input
+errors and 1 transition each since boot, although slot 0/1 holds the same
+card model at the same VID. At about 105 transitions an hour the LIF pool
+empties about 37 h after a reload, which is consistent with the
+`timers used 89262` seen in the morning.
+
+What the Diva sees on controllers 3 and 4 (`divactrl dchannel -dmonitor`,
+timestamped):
+
+- The Diva polls RR every 10.000 s, and the Cisco answers every poll. There
+  are no retransmissions, no REJ/FRMR, and no missed responses before a
+  reset.
+- Every 40-100 s the Cisco sends SABME (C/R=0, so from the user side) on a
+  link that is already in multiple-frame-established state. The Diva answers
+  UA and logs `MDL-ERROR(F)`, peer-initiated re-establishment (Q.921 5.7.1 and
+  Appendix II). Controller 3 also logs `SIG-EVENT FFFE`. Both ports often
+  reset in the same millisecond, for example at 17:03:58.588 and 17:58:07.405.
+- The Diva's own layer-1/layer-2 state monitor (`divactrl dchannel -monitor`)
+  recorded no state change in 4 minutes while the resets kept coming.
+- Controllers 7 and 8 (BRI0/1/x) had no SABME in the same capture.
+
+Before the reload each re-establishment surfaced as
+`ISDN_UNEXPECTED_EVENT ... isdnif_proc.c:1504`. After the reload none are
+logged, but the leak continues. Nothing on eicon420 (diva-sip-gateway,
+isdn-7950, the polling jobs) and no Asterisk call lines up with the resets.
+
+The cause therefore sits in the Cisco's slot-0/2 layer 1: the card, its two
+S0 cables, or the Diva ports they land on. The clock slips on controller 3 and
+the receive-side losses on controller 4 may be the same fault. To isolate it,
+swap the BRI0/1/x and BRI0/2/x cables at the Cisco and watch whether the
+transitions stay with the card or follow the cables. Until it is fixed, the
+TopRouter needs a reload about every 1.5 days. `show isdn memory` (NLCBs, LIF
+timers) shows how close it is. A watch that alerts at roughly 60,000 LIF
+timers would give warning before calls start failing.
