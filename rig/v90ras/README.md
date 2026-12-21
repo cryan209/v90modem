@@ -2922,3 +2922,44 @@ transitions stay with the card or follow the cables. Until it is fixed, the
 TopRouter needs a reload about every 1.5 days. `show isdn memory` (NLCBs, LIF
 timers) shows how close it is. A watch that alerts at roughly 60,000 LIF
 timers would give warning before calls start failing.
+
+### Correlation with the B channel: the drops keep whole-second time (21:00)
+
+The first reading above (a bad card or cable on slot 0/2) does not survive
+this test. A 300 s Diva V90A call on controller 4 into v90ras ran with
+timestamped D-channel monitors on controllers 3 and 4. The receive tap of
+that call (`line0-609336`) was then searched for non-idle constant bursts:
+
+- Each of the 6 Cisco SABMEs on controller 4 coincides with a 2.5 ms burst in
+  the B channel we receive: 8-13 bytes of `0xFF`, then 12 bytes of `0x00`.
+  The tap was aligned to eicon420's clock by the first burst, which also
+  absorbs the 115.8 s (+-0.5 s) offset of eicon420's unsynchronised clock.
+  Two further bursts carry no logged SABME. The bursts are at 34.517, 44.535,
+  87.521, 88.528, 91.521, 96.531, 314.533 and 326.529 s.
+- **All eight bursts sit 0.517-0.535 s past a whole second of the call's
+  sample clock, across 292 s.** Random line or card faults do not keep a
+  one-second grid. The SABME times on eicon420 show the same constant
+  sub-second phase within a run (for example .405/.404/.380 over three
+  minutes), drifting slowly against eicon420's free-running system clock.
+- Controllers 3 and 4 are both on Diva card 1331, whose sync mode was
+  recorded on 2026-11-18 as slipping "on whole-second marks" (see "Diva 4BRI
+  controller clocking"). That card is set to sync to its own port 3
+  (`CCard_SYNC_MODE[1]=1`, `CCard_SYNC_PORT[1]=2`). Card 12196 (controllers
+  7/8, BRI0/1/x) is clean.
+- The bursts do not explain this call's retrains. 7 of our retrains and
+  training failures happened with no burst or reset near them, so that
+  call's poor upstream is a separate issue.
+
+Reading: the trigger is a once-per-second clock correction on Diva card 1331
+that sometimes disturbs the S0 frame hard enough for the Cisco's TE port to
+lose layer 1 for about 2.5 ms. The Cisco then re-establishes layer 2 and
+leaks memory. The Diva logs nothing at layer 1 because it is the clock
+master. This fits better than a fault in the slot-0/2 card. The cable swap
+still separates the two: if the drops follow card 1331's cables to slot 0/1,
+the Diva is the cause.
+
+A config oddity to check before changing the clock setup:
+`divas_cfg.rc` has `CCardNT[3]="0"` (controller 3 as TE), but the Cisco runs
+BRI0/2/0 in LT-T (TE) mode and the D channel shows controller 3 acting as the
+network side. Either the loaded config differs from the file or the index
+mapping is not what the November note assumed.

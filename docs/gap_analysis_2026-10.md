@@ -48,8 +48,10 @@ clears down instead of falling to V.22bis) are on `v90ras` and `v90isdn`
     The timers leak because of layer-1 flaps on the Cisco's slot-0/2 BRI
     card (BRI0/2/x, controllers 3 and 4): about 105 flaps an hour, each
     leaking one NLCB and about 22 LIF timers, so the pool empties about
-    37 h after a reload. Next, swap the 0/1 and 0/2 cables to separate the
-    card from the cabling.
+    37 h after a reload. Each flap is a 2.5 ms burst in the B channel on a
+    whole-second grid, which points to Diva card 1331's clock sync rather
+    than the Cisco card. A cable swap between slots 0/1 and 0/2 would
+    confirm it.
   - The USB modems, the Courier and the HT802 Apple bench on the new send
     path. (A 2 x V.90 Diva MLPPP bundle passed on it on 21 December.)
   - The clear-down path on a live call. It only fires when a call fails, and
