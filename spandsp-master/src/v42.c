@@ -2397,7 +2397,7 @@ SPAN_DECLARE(void) v42_require_peer_confirmation(v42_state_t *s)
 SPAN_DECLARE(void) v42_restart(v42_state_t *s)
 {
     s->lapm.xid_optional_functions_octets = s->config.xid_optional_functions_octets
-                                           ? s->config.xid_optional_functions_octets : 4;
+                                           ? s->config.xid_optional_functions_octets : 3;
     memset(&s->negotiated, 0, sizeof(s->negotiated));
     s->suspended = false;
     s->suspended_timer_active = false;
