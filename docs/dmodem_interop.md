@@ -3328,3 +3328,46 @@ endings are the peers' own V.90 decline after a second failed PCM attempt.
 The live-call cost of the knob is the Agere's 3429 PCM SNR failure on a
 sample-exact SIP bearer and Broadcom's 3200 MP retrain, which are not
 fixable by the fallback alone.
+
+## V.44 string extensions against emulated peers
+
+On CT 128, D-Modem eceac3b called half_v90modem e86c24e3 over µ-law.
+The answerer used `PROTO_B="ATX3;AT+DS44=3;AT+DR=1"`. For the bulk
+check, set STREAM=0 and BULK_FILE to the first 32768 bytes of that
+revision's modem_engine.c. Each passing call negotiated V.44 P0=3 and
+delivered exactly 32768 bytes in **each** direction. The other check
+used STREAM=10 with the harness's numbered lines.
+
+| Caller | Data mode | Stream | Bulk |
+|---|---|---|---|
+| D-Modem open | V.34 | pass | pass |
+| SmartLink | V.34 | pass | pass |
+| HSF | V.34 | pass | pass |
+| Agere | V.34 | pass | pass |
+| Broadcom | V.34 | pass | pass |
+| Intel | V.34 | pass | pass |
+| SM56 | V.34 | no CONNECT | pass |
+| SM56 | V.90 | pass | pass |
+| PCTel | V.90 | pass | pass |
+| ESS | V.34 | link error | link error |
+
+Use the matrix line settings for the corresponding modulation. Open used
+NET=9600:8000:ulaw with `ATX3;AT+MS=34;AT+DSZ=0`, SmartLink used the
+same settings without +DSZ, and ESS used the 3200/31200 row (3 ms).
+SM56 V.34 used NET_LOOP=0.45 and AT+MS=V34. Its V.34 stream control
+with V.42bis also failed before CONNECT. PCTel is D-Modem's vendor
+emulation, separate from the Windows XP driver under 86Box.
+
+A diagnostic build counted actual transmitted extensions (V.44 §6.3.2,
+excluding transparent-mode trials). The passing bulk calls emitted 1782
+each on Open, SmartLink, HSF, Agere, Intel and Broadcom, 1792 on PCTel
+and 1788 on SM56 V.90. SM56 V.34 failed to connect on that repeat.
+
+ESS passed both checks with `AT+DS44=1` (our encoder active), and failed
+both with `AT+DS44=2` (our decoder active). The stream first differed at
+byte offset 2979 on our receive side with either P0=2 or P0=3. In the
+duplex bulk diagnostic the decoder reached history position 3069 of
+3072 and refused a five-byte string with three bytes left (V.44
+§§6.4.1, 7.11.4). The cause of the history disagreement remains open.
+An RX limit of 32 per string, a negotiated RX history of 6144, and
+both together all still failed bulk. The V.42bis control passed bulk.
