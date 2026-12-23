@@ -1198,7 +1198,7 @@ the change. Decoding both bit streams (`DS_TX_BIT_DUMP`/`DS_RX_BIT_DUMP`) showed
   But the I-modem never printed CONNECT and never passed a byte to its DTE.
   Its supervisor will not go to data without a completed XID exchange.
 
-Our XID uses V.42 (03/2002) Table 11a's four-octet optional-functions field
+Our XID originally used V.42 (03/2002) Table 11a's four-octet optional-functions field
 (`03 04 8a 89 00 00`, GL 20). The Courier's XID, which this I-modem does
 answer (`x2-20261019-arq-short`, upstream), uses three (`03 03 8e 89 00`,
 GL 19). Ie030002 silently discards the four-octet form. A one-variable pair
@@ -1210,13 +1210,10 @@ on the same build:
 | 4 octets | no (`AT+DS=0`) | no XID response, no CONNECT |
 | 3 octets (`ME_LAPM_XID_OPTION_OCTETS=3`) | yes | XID response to the first command, CONNECT ARQ/LAPM/V42BIS |
 
-The RasFinder compatibility (`docs/rasfinder_v42bis_interop.md`) learns the
-width from a three-octet *reply*. This peer sends no reply to learn from.
-In automatic mode, `v42.c` now alternates 4 and 3 on each T401 retransmission
-of an unanswered initial XID (V.42 8.10.2). A modern peer that only lost a
-frame still gets four on every other attempt. With the defaults, the I-modem
-answers the second command, after one T401. `v42_link_test` has a peer that
-drops four-octet commands; without the change that test fails.
+With the former four-octet default, the I-modem answered the second
+command after one T401. Automatic mode now starts at three and alternates
+with four on unanswered initial XIDs (V.42 8.10.2). The Ie030002 fixture
+in `v42_link_test` checks that the first command succeeds.
 `ME_ANS_NOTCH_RATIO=3` is no longer needed (next paragraph).
 
 **ANSam without a knob (28 October 2026).** Measured on our receive tap, the

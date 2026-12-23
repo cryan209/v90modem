@@ -14,7 +14,7 @@ CONNECT and delivered no DTE bytes: it had silently ignored our initial
 four-octet optional-functions XID. Removing V.42bis did not fix it; using
 three option octets did.
 
-Automatic initial XID now starts at four octets and alternates three/four
+Automatic initial XID now starts at three octets and alternates three/four
 on unanswered T401 retries (V.42 8.10.2; compatibility exception to Table
 11a). Forced `ME_LAPM_XID_OPTION_OCTETS=3` or `4` suppresses adaptation;
 leave it unset/`auto` for normal use. This affects establishment, not the

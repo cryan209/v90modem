@@ -114,8 +114,8 @@ SPAN_DECLARE(int) v42_tx_bit(void *user_data);
 SPAN_DECLARE(int) v42_set_bit_rate(v42_state_t *s, int bit_rate);
 
 /*! Select the XID optional-functions encoding length. Default 0 starts with
-    V.42 (03/2002) Table 11a's four octets and renegotiates before establishment
-    when a peer advertises the older three-octet format. Values 3 or 4 force it.
+    three octets for compatibility and alternates with four (V.42 Table 11a)
+    on unanswered initial commands. Values 3 or 4 force the length.
     Call before v42_restart(). Returns -1 for invalid arguments. */
 SPAN_DECLARE(int) v42_set_xid_optional_functions_octets(v42_state_t *s, int octets);
 

@@ -215,7 +215,7 @@ static bool run_link_case(int bit_rate,
       && v42_get_negotiated_parameters(caller, &caller_xid) == 0
       && v42_get_negotiated_parameters(answerer, &answerer_xid) == 0
       && caller_xid.valid && answerer_xid.valid
-      && caller_xid.xid_optional_functions_octets == (caller_options ? caller_options : 4)
+      && caller_xid.xid_optional_functions_octets == (caller_options ? caller_options : 3)
       && answerer_xid.xid_optional_functions_octets == caller_xid.xid_optional_functions_octets
       && caller_xid.tx_n401 == 128 && caller_xid.rx_n401 == 128
       && answerer_xid.tx_n401 == 128 && answerer_xid.rx_n401 == 128
@@ -440,7 +440,7 @@ static bool run_outgoing_xid(int octets)
     hdlc_rx_state_t *wire = hdlc_rx_init(NULL, false, false, 1, check_xid_frame, &check);
     if (caller && wire)
     {
-        if (octets == 3)
+        if (octets == 4)
             v42_set_xid_optional_functions_octets(caller, octets);
         v42_restart(caller);
         for (int i = 0; i < 2048; i++)
@@ -480,7 +480,10 @@ static void xid_dialogue_frame(void *user_data, const uint8_t *p, int n, int ok)
         d->total_requests++;
         if (d->requests >= 4) { d->early_commit = true; return; }
         d->widths[d->requests++] = p[7];
-        if (d->peer_octets == -3 && d->requests > 1) return;
+        /* Lose the initial command to exercise V.42 8.10.2 fallback
+           and the subsequent four-to-three compatibility exchange. */
+        if ((d->peer_octets < 0 || d->peer_octets == 40) && d->requests == 1) return;
+        if (d->peer_octets == -3 && d->requests > 2) return;
         /* Ie030002: a four-octet options PL is dropped without a reply. */
         if (d->peer_octets == 30 && p[7] == 4) return;
         if (d->ep->xid_negotiated || d->ep->connected) d->early_commit = true;
@@ -494,7 +497,8 @@ static void xid_dialogue_frame(void *user_data, const uint8_t *p, int n, int ok)
         uint8_t frame[64];
         memcpy(frame, reply, 11);
         int length = sizeof(reply);
-        int options = d->peer_octets < 0 || d->peer_octets == 30 ? 3 : d->peer_octets;
+        int options = d->peer_octets < 0 || d->peer_octets == 30 ? 3
+                    : d->peer_octets == 40 ? 4 : d->peer_octets;
         int shift = options - 3;
         if (shift == 1) frame[11] = 0;
         memcpy(frame + 11 + shift, reply + 11, sizeof(reply) - 11);
@@ -502,7 +506,7 @@ static void xid_dialogue_frame(void *user_data, const uint8_t *p, int n, int ok)
         /* The first legacy reply advertises s-SREJ despite our offer.
            A stale repeat must not finish the subsequent exchange. */
         frame[8] = (!d->forced && options == 3 && p[7] == 4)
-                    || (d->peer_octets == -4 && d->requests == 2)
+                    || (d->peer_octets == -4 && d->requests == 3)
                    ? 0x8e : 0x8a;
         if (d->peer_octets == -5) frame[8] |= 0x04; /* s-SREJ */
         if (d->peer_octets == -6) frame[9] |= 0x20; /* TEST */
@@ -536,7 +540,7 @@ static bool run_xid_dialogue(int forced, int peer_octets)
     if (!caller || !d.peer || !wire) goto done;
     v42_set_status_callback(caller,status_changed,&ep);
     v42_set_compression(caller,3,1024,32);
-    bool timed = peer_octets < 0 || peer_octets == 30;
+    bool timed = peer_octets < 0 || peer_octets >= 30;
     if (timed) v42_set_bit_rate(caller,2400);
     if (forced) v42_set_xid_optional_functions_octets(caller,forced);
     v42_restart(caller);
@@ -551,23 +555,24 @@ static bool run_xid_dialogue(int forced, int peer_octets)
         }
         if (ep.connected && ep.rx_len >= 4 && d.acknowledgement_checks >= 2) break;
     }
-    int expected = peer_octets == -4 ? 3
-                 : !forced && (peer_octets == 3 || peer_octets == 30) ? 2 : 1;
+    int expected = peer_octets == -4 ? 4
+                 : peer_octets == 40 ? 2 : 1;
     if (peer_octets == -3 || peer_octets <= -5)
-        /* Initial offer, compatibility offer, then the configured N400=5. */
+        /* Lost offer, four-octet retry, compatibility offer, then the configured N400=5. */
         ok = ep.link_error && !ep.xid_negotiated && !ep.connected
-          && d.sabme == 0 && d.total_requests == 7;
+          && d.sabme == 0 && d.total_requests == 8;
     else if (peer_octets == 2)
         ok = !ep.xid_negotiated && !ep.connected && d.sabme == 0;
     else
         ok = !d.early_commit && d.requests == expected && d.sabme == 1
-          && d.widths[0] == (forced ? forced : 4)
-          && (expected == 1 || d.widths[1] == 3)
+          && d.widths[0] == (forced ? forced : 3)
+          && (expected == 1 || d.widths[1] == 4)
+          && (expected != 4 || (d.widths[2] == 3 && d.widths[3] == 3))
           && ep.xid_events == 1 && ep.connected
           && ep.rx_len == 4 && memcmp(ep.rx,"RFPF",4) == 0
           && d.acknowledgement_checks == 2 && !d.bad_acknowledgement;
     /* A new link must start with the configured format, not retain fallback. */
-    if (ok && !forced && (peer_octets == 3 || peer_octets == 30)) {
+    if (ok && peer_octets == 40) {
         ep.xid_negotiated = ep.connected = false;
         d.requests = d.sabme = 0; d.early_commit = false;
         v42_restart(caller);
@@ -575,7 +580,7 @@ static bool run_xid_dialogue(int forced, int peer_octets)
             hdlc_rx_put_bit(wire,v42_tx_bit(caller));
             v42_rx_bit(caller,hdlc_tx_get_bit(d.peer));
         }
-        ok = d.requests > 0 && d.widths[0] == 4;
+        ok = d.requests > 0 && d.widths[0] == 3;
     }
 done:
     if (!ok) fprintf(stderr,"xid dialogue force=%d peer=%d requests=%d widths=%d/%d SABME=%d early=%d events=%d connected=%d rx=%d\n",forced,peer_octets,d.requests,d.widths[0],d.widths[1],d.sabme,d.early_commit,ep.xid_events,ep.connected,ep.rx_len);
@@ -600,9 +605,9 @@ static bool v44_xid_offer(void)
     if (caller && rx && v42_set_v44(caller,&p) == 0) {
         v42_restart(caller);
         for (int i = 0; i < 2048; i++) hdlc_rx_put_bit(rx,v42_tx_bit(caller));
-        /* Header=3, parameter group=23, V.44 user data=34. No private group. */
-        ok = wire.len == 60 && wire.bytes[3] == 0x80 && wire.bytes[5] == 20
-             && memcmp(wire.bytes+26,tail,sizeof(tail)) == 0;
+        /* Header=3, parameter group=22, V.44 user data=34. No private group. */
+        ok = wire.len == 59 && wire.bytes[3] == 0x80 && wire.bytes[5] == 19
+             && memcmp(wire.bytes+25,tail,sizeof(tail)) == 0;
     }
     if (rx) hdlc_rx_free(rx);
     if (caller) v42_free(caller);
@@ -863,8 +868,9 @@ int main(void)
           "V.42 legacy XID encoding preserves private-group boundaries and refusal");
     CHECK(v42_set_xid_optional_functions_octets(NULL, 3) == -1,
           "V.42 XID length rejects a missing context");
-    CHECK(run_xid_dialogue(0,3), "V.42 automatically retries legacy XID before SABME and resets on a new link");
-    CHECK(run_xid_dialogue(0,30), "V.42 retries an unanswered four-octet XID with three (Ie030002)");
+    CHECK(run_xid_dialogue(0,3), "V.42 starts with three option octets (86Box PCTel)");
+    CHECK(run_xid_dialogue(0,30), "V.42 uses three octets immediately (Ie030002)");
+    CHECK(run_xid_dialogue(0,40), "V.42 retries with four after silence and resets to three on restart");
     CHECK(run_xid_dialogue(0,4), "V.42 modern XID establishes without a compatibility retry");
     CHECK(run_xid_dialogue(4,3), "V.42 forced four-octet XID bypasses automatic adaptation");
     CHECK(run_xid_dialogue(3,3), "V.42 forced three-octet XID needs no extra exchange");

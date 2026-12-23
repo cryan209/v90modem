@@ -661,7 +661,7 @@ static void transmit_xid(v42_state_t *ss, uint8_t addr)
     *buf++ = PI_HDLC_OPTIONAL_FUNCTIONS;
     /* V.42 (03/2002) Table 11a Note 1 requires four octets. The older
        RasFinder 4.12 negotiated the private compression group correctly with
-       three in live tests; make that compatibility deviation explicit, not default. */
+       three in live tests. The XP PCTel driver loops on four (86Box, PR #4). */
     *buf++ = s->xid_optional_functions_octets;
     *buf++ = 0x8A;
     *buf++ = 0x89;

@@ -27,7 +27,7 @@ must not be presented as a complete decode of every old capture.
 
 ## Wire difference and compatibility setting
 
-The default XID uses a four-octet HDLC optional-functions field and a general
+The original default XID used a four-octet HDLC optional-functions field and a general
 parameter group length of 20, as required by V.42 (03/2002), Table 11a Note 1.
 RasFinder version 4.12 emits three octets and group length 19. With our
 four-octet request, repeated calls returned P0=3 even when our actual XID
@@ -47,14 +47,12 @@ A second successful call, `rf-compat-regular`, uses the regular server in an
 isolated Tower build. It reproduces the initial banner and login prompt; an
 independent HDLC extraction and fresh Python decoder again match PTY exactly.
 
-The engine and library now detect this compatibility case from the wire.
-Automatic mode starts with Table 11a's four-octet format. If a fully parsed
-initial XID reply advertises three octets, the caller sends one new XID command
-using three, before SABME or information transfer. The first reply does not
-publish compression parameters or initialize a dictionary. The final reply
-settles those parameters, then normal establishment initializes the codec.
-An answering endpoint mirrors a three-octet initial command in its response.
-There is no peer-name, address or banner lookup.
+Automatic mode now starts with three octets (general group length 19) on
+both ends. [PR #4](https://github.com/cryan209/v90modem/pull/4) reports
+that the Windows XP PCTel driver in 86Box loops on four octets. A retry
+cannot undo that first offer. If a four-octet retry gets a three-octet
+reply, the caller sends a fresh three-octet command before SABME. Only
+the final reply settles compression parameters.
 
 Some peers do not answer a four-octet command at all, so there is no reply
 to learn the width from. USR's Ie030002 I-modem is one
@@ -68,7 +66,7 @@ exception to Table 11a, not a normative V.42 requirement. T401/N400 bound the
 new exchange under 8.10.3; exhaustion reports link error and cannot proceed
 with unconfirmed parameters, consistent with Annex III.3. Adaptation is
 limited to initial negotiation; it does not reset a live data dictionary.
-Each new link starts with four again.
+Each new link starts with three again.
 
 `ME_LAPM_XID_OPTION_OCTETS=auto` is the default, including in the RasFinder
 harness. Values 3 and 4 remain explicit diagnostic overrides. The public
@@ -91,9 +89,9 @@ per-port comparison. No RasFinder reset was needed for the readable capture.
 ## Validation and artifacts
 
 Automatic dialogue tests cover legacy and modern replies, forced modes,
-no intermediate parameter event, initial four-octet encoding on a new link,
+no intermediate parameter event, initial three-octet encoding on a new link,
 malformed option lengths, bounded failure without SABME, and information
-transfer after the completed exchange. The default and three-octet outgoing
+transfer after the completed exchange. The default and forced four-octet outgoing
 XID regression cases independently
 inspect the transmitted HDLC frames and verify the TLV boundaries, optional
 functions and explicit P0=0. `v42_link_test` and `data_stack_test` pass on macOS
