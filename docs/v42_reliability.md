@@ -97,6 +97,33 @@ time inside one REJ exception, which V.42 8.5.1 leaves to T401 (2.5 s at
 The "DTE RX ring overrun" log is now one line per doubling (it was one per
 octet from the media thread) and the per-call total is logged at teardown.
 
+## Legacy XID peers and rejected negotiations
+
+V.42 9.2.3 and 9.2.4 default to 128 octets per information field and 15
+outstanding frames per direction. The V.250 +EFRAM and +EWIND settings
+supply offers. Only a completed XID changes the active values.
+
+In `v42_link_test`, a simulated peer withholds acknowledgements. With a
+local TX offer of 32 octets and k=2, a peer ignoring all XIDs but answering
+SABME saw two 32-octet frames before the fix and 15 128-octet frames after
+it. No compression agreement was reported. This measures the available
+window, not a hardware stall. The existing silent-peer fallback cannot
+distinguish an ignored XID from a lost response (V.42 Annex III.3).
+
+A second peer agreed to 64 octets and k=5, then sent a command proposing
+32 and 2 followed by a truncated parameter. The rejected command used to
+reduce transmission to two 32-octet frames. Staging the entire proposal
+until validation preserves all five 64-octet frames. A malformed response
+followed by a valid retry succeeds. Persistent malformed replies exhaust
+N400 without SABME (8.10.2–8.10.3).
+
+Initial T401 still uses the offered sizes (9.2.1). Using the default
+instead moved caller CONNECT from 58.12 to 59.78 s on the 10 dB µ-law
+V.34 +EFRAM=16,16 test. With the original timing, both the previous and
+fixed builds reproduced the same incomplete 64-line transfer at 130 s
+(4368 caller DTE bytes, 6545 answerer). The previous build completed
+two of three trials. This intermittent failure remains open.
+
 ## Not done
 
 * **MNP 5** is not implemented.  MNP 2-4 (V.42 Annex A) now runs when

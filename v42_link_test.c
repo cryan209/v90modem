@@ -529,6 +529,90 @@ static void xid_dialogue_frame(void *user_data, const uint8_t *p, int n, int ok)
     }
 }
 
+/* V.42 8.10.2/3, 9.2.3/4. Withhold acknowledgements to measure the
+   actual transmit window and frame size independently of the XID event. */
+typedef enum { XID_SILENT, XID_BAD_FIRST, XID_BAD_LIVE, XID_BAD_ONLY } xid_case_t;
+typedef struct {
+    xid_case_t scenario;
+    hdlc_tx_state_t *peer;
+    int offers, sabme, frames, first_size;
+    bool bad;
+} legacy_peer_t;
+
+static void legacy_frame(void *user, const uint8_t *p, int n, int ok)
+{
+    legacy_peer_t *d = user;
+    if (!ok || n < 2) return;
+    if (p[1] == 0xaf) {
+        /* PI 6 and 8 describe peer RX. A trailing incomplete PI makes
+           the entire group invalid after both values have been parsed. */
+        uint8_t reply[] = {3,0xaf,0x82,0x80,0,7, 6,2,2,0, 8,1,5, 3};
+        d->offers++;
+        const uint8_t offer[] = {5,2,1,0, 6,2,1,128, 7,1,2, 8,1,3};
+        int width = d->scenario == XID_SILENT && d->offers == 2 ? 4 : 3;
+        if (n < 8 + width + (int)sizeof(offer) || p[7] != width
+            || memcmp(p + 8 + width,offer,sizeof(offer)))
+            d->bad = true;
+        if (d->scenario == XID_SILENT) return;
+        bool malformed = d->scenario == XID_BAD_ONLY
+                      || (d->scenario == XID_BAD_FIRST && d->offers == 1);
+        if (malformed) reply[5]++;
+        if (hdlc_tx_frame(d->peer,reply,13 + malformed)) d->bad = true;
+    } else if (p[1] == 0x7f) {
+        const uint8_t ua[] = {3,0x73};
+        d->sabme++;
+        if (hdlc_tx_frame(d->peer,ua,sizeof(ua))) d->bad = true;
+    } else if (!(p[1] & 1)) {
+        if (!d->frames) d->first_size = n - 3;
+        if (n - 3 != d->first_size || p[1] != 2*d->frames) d->bad = true;
+        d->frames++;
+    }
+}
+
+static bool legacy_link(xid_case_t scenario)
+{
+    endpoint_t ep = {0};
+    legacy_peer_t d = {.scenario=scenario};
+    v42_state_t *caller = v42_init(NULL,true,false,get_payload,put_payload,&ep);
+    d.peer = hdlc_tx_init(NULL,false,1,false,NULL,NULL);
+    hdlc_rx_state_t *wire = hdlc_rx_init(NULL,false,false,1,legacy_frame,&d);
+    bool ok = false;
+    if (!caller || !d.peer || !wire) goto done;
+    v42_set_status_callback(caller,status_changed,&ep);
+    v42_set_bit_rate(caller,56000);
+    v42_set_n400(caller,1);
+    v42_set_compression(caller,3,1024,32);
+    if (v42_set_link_parameters(caller,2,3,32,48)) goto done;
+    v42_restart(caller);
+    hdlc_tx_flags(d.peer,16);
+    int online = 0;
+    for (int i=0; i<180000 && !ep.link_error && online<22000; i++) {
+        hdlc_rx_put_bit(wire,v42_tx_bit(caller));
+        v42_rx_bit(caller,hdlc_tx_get_bit(d.peer));
+        if (!ep.connected) continue;
+        if (++online == 1 && scenario == XID_BAD_LIVE) {
+            const uint8_t bad[] = {1,0xaf,0x82,0x80,0,8, 6,2,1,0, 8,1,2, 3};
+            if (hdlc_tx_frame(d.peer,bad,sizeof(bad))) goto done;
+        }
+        if (online == 1024) ep.tx_len = PAYLOAD_MAX;
+    }
+    ok = !d.bad && d.offers == (scenario == XID_BAD_LIVE ? 1 : 2);
+    if (scenario == XID_BAD_ONLY)
+        ok = ok && ep.link_error && !ep.connected && !ep.xid_events && !d.sabme;
+    else
+        ok = ok && ep.connected && !ep.link_error && d.sabme == 1
+          && ep.xid_events == (scenario == XID_SILENT ? 0 : 1)
+          && d.frames == (scenario == XID_SILENT ? 15 : 5)
+          && d.first_size == (scenario == XID_SILENT ? 128 : 64);
+done:
+    if (!ok) fprintf(stderr,"legacy case=%d offers=%d SABME=%d events=%d frames=%d size=%d bad=%d\n",
+                     scenario,d.offers,d.sabme,ep.xid_events,d.frames,d.first_size,d.bad);
+    if (wire) hdlc_rx_free(wire);
+    if (d.peer) hdlc_tx_free(d.peer);
+    if (caller) v42_free(caller);
+    return ok;
+}
+
 static bool run_xid_dialogue(int forced, int peer_octets)
 {
     endpoint_t ep = {0};
@@ -862,6 +946,10 @@ int main(void)
           "V.42 sustained outage reaches explicit retry-exhaustion disconnect");
     CHECK(run_link_case(9600, 2048, 0, false, false, 3),
           "V.42 answerer detects a legacy command and carries exact data both ways");
+    CHECK(legacy_link(XID_SILENT), "V.42 silent peer uses default k and N401");
+    CHECK(legacy_link(XID_BAD_FIRST), "V.42 malformed reply followed by valid agreement recovers");
+    CHECK(legacy_link(XID_BAD_ONLY), "V.42 malformed replies cannot trigger silent fallback");
+    CHECK(legacy_link(XID_BAD_LIVE), "V.42 malformed command preserves active k and N401");
     CHECK(run_outgoing_xid(4),
           "V.42 transmits well-formed XID groups and explicit compression refusal");
     CHECK(run_outgoing_xid(3),
