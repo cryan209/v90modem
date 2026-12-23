@@ -282,6 +282,8 @@ static void ds_v42_status(void *user_data, int status)
             if (((p.v44.directions & 1) && !s->v44_encoder)
                 || ((p.v44.directions & 2) && !s->v44_decoder))
             {
+                /* A partially allocated codec cannot recover on SABME. */
+                ds_compression_release(s);
                 ds_compression_error(s);
                 return;
             }
@@ -330,7 +332,9 @@ static void ds_v42_status(void *user_data, int status)
         event = DS_LINK_UNSUPPORTED;
         break;
     case SIG_STATUS_LINK_CONNECTED:
-        if (s->compression_failed && !s->v42bis)
+        /* V.44 7.5/7.15: re-establishment after C-ERROR resets the
+           existing codec. Allocation failures have no codec to reset. */
+        if (s->compression_failed && !s->v42bis && !s->v44_encoder && !s->v44_decoder)
             return;
         s->compression_failed = false;
         /* V.42 Appendix I.3: a successful detection delivers none of its bits. */
@@ -338,7 +342,7 @@ static void ds_v42_status(void *user_data, int status)
         /* V.42bis 5.6: every L-ESTABLISH indication/confirmation is
            C-INIT, including SABME re-establishment without a fresh XID. */
         s->compressed_tx_len = s->compressed_tx_pos = 0;
-    s->compressed_tx_unflushed = false;
+        s->compressed_tx_unflushed = false;
         if (s->v42bis && v42bis_restart(s->v42bis) != 0)
         {
             ds_compression_error(s);

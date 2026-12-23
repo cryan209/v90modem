@@ -314,15 +314,6 @@ static int negotiate_xid_value(int ours, int offered, int def)
 }
 /*- End of function --------------------------------------------------------*/
 
-static int clamp_xid_value(int v, int max)
-{
-    if (v < 1)
-        return 1;
-    /*endif*/
-    return (v > max)  ?  max  :  v;
-}
-/*- End of function --------------------------------------------------------*/
-
 /* V.44 Annex A uses GI=FF user data: no group length, runs to the FCS.
  * Cor.1/2002 7.4.1 supplies Table 10 defaults for absent parameters. */
 static int parse_v44_xid(const uint8_t *p, int n, v42_v44_parameters_t *v, bool *present)
@@ -362,8 +353,11 @@ static int parse_v44_xid(const uint8_t *p, int n, v42_v44_parameters_t *v, bool 
         p += len + 2;
         n -= len + 2;
     }
-    if (!tx_history) v->tx_history = 3 * v->tx_codewords;
-    if (!rx_history) v->rx_history = 3 * v->rx_codewords;
+    /* V.44 Table 10 and 7.4: implicit P3 can exceed two octets.
+       Every local proposal is <= 65535, so bounding only the implicit
+       peer proposal here preserves the exact negotiated minimum. */
+    if (!tx_history) v->tx_history = v->tx_codewords > 65535/3 ? 65535 : 3 * v->tx_codewords;
+    if (!rx_history) v->rx_history = v->rx_codewords > 65535/3 ? 65535 : 3 * v->rx_codewords;
     *present = true;
     return 0;
 }
@@ -477,32 +471,35 @@ static int receive_xid(v42_state_t *ss, const uint8_t *frame, int len)
                    frames it could not take. */
                 /* The initiator then uses what the responder answered as is. */
                 case PI_TX_INFO_MAXSIZE:
-                    param_val = pack_value(buf, param_len) >> 3;
-                    config.v42_rx_n401 = clamp_xid_value(response
-                                                 ?  (int) param_val
-                                                 :  negotiate_xid_value(ss->config.v42_rx_n401, (int) param_val, V42_DEFAULT_N_401),
-                                                 V42_MAX_N_401);
-                    break;
                 case PI_RX_INFO_MAXSIZE:
+                    /* V.42 Table 11a Note 3: whole octets encoded in bits.
+                       A command may propose a larger limit. A response
+                       must be usable as received (9.2.3/9.2.4). */
+                    if (!param_len || param_len > 4 || (buf[param_len-1] & 7))
+                        return -1;
                     param_val = pack_value(buf, param_len) >> 3;
-                    config.v42_tx_n401 = clamp_xid_value(response
-                                                 ?  (int) param_val
-                                                 :  negotiate_xid_value(ss->config.v42_tx_n401, (int) param_val, V42_DEFAULT_N_401),
-                                                 V42_MAX_N_401);
+                    if (!param_val || (response && param_val > V42_MAX_N_401))
+                        return -1;
+                    if (param_id == PI_TX_INFO_MAXSIZE)
+                        config.v42_rx_n401 = response ? (int) param_val
+                            : negotiate_xid_value(ss->config.v42_rx_n401, param_val, V42_DEFAULT_N_401);
+                    else
+                        config.v42_tx_n401 = response ? (int) param_val
+                            : negotiate_xid_value(ss->config.v42_tx_n401, param_val, V42_DEFAULT_N_401);
                     break;
                 case PI_TX_WINDOW_SIZE:
-                    param_val = pack_value(buf, param_len);
-                    config.v42_rx_window_size_k = clamp_xid_value(response
-                                                          ?  (int) param_val
-                                                          :  negotiate_xid_value(ss->config.v42_rx_window_size_k, (int) param_val, V42_DEFAULT_WINDOW_SIZE_K),
-                                                          V42_MAX_WINDOW_SIZE_K);
-                    break;
                 case PI_RX_WINDOW_SIZE:
+                    if (!param_len || param_len > 4)
+                        return -1;
                     param_val = pack_value(buf, param_len);
-                    config.v42_tx_window_size_k = clamp_xid_value(response
-                                                          ?  (int) param_val
-                                                          :  negotiate_xid_value(ss->config.v42_tx_window_size_k, (int) param_val, V42_DEFAULT_WINDOW_SIZE_K),
-                                                          V42_MAX_WINDOW_SIZE_K);
+                    if (!param_val || param_val > 127 || (response && param_val > V42_MAX_WINDOW_SIZE_K))
+                        return -1;
+                    if (param_id == PI_TX_WINDOW_SIZE)
+                        config.v42_rx_window_size_k = response ? (int) param_val
+                            : negotiate_xid_value(ss->config.v42_rx_window_size_k, param_val, V42_DEFAULT_WINDOW_SIZE_K);
+                    else
+                        config.v42_tx_window_size_k = response ? (int) param_val
+                            : negotiate_xid_value(ss->config.v42_tx_window_size_k, param_val, V42_DEFAULT_WINDOW_SIZE_K);
                     break;
                 default:
                     break;
@@ -589,6 +586,13 @@ static int receive_xid(v42_state_t *ss, const uint8_t *frame, int len)
                  "XID: response agrees to unrequested optional procedures; waiting for a valid agreement\n");
         return -1;
     }
+    /* V.44 7.4: a responder can decline directions but cannot add
+       them. Silently masking an extra direction would desynchronise
+       the codecs. Commands still negotiate by intersection. */
+    int peer_directions = ((peer_v44.directions & 1) << 1) | ((peer_v44.directions & 2) >> 1);
+    if (response && v44_present && ss->config.v44_enabled
+        && (peer_directions & ~ss->config.v44.directions))
+        return -1;
     ss->negotiated.v44_valid = v44_present && ss->config.v44_enabled;
     memset(&ss->negotiated.v44, 0, sizeof(ss->negotiated.v44));
     if (ss->negotiated.v44_valid)
@@ -598,8 +602,7 @@ static int receive_xid(v42_state_t *ss, const uint8_t *frame, int len)
         const v42_v44_parameters_t *local = &ss->config.v44;
         v42_v44_parameters_t *agreed = &ss->negotiated.v44;
         agreed->capability = 0;
-        agreed->directions = local->directions
-            & (((peer_v44.directions & 1) << 1) | ((peer_v44.directions & 2) >> 1));
+        agreed->directions = local->directions & peer_directions;
         agreed->tx_codewords = smaller_v44(local->tx_codewords, peer_v44.rx_codewords);
         agreed->rx_codewords = smaller_v44(local->rx_codewords, peer_v44.tx_codewords);
         agreed->tx_max_string = smaller_v44(local->tx_max_string, peer_v44.rx_max_string);

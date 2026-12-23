@@ -560,6 +560,23 @@ static void test_v44_stack(int caller_direction, int answerer_direction,
         CHECK(ce.rx_len == 1024 && ae.rx_len == 1024
               && memcmp(ce.rx,ae.tx,1024) == 0 && memcmp(ae.rx,ce.tx,1024) == 0,
               "V.44 C-INIT restarts dictionaries with a new LAPM session");
+        if (cd & 2) {
+            /* V.44 7.15: code 63 exceeds the fresh dictionary's C1.
+               A peer SABME without another XID must restore C-INIT (7.5). */
+            const uint8_t sabme[] = {1,0x7f};
+            const uint8_t invalid[] = {1,0,0,0x7f};
+            const uint8_t fresh[] = {1,0,0,'O' << 1,'K' << 1};
+            ce.rx_len = 0;
+            lapm_receive(caller.v42,sabme,sizeof(sabme),1);
+            lapm_receive(caller.v42,invalid,sizeof(invalid),1);
+            CHECK(ce.failed && caller.compression_failed && !ds_link_is_ready(&caller)
+                  && !ce.rx_len, "V.44 invalid codeword stops delivery");
+            lapm_receive(caller.v42,sabme,sizeof(sabme),1);
+            lapm_receive(caller.v42,fresh,sizeof(fresh),1);
+            CHECK(ds_link_is_ready(&caller) && !caller.compression_failed
+                  && ce.rx_len == 2 && !memcmp(ce.rx,"OK",2),
+                  "V.44 peer SABME recovers after C-ERROR without another XID");
+        }
     }
     if (ci) ds_release(&caller);
     if (ai) ds_release(&answerer);

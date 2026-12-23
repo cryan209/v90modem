@@ -768,6 +768,54 @@ static bool v44_xid_offer(void)
     if (caller) v42_free(caller);
     return ok;
 }
+/* Inject XID responses after the caller issues its initial command. */
+static void xid_limits(void)
+{
+    endpoint_t ep = {0};
+    v42_state_t *caller = v42_init(NULL,true,false,get_payload,put_payload,&ep);
+    v42_v44_parameters_t local = {0,1,1024,512,64,32,3072,1024};
+    v42_negotiated_parameters_t agreed;
+    CHECK(caller && !v42_set_v44(caller,&local), "V.44 TX-only caller setup");
+    if (!caller) return;
+    v42_set_status_callback(caller,status_changed,&ep);
+    v42_restart(caller);
+    for (int i=0; i<1024; i++) (void)v42_tx_bit(caller);
+    /* Table 10: P1R=65535, no P3R. Its default is 196605. */
+    uint8_t reply[] = {3,0xaf,0x82,0xff,0x40,3,'V','4','4',0x41,1,0,
+                       0x42,1,2,0x44,2,255,255};
+    lapm_receive(caller,reply,sizeof(reply),1);
+    CHECK(ep.xid_events == 1 && !v42_get_negotiated_parameters(caller,&agreed)
+          && agreed.v44_valid && agreed.v44.tx_history == 3072
+          && agreed.v44.tx_codewords == 1024 && agreed.v44.directions == 1,
+          "V.44 large implicit history intersects with local limit");
+    const uint8_t corrected[] = {3,0xaf,0x82,0xff,0x40,3,'V','4','4',0x41,1,0,
+                                 0x42,1,2,0x44,2,2,0};
+    static const struct {
+        const char *label;
+        int length;
+        uint8_t bytes[16];
+    } bad[] = {
+        {"V.42 rejects zero window", 9, {3,0xaf,0x82,0x80,0,3,8,1,0}},
+        {"V.42 rejects oversized window reply", 9, {3,0xaf,0x82,0x80,0,3,7,1,16}},
+        {"V.42 rejects fractional N401", 10, {3,0xaf,0x82,0x80,0,4,5,2,4,1}},
+        {"V.42 rejects oversized N401 reply", 10, {3,0xaf,0x82,0x80,0,4,6,2,4,8}},
+        {"V.44 rejects unrequested compression direction", 15,
+         {3,0xaf,0x82,0xff,0x40,3,'V','4','4',0x41,1,0,0x42,1,3}}
+    };
+    for (size_t j=0; j<sizeof(bad)/sizeof(bad[0]); j++) {
+        ep.xid_events = 0;
+        v42_restart(caller);
+        for (int i=0; i<1024; i++) (void)v42_tx_bit(caller);
+        lapm_receive(caller,bad[j].bytes,bad[j].length,1);
+        CHECK(!ep.xid_events && v42_get_negotiated_parameters(caller,&agreed) == -1, bad[j].label);
+        lapm_receive(caller,corrected,sizeof(corrected),1);
+        CHECK(ep.xid_events == 1 && !v42_get_negotiated_parameters(caller,&agreed)
+              && agreed.v44_valid && agreed.v44.directions == 1,
+              "V.42 accepts corrected V.44 response");
+    }
+    v42_free(caller);
+}
+
 static bool v44_peer_xid(int direction, bool malformed, bool defaults, bool support)
 {
     /* Foreign CX93001 XID; C0=3 supports post-link negotiation. Our C0=0
@@ -1041,6 +1089,7 @@ int main(void)
         CHECK(run_xid_dialogue(0,option), "V.42 unrequested optional procedures exhaust negotiation without establishment");
     CHECK(run_peer_compression_request(),
           "V.42 declines a peer compression request without a V.42bis codec");
+    xid_limits();
     CHECK(v44_xid_offer(), "V.44 Annex A outgoing XID user data has exact wire format");
     CHECK(v44_peer_xid(3,false,false,true), "V.44 accepts the captured CX93001 XID");
     CHECK(v44_peer_xid(1,false,false,true), "V.44 peer TX-only offer becomes local RX-only");

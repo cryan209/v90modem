@@ -124,6 +124,13 @@ fixed builds reproduced the same incomplete 64-line transfer at 130 s
 (4368 caller DTE bytes, 6545 answerer). The previous build completed
 two of three trials. The repeated-loss case below explains a delay on this channel.
 
+V.42 Table 11a and §§9.2.3–9.2.4 require a usable agreement. A zero
+window previously became 1 and an N401 of 1025 bits became 128 octets.
+Both are rejected, as are replies specifying k=16 or N401=129 octets
+beyond this implementation’s limits. A subsequent valid V.44 reply
+produces exactly one negotiation event in each test. A command can
+still propose larger sizes for negotiation down to the defaults.
+
 ## Repeated loss of the frame requested by REJ
 
 On the noisy V.34 link the caller wanted N(S)=5. It received 8 through
