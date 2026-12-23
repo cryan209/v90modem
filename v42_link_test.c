@@ -613,11 +613,20 @@ done:
     return ok;
 }
 
-static void count_rejects(void *user, const uint8_t *p, int n, int ok)
+typedef struct {
+    int count;
+    uint8_t addr, control, nr_f;
+} supervisory_reply_t;
+
+static void capture_supervisory(void *user, const uint8_t *p, int n, int ok)
 {
-    int *count = user;
-    if (ok && n == 3 && p[1] == 0x09)
-        *count += (p[2] == 2*126) ? 1 : 100;
+    supervisory_reply_t *reply = user;
+    if (ok && n == 3 && (p[1] & 3) == 1) {
+        reply->count++;
+        reply->addr = p[0];
+        reply->control = p[1];
+        reply->nr_f = p[2];
+    }
 }
 
 /* V.42 8.5.1: lose 126 on three successive passes, including a burst
@@ -626,27 +635,44 @@ static void count_rejects(void *user, const uint8_t *p, int n, int ok)
 static bool repeated_reject(void)
 {
     endpoint_t ep = {0};
-    int rejects = 0;
+    supervisory_reply_t reply = {0};
     v42_state_t *rx = v42_init(NULL,false,false,get_payload,put_payload,&ep);
     hdlc_tx_state_t *peer = hdlc_tx_init(NULL,false,1,false,NULL,NULL);
-    hdlc_rx_state_t *wire = hdlc_rx_init(NULL,false,false,1,count_rejects,&rejects);
+    hdlc_rx_state_t *wire = hdlc_rx_init(NULL,false,false,1,capture_supervisory,&reply);
     bool ok = false;
     if (!rx || !peer || !wire) goto done;
     v42_set_bit_rate(rx,56000);
     v42_restart(rx);
     hdlc_tx_flags(peer,16);
     const uint8_t bursts[] = {127,0,1, 1,2, 127,0, 126,127,0};
-    const int expected[] = {1,1,1, 2,2, 3,3, 3,3,3};
+    /* V.42 8.4.6 Note 2 and 8.5.1: answer polls during an existing
+       REJ with RR(F=1), retaining N(R)=126 until the gap closes. */
+    const uint8_t poll[] = {1,1,0, 1,0, 0,1, 1,0,0};
+    const uint8_t control[] = {9,1,0, 9,0, 9,1, 1,1,1};
+    const uint8_t nr[] = {126,126,126, 126,126, 126,126, 127,0,1};
     for (int i=-1; i<126+(int)sizeof(bursts); i++) {
         int ns = i < 126 ? i : bursts[i-126];
         uint8_t frame[] = {3, (uint8_t)(2*ns), 0, (uint8_t)ns};
         if (i < 0) frame[1] = 0x7f;  /* SABME */
+        if (i >= 126) frame[2] = poll[i-126];
+        reply.count = 0;
         if (hdlc_tx_frame(peer,frame,i < 0 ? 2 : 4)) goto done;
         for (int bit=0; bit<384; bit++) {
             v42_rx_bit(rx,hdlc_tx_get_bit(peer));
             hdlc_rx_put_bit(wire,v42_tx_bit(rx));
         }
-        if (rejects != (i < 126 ? 0 : expected[i-126])) goto done;
+        if (i >= 0 && i < 126) {
+            if (reply.count != 1 || reply.control != 1 || reply.nr_f != 2*(i+1)) goto done;
+        } else if (i >= 126) {
+            int j = i-126;
+            if (reply.count != (control[j] != 0)
+                || (reply.count && (reply.addr != 3 || reply.control != control[j]
+                                    || reply.nr_f != 2*nr[j] + poll[j]))) {
+                fprintf(stderr,"REJ burst %d: replies=%d control=%u N(R)/F=%u\n",
+                        j,reply.count,reply.control,reply.nr_f);
+                goto done;
+            }
+        }
     }
     ok = ep.rx_len == 129;
     for (int i=0; i<ep.rx_len; i++)

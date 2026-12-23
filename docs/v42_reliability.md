@@ -138,6 +138,12 @@ window triggers a fresh REJ. Increasing offsets preserve suppression.
 The link test loses 126 on three passes across sequence zero, checks
 each REJ and verifies all 129 payload bytes in order.
 
+A poll still requires a final response while REJ is outstanding (V.42
+§8.5.1 and §8.4.6 Note 2). With 126 missing, the receiver sent REJ for
+127 and previously gave no response to the poll on frame 0. It now sends
+one RR with F=1 and N(R)=126. The next unpolled frame 1 gets no reply.
+A poll that triggers a fresh REJ gets the final bit on that REJ alone.
+
 With 10 dB noise toward the caller, µ-law and +EFRAM=16,16, alternating
 the original and modified receivers gave 6/10 and 10/10 complete
 bidirectional 64-line transfers within 130 simulated seconds. The modified

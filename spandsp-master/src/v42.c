@@ -1235,6 +1235,12 @@ static void receive_information_frame(v42_state_t *ss, const uint8_t *frame, int
             ss->stats.rej_tx++;
             s->rejected = true;
         }
+        else if (frame[2] & 1)
+        {
+            /* V.42 8.5.1 and 8.4.6 Note 2: a poll still needs a final
+               response during REJ. Report the unchanged V(R) with RR. */
+            tx_supervisory_frame(s, s->rsp_addr, LAPM_S_RR, 1);
+        }
         s->reject_gap = gap;
         return;
     }
