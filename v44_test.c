@@ -80,6 +80,19 @@ static void extensions(void)
         CHECK(plain.n == (size_t)(5+length) && memcmp(plain.bytes,expected,plain.n) == 0,
               "overlapping extension contents");
         v44_decoder_free(dec);
+
+        /* 6.3.2: ABC establishes AB as code 4. The next AB extends
+           into the overlapping ABC run, up to N7 or the final FLUSH. */
+        sink_t encoded = {0};
+        v44_encoder_t *enc = v44_encoder_init(512,255,1024,output,&encoded);
+        CHECK(enc != NULL,"extension encoder initialization");
+        if (!enc) continue;
+        v44_encoder_enable_adaptive(enc);
+        for (int i = 0; i < 5+length; i++)
+            CHECK(!v44_encoder_feed(enc,expected+i,1),"extension split across feeds");
+        CHECK(!v44_encoder_flush(enc) && encoded.n == w.n && !memcmp(encoded.bytes,w.p,w.n),
+              "encoder emits exact Table 3/4 extension bits");
+        v44_encoder_free(enc);
     }
 }
 /* V.44 6.5, 7.11.5, 7.13 and 7.14. Split every escape pair on RX.

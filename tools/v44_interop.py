@@ -108,4 +108,31 @@ for fragment in (1, 73, 128, 1024):
         count += 1
     finally:
         lib.v44_encoder_free(enc)
+# V.44 Tables 3/4: exercise each extension width on either side of the
+# cutoffs, including overlapping copies and both kinds of dictionary reset.
+for maximum in (32, 46, 47, 78, 79, 142, 143, 255):
+    for codewords, history in ((256, 4096), (1024, 512)):
+        wire = bytearray()
+        cb = callback(lambda _,p,n: wire.extend(ctypes.string_at(p,n)))
+        enc = lib.v44_encoder_init(codewords, maximum, history, cb, None)
+        assert enc
+        try:
+            lib.v44_encoder_enable_adaptive(enc)
+            peer = V44Decoder(codewords, maximum, history)
+            source = random.Random(44)
+            data = (b'ABC' * 1000 + bytes(source.randrange(16) for _ in range(3000))
+                    + b'Z' * 2048 + b'0123456789abcdef' * 512)
+            recovered = bytearray()
+            for start in range(0, len(data), 37):
+                block = data[start:start+37]
+                assert lib.v44_encoder_feed(enc,block,len(block)) == 0
+                if start % (37*11) == 0:
+                    assert lib.v44_encoder_flush(enc) == 0
+            assert lib.v44_encoder_flush(enc) == 0
+            for octet in wire:
+                recovered.extend(peer.feed(bytes((octet,))))
+            assert recovered == data, (maximum, codewords, history)
+            count += 1
+        finally:
+            lib.v44_encoder_free(enc)
 print(f'V.44 independent interop: {count} cases passed')

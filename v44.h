@@ -1,6 +1,6 @@
 /* ITU-T V.44 modem stream codec. Ported from modem-dsp-emu/tools/v44.py.
- * Encoding uses its append-only string-segment policy; decoding also accepts
- * peer string extensions. Packet/parameter modes are not advertised. */
+ * The modem encoder and decoder support string extensions (6.3.2, 6.4).
+ * Packet/parameter modes are not advertised. */
 #ifndef V44_H
 #define V44_H
 #include <stddef.h>
@@ -12,7 +12,7 @@ v44_encoder_t *v44_encoder_init(int codewords, int max_string, int history,
                                v44_output_fn output, void *ctx);
 v44_decoder_t *v44_decoder_init(int codewords, int max_string, int history,
                                v44_output_fn output, void *ctx);
-/* Enable V.44 7.11.5 mode selection for a modem stream before feeding
+/* Enable V.44 6.3.2 extensions and 7.11.5 mode selection for a modem stream before feeding
    data. Retained across C-INIT. Call v44_encoder_flush() at idle to
    finish a pending match (7.13). Fixed mode supports wire-vector checks. */
 void v44_encoder_enable_adaptive(v44_encoder_t *);
