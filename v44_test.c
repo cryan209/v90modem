@@ -103,7 +103,7 @@ static void adaptive_stream(void)
         v44_encoder_reset(enc);
         v44_decoder_reset(dec);
         wire.n = plain.n = 0;
-        CHECK(!v44_encoder_feed(enc,noise,sizeof(noise)), "adaptive warmup");
+        CHECK(!v44_encoder_feed(enc,noise,sizeof(noise)) && !v44_encoder_flush(enc), "adaptive warmup");
         size_t start = wire.n;
         const uint8_t escapes[] = {0,51,102,153,204,255,50};
         const uint8_t escaped[] = {0,1,51,1,102,1,153,1,204,1,255,1,50,1};
@@ -111,8 +111,11 @@ static void adaptive_stream(void)
               && wire.n == start+sizeof(escaped) && !memcmp(wire.bytes+start,escaped,sizeof(escaped)),
               "transparent EID wraps modulo 256 and FLUSH emits nothing");
         start = wire.n;
-        CHECK(!v44_encoder_feed(enc,text,sizeof(text)) && !v44_encoder_flush(enc)
-              && wire.n-start < sizeof(text)/2,"re-enter compressed mode on repeated data");
+        size_t step = pass ? 1 : 128;
+        for (size_t i=0; i<sizeof(text); i+=step)
+            CHECK(!v44_encoder_feed(enc,text+i,step),"fragmented adaptive input");
+        CHECK(!v44_encoder_flush(enc) && wire.n-start < sizeof(text)/2,
+              "re-enter compressed mode on repeated data");
         for (size_t i=0; i<wire.n; i++)
             CHECK(!v44_decoder_feed(dec,wire.bytes+i,1),"fragmented adaptive stream");
         CHECK(plain.n == sizeof(noise)+sizeof(escapes)+sizeof(text)
@@ -121,6 +124,17 @@ static void adaptive_stream(void)
               && !memcmp(plain.bytes+sizeof(noise)+sizeof(escapes),text,sizeof(text)),
               "adaptive stream and C-INIT preserve payload");
     }
+    /* V.44 7.5/7.13: C-INIT discards a pending match and a flush must
+       immediately deliver even an isolated single character. */
+    v44_encoder_reset(enc);
+    v44_decoder_reset(dec);
+    wire.n = plain.n = 0;
+    CHECK(!v44_encoder_feed(enc,noise,1),"start pending match");
+    v44_encoder_reset(enc);
+    wire.n = 0;
+    CHECK(!v44_encoder_feed(enc,text,1) && !v44_encoder_flush(enc)
+          && !v44_decoder_feed(dec,wire.bytes,wire.n)
+          && plain.n == 1 && plain.bytes[0] == 'A',"single keystroke after C-INIT");
 done:
     v44_encoder_free(enc);
     v44_decoder_free(dec);

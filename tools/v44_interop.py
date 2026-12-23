@@ -84,6 +84,7 @@ finally:lib.v44_decoder_free(s)
 # independent decoder, including escape rotation and repeated transitions.
 lib.v44_encoder_enable_adaptive.argtypes = [ctypes.c_void_p]
 lib.v44_encoder_enable_adaptive.restype = None
+streams = {}
 for fragment in (1, 73, 128, 1024):
     source = random.Random(44)
     wire = bytearray()
@@ -101,10 +102,9 @@ for fragment in (1, 73, 128, 1024):
                     assert lib.v44_encoder_feed(enc,block,len(block)) == 0
                 assert lib.v44_encoder_flush(enc) == 0
                 recovered = b''.join(peer.feed(bytes((b,))) for b in wire)
-                # One-byte feeds cannot form multi-byte matches. With no
-                # measured savings the encoder stays transparent.
-                assert recovered == data and peer.compressed == (compressed and fragment > 1)
-                assert len(wire) < (len(data)//2 if compressed and fragment > 1 else len(data)*103//100)
+                assert recovered == data and peer.compressed == compressed
+                assert len(wire) < (len(data)//2 if compressed else len(data)*103//100)
+                assert streams.setdefault((cycle, compressed), bytes(wire)) == wire
         count += 1
     finally:
         lib.v44_encoder_free(enc)

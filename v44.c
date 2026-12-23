@@ -41,18 +41,27 @@ static int max_width(int n2)
         w++;
     return w;
 }
+/* V.44 6.3: an appended string is identified by its prefix and last
+   byte. Duplicate insertions get new wire codes but retain the original
+   prefix identity so existing longer matches remain reachable. */
+typedef struct {
+    uint32_t key;
+    uint16_t first, latest;
+} match_slot_t;
+
 struct v44_encoder_s {
     int n2, n7, n8, max_width, next, width, ordinal_width, history_count;
     uint32_t bits, threshold;
-    int bit_count, previous_kind, previous_len;
-    uint8_t previous[255];
+    int bit_count, previous_len, match_len;
+    uint32_t previous_id, match_id;
+    unsigned match_code;
+    uint8_t match_first;
     bool wire_codeword;
     bool adaptive, transparent;
     uint8_t escape, trial_escape;
     int sample_bytes, compressed_bits, transparent_bits;
-    uint8_t *strings;
-    uint16_t *lengths;
-    uint32_t *slots;
+    match_slot_t *slots;
+    unsigned hash_shift;
     size_t slot_count;
     output_t output;
 };
@@ -64,7 +73,7 @@ static void encoder_dictionary(v44_encoder_t *s)
     s->threshold = 64;
     s->ordinal_width = 7;
     s->history_count = 0;
-    s->previous_kind = NONE;
+    s->match_len = 0;
     s->previous_len = 0;
     s->wire_codeword = false;
 }
@@ -82,8 +91,6 @@ void v44_encoder_reset(v44_encoder_t *s)
 void v44_encoder_free(v44_encoder_t *s)
 {
     if (!s) return;
-    free(s->strings);
-    free(s->lengths);
     free(s->slots);
     free(s);
 }
@@ -94,42 +101,23 @@ v44_encoder_t *v44_encoder_init(int n2, int n7, int n8, v44_output_fn fn, void *
     if (!s) return NULL;
     s->n2 = n2; s->n7 = n7; s->n8 = n8; s->max_width = max_width(n2);
     s->output.fn = fn; s->output.ctx = ctx;
-    for (s->slot_count = 1; s->slot_count < 2u * (unsigned)n2; s->slot_count <<= 1) {}
-    s->strings = malloc((size_t)n2 * (size_t)n7);
-    s->lengths = calloc((size_t)n2, sizeof(*s->lengths));
+    s->hash_shift = 32;
+    for (s->slot_count = 1; s->slot_count < 2u * (unsigned)n2; s->slot_count <<= 1)
+        s->hash_shift--;
     s->slots = calloc(s->slot_count, sizeof(*s->slots));
-    if (!s->strings || !s->lengths || !s->slots) {
+    if (!s->slots) {
         v44_encoder_free(s);
         return NULL;
     }
     v44_encoder_reset(s);
     return s;
 }
-static uint32_t string_hash(const uint8_t *p, int n)
+static match_slot_t *match_slot(v44_encoder_t *s, uint32_t key)
 {
-    uint32_t h = 2166136261u;
-    for (int i = 0; i < n; i++) h = (h ^ p[i]) * 16777619u;
-    return h;
-}
-static size_t hash_slot_value(v44_encoder_t *s, const uint8_t *p, int n, uint32_t hash)
-{
-    size_t i = hash & (s->slot_count - 1);
-    while (s->slots[i]) {
-        unsigned c = s->slots[i];
-        if (s->lengths[c] == n && memcmp(s->strings + (size_t)c * s->n7, p, (size_t)n) == 0)
-            break;
+    size_t i = (key * 2654435769u) >> s->hash_shift;
+    while (s->slots[i].first && s->slots[i].key != key)
         i = (i + 1) & (s->slot_count - 1);
-    }
-    return i;
-}
-static void add_string(v44_encoder_t *s, const uint8_t *p, int n)
-{
-    if (n > s->n7 || s->next >= s->n2) return;
-    size_t i = hash_slot_value(s, p, n, string_hash(p, n));
-    int c = s->next++;
-    memcpy(s->strings + (size_t)c * s->n7, p, (size_t)n);
-    s->lengths[c] = (uint16_t)n;
-    s->slots[i] = (unsigned)c;
+    return &s->slots[i];
 }
 static void put_bits(v44_encoder_t *s, unsigned value, int width)
 {
@@ -149,18 +137,6 @@ static void encoder_control(v44_encoder_t *s, int value)
     put_bits(s, (unsigned)value, s->width);
     s->wire_codeword = false;
 }
-static void record(v44_encoder_t *s, int kind, const uint8_t *p, int n)
-{
-    if (s->previous_kind == ORDINAL || s->previous_kind == CODEWORD) {
-        uint8_t added[256];
-        memcpy(added, s->previous, (size_t)s->previous_len);
-        added[s->previous_len] = p[0];
-        add_string(s, added, s->previous_len + 1);
-    }
-    memcpy(s->previous, p, (size_t)n);
-    s->previous_len = n;
-    s->previous_kind = kind;
-}
 void v44_encoder_enable_adaptive(v44_encoder_t *s)
 {
     if (s) s->adaptive = true;
@@ -177,19 +153,8 @@ static void align_encoder(v44_encoder_t *s)
    Wait 512 bytes for the compressed dictionary to warm up. While sending
    transparent data, check every 128 bytes to catch returning text sooner.
    Require savings above 1/32 of the current cost to limit mode changes. */
-static void monitor_mode(v44_encoder_t *s, const uint8_t *p, int length)
+static void monitor_mode(v44_encoder_t *s)
 {
-    for (int i = 0; i < length; i++) {
-        if (s->transparent) emit(&s->output, p[i]);
-        s->transparent_bits += 8;
-        if (p[i] == s->trial_escape) {
-            if (s->transparent) emit(&s->output, 1); /* EID, 7.14 */
-            s->trial_escape = (uint8_t)(s->trial_escape + 51);
-            s->transparent_bits += 8;
-        }
-    }
-    if (s->transparent) s->escape = s->trial_escape;
-    s->sample_bytes += length;
     if (s->sample_bytes < (s->transparent ? 128 : 512)) return;
     if (!s->transparent && s->transparent_bits * 32 < s->compressed_bits * 31) {
         encoder_control(s, ETM);
@@ -206,61 +171,94 @@ static void monitor_mode(v44_encoder_t *s, const uint8_t *p, int length)
     s->sample_bytes = s->compressed_bits = s->transparent_bits = 0;
 }
 
+static int finish_match(v44_encoder_t *s)
+{
+    int length = s->match_len;
+    uint8_t first = s->match_first;
+    if (length > 1) {
+        while (s->match_code >= s->threshold) {
+            if (s->width >= s->max_width) return -1;
+            encoder_control(s, STEPUP);
+            s->width++;
+            s->threshold <<= 1;
+        }
+        put_bits(s, 1, 1);
+        put_bits(s, s->match_code, s->width);
+        s->wire_codeword = true;
+    } else {
+        if (first >= 128 && s->ordinal_width == 7) {
+            encoder_control(s, STEPUP);
+            s->ordinal_width = 8;
+        }
+        put_bits(s, 0, s->wire_codeword ? 2 : 1);
+        put_bits(s, first, s->ordinal_width);
+        s->wire_codeword = false;
+    }
+    if (s->previous_len && s->previous_len < s->n7) {
+        uint32_t key = (s->previous_id << 8) | first;
+        match_slot_t *slot = match_slot(s, key);
+        slot->key = key;
+        slot->latest = (uint16_t)s->next++;
+        if (!slot->first) slot->first = slot->latest;
+    }
+    s->previous_id = s->match_id;
+    s->previous_len = length;
+    s->match_len = 0;
+    s->history_count += length;
+    if (s->adaptive) monitor_mode(s);
+    return 0;
+}
+
 int v44_encoder_feed(v44_encoder_t *s, const uint8_t *p, size_t n)
 {
     if (!s || (!p && n)) return -1;
-    for (size_t pos = 0; pos < n;) {
-        if (s->next >= s->n2 || s->history_count >= s->n8) {
-            encoder_control(s, REINIT);
-            encoder_dictionary(s);
+    for (size_t pos = 0; pos < n; pos++) {
+        uint8_t b = p[pos];
+        if (s->match_len) {
+            match_slot_t *slot = match_slot(s, (s->match_id << 8) | b);
+            if (slot->first) {
+                /* IDs 0..255 are ordinal roots. */
+                s->match_id = 256u + slot->first;
+                s->match_code = slot->latest;
+            } else if (finish_match(s)) return -1;
         }
-        int limit = s->n7;
-        if ((size_t)limit > n - pos) limit = (int)(n - pos);
-        if (limit > s->n8 - s->history_count) limit = s->n8 - s->history_count;
-        unsigned c = 0;
-        int length = 1;
-        uint32_t hash = 2166136261u;
-        /* One rolling hash pass avoids quadratic work on incompressible input. */
-        for (int n = 1; n <= limit; n++) {
-            hash = (hash ^ p[pos + (size_t)n - 1]) * 16777619u;
-            if (n > 1) {
-                unsigned match = s->slots[hash_slot_value(s, p + pos, n, hash)];
-                if (match) { c = match; length = n; }
+        if (!s->match_len) {
+            if (s->next >= s->n2 || s->history_count >= s->n8) {
+                encoder_control(s, REINIT);
+                encoder_dictionary(s);
+            }
+            s->match_first = b;
+            s->match_id = b;
+        }
+        if (s->adaptive) {
+            /* Transparent bytes go straight to the wire even when the
+               trial compressor can still extend its current match. */
+            if (s->transparent) emit(&s->output, b);
+            s->sample_bytes++;
+            s->transparent_bits += 8;
+            if (b == s->trial_escape) {
+                s->trial_escape = (uint8_t)(s->trial_escape + 51);
+                s->transparent_bits += 8;
+                if (s->transparent) {
+                    emit(&s->output, 1); /* EID, 7.14 */
+                    s->escape = s->trial_escape;
+                }
             }
         }
-        if (c) {
-            while (c >= s->threshold) {
-                if (s->width >= s->max_width) return -1;
-                encoder_control(s, STEPUP);
-                s->width++;
-                s->threshold <<= 1;
-            }
-            put_bits(s, 1, 1);
-            put_bits(s, c, s->width);
-            s->wire_codeword = true;
-            record(s, CODEWORD, p + pos, length);
-        } else {
-            length = 1;
-            if (p[pos] >= 128 && s->ordinal_width == 7) {
-                encoder_control(s, STEPUP);
-                s->ordinal_width = 8;
-            }
-            put_bits(s, 0, 1);
-            if (s->wire_codeword) put_bits(s, 0, 1);
-            put_bits(s, p[pos], s->ordinal_width);
-            s->wire_codeword = false;
-            record(s, ORDINAL, p + pos, 1);
-        }
-        s->history_count += length;
-        if (s->adaptive) monitor_mode(s, p + pos, length);
-        pos += (size_t)length;
+        s->match_len++;
+        if ((s->match_len == s->n7 || s->history_count + s->match_len == s->n8)
+            && finish_match(s)) return -1;
     }
+    /* Fixed-mode reference vectors end a match at every feed boundary.
+       Modem streams only terminate pending matches on C-FLUSH (7.13). */
+    if (!s->adaptive && s->match_len && finish_match(s)) return -1;
     drain(&s->output);
     return 0;
 }
 int v44_encoder_flush(v44_encoder_t *s)
 {
     if (!s) return -1;
+    if (s->match_len && finish_match(s)) return -1;
     /* V.44 7.13: transparent bytes are already octet aligned. */
     if (!s->transparent) {
         /* Ignore explicit flushes when estimating payload compressibility. */

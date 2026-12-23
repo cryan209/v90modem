@@ -13,7 +13,8 @@ v44_encoder_t *v44_encoder_init(int codewords, int max_string, int history,
 v44_decoder_t *v44_decoder_init(int codewords, int max_string, int history,
                                v44_output_fn output, void *ctx);
 /* Enable V.44 7.11.5 mode selection for a modem stream before feeding
-   data. Retained across C-INIT. Fixed mode supports wire-vector checks. */
+   data. Retained across C-INIT. Call v44_encoder_flush() at idle to
+   finish a pending match (7.13). Fixed mode supports wire-vector checks. */
 void v44_encoder_enable_adaptive(v44_encoder_t *);
 int v44_encoder_feed(v44_encoder_t *, const uint8_t *, size_t);
 int v44_encoder_flush(v44_encoder_t *);
