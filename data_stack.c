@@ -276,6 +276,7 @@ static void ds_v42_status(void *user_data, int status)
             if (p.v44.directions & 1)
                 s->v44_encoder = v44_encoder_init(p.v44.tx_codewords, p.v44.tx_max_string,
                                                   p.v44.tx_history, ds_compressed_output, s);
+            if (s->v44_encoder) v44_encoder_enable_adaptive(s->v44_encoder);
             if (p.v44.directions & 2)
                 s->v44_decoder = v44_decoder_init(p.v44.rx_codewords, p.v44.rx_max_string,
                                                   p.v44.rx_history, ds_decoded_output, s);

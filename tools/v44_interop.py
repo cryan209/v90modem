@@ -80,4 +80,32 @@ try:
     assert plain == b'hi\x00\x33after ECM'
     count+=1
 finally:lib.v44_decoder_free(s)
+# V.44 6.5, 7.11.5 and 7.14. Check the modem policy against an
+# independent decoder, including escape rotation and repeated transitions.
+lib.v44_encoder_enable_adaptive.argtypes = [ctypes.c_void_p]
+lib.v44_encoder_enable_adaptive.restype = None
+for fragment in (1, 73, 128, 1024):
+    source = random.Random(44)
+    wire = bytearray()
+    cb = callback(lambda _,p,n: wire.extend(ctypes.string_at(p,n)))
+    enc = lib.v44_encoder_init(512,32,1024,cb,None)
+    assert enc
+    try:
+        lib.v44_encoder_enable_adaptive(enc)
+        peer = V44Decoder(512,32,1024)
+        for cycle in range(2):
+            for data, compressed in [(source.randbytes(8192), False), (b'ABCDEFGH'*1024, True)]:
+                wire.clear()
+                for start in range(0,len(data),fragment):
+                    block = data[start:start+fragment]
+                    assert lib.v44_encoder_feed(enc,block,len(block)) == 0
+                assert lib.v44_encoder_flush(enc) == 0
+                recovered = b''.join(peer.feed(bytes((b,))) for b in wire)
+                # One-byte feeds cannot form multi-byte matches. With no
+                # measured savings the encoder stays transparent.
+                assert recovered == data and peer.compressed == (compressed and fragment > 1)
+                assert len(wire) < (len(data)//2 if compressed and fragment > 1 else len(data)*103//100)
+        count += 1
+    finally:
+        lib.v44_encoder_free(enc)
 print(f'V.44 independent interop: {count} cases passed')

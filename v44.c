@@ -47,6 +47,9 @@ struct v44_encoder_s {
     int bit_count, previous_kind, previous_len;
     uint8_t previous[255];
     bool wire_codeword;
+    bool adaptive, transparent;
+    uint8_t escape, trial_escape;
+    int sample_bytes, compressed_bits, transparent_bits;
     uint8_t *strings;
     uint16_t *lengths;
     uint32_t *slots;
@@ -71,6 +74,9 @@ void v44_encoder_reset(v44_encoder_t *s)
     s->bits = 0;
     s->bit_count = 0;
     s->output.len = 0;
+    s->transparent = false;
+    s->escape = s->trial_escape = 0;
+    s->sample_bytes = s->compressed_bits = s->transparent_bits = 0;
     encoder_dictionary(s);
 }
 void v44_encoder_free(v44_encoder_t *s)
@@ -127,6 +133,8 @@ static void add_string(v44_encoder_t *s, const uint8_t *p, int n)
 }
 static void put_bits(v44_encoder_t *s, unsigned value, int width)
 {
+    if (s->adaptive) s->compressed_bits += width;
+    if (s->transparent) return;  /* V.44 6.5: measure only. */
     s->bits |= value << s->bit_count;
     s->bit_count += width;
     while (s->bit_count >= 8) {
@@ -153,6 +161,51 @@ static void record(v44_encoder_t *s, int kind, const uint8_t *p, int n)
     s->previous_len = n;
     s->previous_kind = kind;
 }
+void v44_encoder_enable_adaptive(v44_encoder_t *s)
+{
+    if (s) s->adaptive = true;
+}
+
+static void align_encoder(v44_encoder_t *s)
+{
+    if (s->bit_count) emit(&s->output, (uint8_t)s->bits);
+    s->bits = 0;
+    s->bit_count = 0;
+}
+
+/* V.44 6.5 and 7.11.5 leave the compressibility test to the encoder.
+   Wait 512 bytes for the compressed dictionary to warm up. While sending
+   transparent data, check every 128 bytes to catch returning text sooner.
+   Require savings above 1/32 of the current cost to limit mode changes. */
+static void monitor_mode(v44_encoder_t *s, const uint8_t *p, int length)
+{
+    for (int i = 0; i < length; i++) {
+        if (s->transparent) emit(&s->output, p[i]);
+        s->transparent_bits += 8;
+        if (p[i] == s->trial_escape) {
+            if (s->transparent) emit(&s->output, 1); /* EID, 7.14 */
+            s->trial_escape = (uint8_t)(s->trial_escape + 51);
+            s->transparent_bits += 8;
+        }
+    }
+    if (s->transparent) s->escape = s->trial_escape;
+    s->sample_bytes += length;
+    if (s->sample_bytes < (s->transparent ? 128 : 512)) return;
+    if (!s->transparent && s->transparent_bits * 32 < s->compressed_bits * 31) {
+        encoder_control(s, ETM);
+        align_encoder(s);
+        s->transparent = true;
+    } else if (s->transparent && s->compressed_bits * 32 < s->transparent_bits * 31) {
+        emit(&s->output, s->escape);
+        emit(&s->output, 0); /* ECM, 6.5.2 */
+        encoder_dictionary(s);
+        s->transparent = false;
+    }
+    /* Only an EID actually transmitted changes ESCAPE (7.14). */
+    s->trial_escape = s->escape;
+    s->sample_bytes = s->compressed_bits = s->transparent_bits = 0;
+}
+
 int v44_encoder_feed(v44_encoder_t *s, const uint8_t *p, size_t n)
 {
     if (!s || (!p && n)) return -1;
@@ -198,8 +251,9 @@ int v44_encoder_feed(v44_encoder_t *s, const uint8_t *p, size_t n)
             s->wire_codeword = false;
             record(s, ORDINAL, p + pos, 1);
         }
-        pos += (size_t)length;
         s->history_count += length;
+        if (s->adaptive) monitor_mode(s, p + pos, length);
+        pos += (size_t)length;
     }
     drain(&s->output);
     return 0;
@@ -207,10 +261,14 @@ int v44_encoder_feed(v44_encoder_t *s, const uint8_t *p, size_t n)
 int v44_encoder_flush(v44_encoder_t *s)
 {
     if (!s) return -1;
-    encoder_control(s, FLUSH);
-    if (s->bit_count) emit(&s->output, (uint8_t)s->bits);
-    s->bits = 0;
-    s->bit_count = 0;
+    /* V.44 7.13: transparent bytes are already octet aligned. */
+    if (!s->transparent) {
+        /* Ignore explicit flushes when estimating payload compressibility. */
+        int payload_bits = s->compressed_bits;
+        encoder_control(s, FLUSH);
+        align_encoder(s);
+        s->compressed_bits = payload_bits;
+    }
     drain(&s->output);
     return 0;
 }

@@ -82,6 +82,50 @@ static void extensions(void)
         v44_decoder_free(dec);
     }
 }
+/* V.44 6.5, 7.11.5, 7.13 and 7.14. Split every escape pair on RX.
+   Only transparent EID advances ESCAPE, including across an ECM/ETM. */
+static void adaptive_stream(void)
+{
+    sink_t wire = {0}, plain = {0};
+    v44_encoder_t *enc = v44_encoder_init(512,32,1024,output,&wire);
+    v44_decoder_t *dec = v44_decoder_init(512,32,1024,output,&plain);
+    CHECK(enc && dec,"adaptive initialization");
+    if (!enc || !dec) goto done;
+    v44_encoder_enable_adaptive(enc);
+    uint8_t noise[512], text[8192];
+    unsigned seed = 44;
+    for (size_t i=0; i<sizeof(noise); i++) {
+        seed = seed * 1664525u + 1013904223u;
+        noise[i] = (uint8_t)(seed >> 24);
+    }
+    memset(text,'A',sizeof(text));
+    for (int pass=0; pass<2; pass++) {
+        v44_encoder_reset(enc);
+        v44_decoder_reset(dec);
+        wire.n = plain.n = 0;
+        CHECK(!v44_encoder_feed(enc,noise,sizeof(noise)), "adaptive warmup");
+        size_t start = wire.n;
+        const uint8_t escapes[] = {0,51,102,153,204,255,50};
+        const uint8_t escaped[] = {0,1,51,1,102,1,153,1,204,1,255,1,50,1};
+        CHECK(!v44_encoder_feed(enc,escapes,sizeof(escapes)) && !v44_encoder_flush(enc)
+              && wire.n == start+sizeof(escaped) && !memcmp(wire.bytes+start,escaped,sizeof(escaped)),
+              "transparent EID wraps modulo 256 and FLUSH emits nothing");
+        start = wire.n;
+        CHECK(!v44_encoder_feed(enc,text,sizeof(text)) && !v44_encoder_flush(enc)
+              && wire.n-start < sizeof(text)/2,"re-enter compressed mode on repeated data");
+        for (size_t i=0; i<wire.n; i++)
+            CHECK(!v44_decoder_feed(dec,wire.bytes+i,1),"fragmented adaptive stream");
+        CHECK(plain.n == sizeof(noise)+sizeof(escapes)+sizeof(text)
+              && !memcmp(plain.bytes,noise,sizeof(noise))
+              && !memcmp(plain.bytes+sizeof(noise),escapes,sizeof(escapes))
+              && !memcmp(plain.bytes+sizeof(noise)+sizeof(escapes),text,sizeof(text)),
+              "adaptive stream and C-INIT preserve payload");
+    }
+done:
+    v44_encoder_free(enc);
+    v44_decoder_free(dec);
+}
+
 static void captured_peer(void)
 {
     static const uint8_t wire[] = {0xc6,0xf0,0x5a,0xec,0x68,0x68,0x5a,0x82,0x17,0x31,0x66,0x32,0x99,0x4c,0x26,0x93,0xc9,0x64,0x32,0x99,0x4c,0x26,0x73,0x11,0xa1,0x06,0xc5,0x00};
@@ -130,7 +174,7 @@ int main(void)
         roundtrip(sizes[i][0],sizes[i][1],sizes[i][2],false);
         roundtrip(sizes[i][0],sizes[i][1],sizes[i][2],true);
     }
-    extensions(); captured_peer(); errors();
+    extensions(); adaptive_stream(); captured_peer(); errors();
     if (failures) { fprintf(stderr,"v44_test: %d failures\n",failures); return 1; }
     puts("v44_test: OK (roundtrips, 253 extension lengths, CX93001 capture, malformed streams)");
     return 0;
