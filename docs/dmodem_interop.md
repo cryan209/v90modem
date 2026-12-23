@@ -3371,3 +3371,36 @@ duplex bulk diagnostic the decoder reached history position 3069 of
 §§6.4.1, 7.11.4). The cause of the history disagreement remains open.
 An RX limit of 32 per string, a negotiated RX history of 6144, and
 both together all still failed bulk. The V.42bis control passed bulk.
+
+### ESS V.44 receive limits resolved
+
+CRC-checked V.42 §8.10 XID taps show ESS proposed TX and RX
+2048/255/6144 (codewords/string/history). Our response selected
+1024/255/3072 in each direction. A capture-only receiver logged the
+accepted LAPM payload before decompression and kept collecting past the
+first error. The independent Python decoder reproduced the 2979-byte
+stream and 3069-byte bulk boundaries. With room for the original proposal
+it recovered 14004 stream bytes and all 32768 source bytes exactly.
+The stream contained REINIT at history counts 6144 and 6144. In the
+source transfer the decoder needed dictionary indices beyond 1023,
+with the next free index at 1028 or 1029 before resets. The divergence
+is in the limits observed before REINIT (V.44 §§7.4, 7.11.3–4).
+These observations do not establish how ESS counts entries internally.
+
+Holding our TX at 1024/255/3072 and both maximum strings at 255,
+the first 131072 bytes of modem_engine.c gave these results.
+
+| Our RX codewords/history | Result |
+|---|---|
+| 2048/3072 | Five-byte string at history position 3069 |
+| 1024/6144 | Dictionary insertion at index 1024 |
+| 2048/6144 | 131072 bytes exact each way |
+
+The opt-in V.250 §6.6.2 +DS44 offer now uses the last RX pair.
+Explicit smaller settings remain available. No decoder limit was relaxed.
+The updated ESS build also passed STREAM=24 (13579 and 14393 bytes)
+and BULK=65536 in both directions. The 32768-byte source check passed
+on all nine peers using SM56 and PCTel V.90 and the other seven V.34.
+SM56 V.34 separately failed twice during establishment. These are offline
+emulations. Recheck ESS with
+`CHECK=1 bash tools/dmodem_matrix.sh "$out" '^ess_v34_v44_ulaw'`.

@@ -46,14 +46,16 @@ void v250_ctl_reset(v250_ctl_t *c)
     /* 6.2.10-6.2.12 recommended defaults: autodetect, 8N1 (3,3), circuit flow
      * control both ways.  +ILRR 0; +MSC 1 (6.4.8), which is what the engine
      * has always done. */
-    /* +DS44: 6.6.2 recommends <direction> 3.  V.44 has passed every offline
-     * test here but has never been negotiated with a foreign modem on a call,
-     * so it is not offered unless the DTE asks; the rest are 6.6.2's own
-     * example values (V.44 Appendix I). */
+    /* V.250 6.6.2 +DS44 remains opt-in. V.44 7.4, Table 10:
+       offer enough RX capacity for the ESS encoder's 2048/6144
+       proposal. It can exceed smaller agreements before REINIT
+       (7.11.3/4). Keep TX and explicit DTE choices independent. */
     c->ds44[0] = 0;
-    c->ds44[3] = c->ds44[4] = 1024;
+    c->ds44[3] = 1024;
+    c->ds44[4] = 2048;
     c->ds44[5] = c->ds44[6] = 255;
-    c->ds44[7] = c->ds44[8] = 3072;
+    c->ds44[7] = 3072;
+    c->ds44[8] = 6144;
     /* 6.8.  +PMH and +PIG default to 0 (enabled) in 6.8.2/6.8.5; here both
      * features are unverified against any foreign V.92 modem, so they stay
      * off until the DTE (or ME_V92_MH / ME_V92_PCM_UPSTREAM) asks.  +PMHT 3

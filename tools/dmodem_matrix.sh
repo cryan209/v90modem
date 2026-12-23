@@ -57,6 +57,8 @@ rows=(
 # Use the repeatable 3 ms test delay and allow the clean upstream's B1 SNR
 # spread without a §11.6 rate change. NET_DELAY can override the test delay.
 "ess_v34_3200_31200_ulaw|ess|ATX3;AT+MS=V34|ATX3|NET=8000:8000:ulaw NET_DELAY=${NET_DELAY:-3} ME_V34_BAUD=3200 ME_V34_B1_RATE_MARGIN_DB=3"
+# V.44 7.4, 7.11.4: exercise ESS history reinitialization beyond 3072 bytes.
+"ess_v34_v44_ulaw|ess|ATX3;AT+MS=V34|ATX3;AT+DS44=3;AT+DR=1|NET=8000:8000:ulaw NET_DELAY=3 ME_V34_BAUD=3200 ME_V34_B1_RATE_MARGIN_DB=3"
 # V.34 §11.4.1.2.3. The ESS's receive cap exercises asymmetric MP rates.
 "ess_v34_3200_28800_ulaw|ess|ATX3;AT+MS=V34,1,300,28800|ATX3|NET=8000:8000:ulaw ME_V34_BAUD=3200"
 "intel_v34_ulaw|intel|ATX3;AT+MS=V34|ATX3|INTEL_RATE=9600 $LOOP NET=9600:8000:ulaw"
@@ -101,6 +103,12 @@ run() {
         if ! grep -aE '\] V(90|34) enter DATA( after B1)?:' "$D/modemB.log" |
              tail -n 1 | grep -qF '] V90 enter DATA'; then
           echo "$name did not reach V.90 data mode. See $D/modemB.log" >&2
+          return 1
+        fi ;;
+      ess_v34_v44_ulaw)
+        if ! grep -aqF 'XID negotiated: V.44 P0=3 TX=1024/255/3072 RX=2048/255/6144' "$D/modemB.log" ||
+           ! awk '/^B received [0-9]+\// {if ($3+0 > 3072) passed=1} END {exit !passed}' "$D/driver.log"; then
+          echo "$name did not exercise the ESS V.44 receive limits. See $D/driver.log" >&2
           return 1
         fi ;;
       ess_v34_3200_31200_ulaw)

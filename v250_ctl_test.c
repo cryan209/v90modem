@@ -386,13 +386,17 @@ static void test_ds44(void)
 
     printf("+DS44:\n");
     v250_ctl_reset(&c);
-    cmd(&c, "DS44?", V250_CTL_OK, "+DS44: 0,0,0,1024,1024,255,255,3072,3072");
+    cmd(&c, "DS44?", V250_CTL_OK, "+DS44: 0,0,0,1024,2048,255,255,3072,6144");
     cmd(&c, "DS44=?", V250_CTL_OK,
         "+DS44: (0-3),(0-1),(0),(256-65535),(256-65535),(32-255),(32-255),(512-65535),(512-65535)");
     v250_ctl_v44(&c, &v);
     check(!v.enabled, "V.44 is not offered by default");
     cmd(&c, "DS44=3", V250_CTL_OK, NULL);
-    cmd(&c, "DS44?", V250_CTL_OK, "+DS44: 3,0,0,1024,1024,255,255,3072,3072");
+    cmd(&c, "DS44?", V250_CTL_OK, "+DS44: 3,0,0,1024,2048,255,255,3072,6144");
+    v250_ctl_v44(&c, &v);
+    check(v.enabled && v.tx_codewords == 1024 && v.tx_history == 3072
+          && v.rx_codewords == 2048 && v.rx_history == 6144,
+          "+DS44=3 accepts the ESS TX proposal without widening our TX");
     cmd(&c, "DS44=,,1", V250_CTL_ERROR, NULL);             /* packet method: not done */
     cmd(&c, "DS44=,,,255", V250_CTL_ERROR, NULL);
     cmd(&c, "DS44=,,,,,,31", V250_CTL_ERROR, NULL);
