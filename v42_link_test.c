@@ -613,6 +613,51 @@ done:
     return ok;
 }
 
+static void count_rejects(void *user, const uint8_t *p, int n, int ok)
+{
+    int *count = user;
+    if (ok && n == 3 && p[1] == 0x09)
+        *count += (p[2] == 2*126) ? 1 : 100;
+}
+
+/* V.42 8.5.1: lose 126 on three successive passes, including a burst
+   crossing sequence zero. Only a repeated or decreasing offset proves
+   a new pass. No timer expires during the three bursts. */
+static bool repeated_reject(void)
+{
+    endpoint_t ep = {0};
+    int rejects = 0;
+    v42_state_t *rx = v42_init(NULL,false,false,get_payload,put_payload,&ep);
+    hdlc_tx_state_t *peer = hdlc_tx_init(NULL,false,1,false,NULL,NULL);
+    hdlc_rx_state_t *wire = hdlc_rx_init(NULL,false,false,1,count_rejects,&rejects);
+    bool ok = false;
+    if (!rx || !peer || !wire) goto done;
+    v42_set_bit_rate(rx,56000);
+    v42_restart(rx);
+    hdlc_tx_flags(peer,16);
+    const uint8_t bursts[] = {127,0,1, 1,2, 127,0, 126,127,0};
+    const int expected[] = {1,1,1, 2,2, 3,3, 3,3,3};
+    for (int i=-1; i<126+(int)sizeof(bursts); i++) {
+        int ns = i < 126 ? i : bursts[i-126];
+        uint8_t frame[] = {3, (uint8_t)(2*ns), 0, (uint8_t)ns};
+        if (i < 0) frame[1] = 0x7f;  /* SABME */
+        if (hdlc_tx_frame(peer,frame,i < 0 ? 2 : 4)) goto done;
+        for (int bit=0; bit<384; bit++) {
+            v42_rx_bit(rx,hdlc_tx_get_bit(peer));
+            hdlc_rx_put_bit(wire,v42_tx_bit(rx));
+        }
+        if (rejects != (i < 126 ? 0 : expected[i-126])) goto done;
+    }
+    ok = ep.rx_len == 129;
+    for (int i=0; i<ep.rx_len; i++)
+        if (ep.rx[i] != (i & 127)) ok = false;
+done:
+    if (wire) hdlc_rx_free(wire);
+    if (peer) hdlc_tx_free(peer);
+    if (rx) v42_free(rx);
+    return ok;
+}
+
 static bool run_xid_dialogue(int forced, int peer_octets)
 {
     endpoint_t ep = {0};
@@ -946,6 +991,7 @@ int main(void)
           "V.42 sustained outage reaches explicit retry-exhaustion disconnect");
     CHECK(run_link_case(9600, 2048, 0, false, false, 3),
           "V.42 answerer detects a legacy command and carries exact data both ways");
+    CHECK(repeated_reject(), "V.42 renews REJ only on evidence of another pass across sequence wrap");
     CHECK(legacy_link(XID_SILENT), "V.42 silent peer uses default k and N401");
     CHECK(legacy_link(XID_BAD_FIRST), "V.42 malformed reply followed by valid agreement recovers");
     CHECK(legacy_link(XID_BAD_ONLY), "V.42 malformed replies cannot trigger silent fallback");

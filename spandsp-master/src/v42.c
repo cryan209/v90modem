@@ -1224,15 +1224,22 @@ static void receive_information_frame(v42_state_t *ss, const uint8_t *frame, int
     /* NS sequence error */
     if ((frame[1] >> 1) != s->vr)
     {
-        if (!s->rejected)
+        /* V.42 8.5.1: a second pass over the same sequence numbers
+           shows the peer retransmitted but the requested frame was lost
+           again. Compare offsets from V(R) across the 127 -> 0 wrap.
+           Increasing offsets alone are still the original burst. */
+        unsigned gap = ((frame[1] >> 1) - s->vr) & 0x7F;
+        if (!s->rejected || (gap <= s->reject_gap && s->reject_gap < s->rx_window_size_k))
         {
             tx_supervisory_frame(s, s->rsp_addr, LAPM_S_REJ, (frame[2] & 0x1));
             ss->stats.rej_tx++;
             s->rejected = true;
         }
+        s->reject_gap = gap;
         return;
     }
     s->rejected = false;
+    s->reject_gap = 0;
 
     confirm_peer_ready(ss);
     s->iframe_put(s->iframe_put_user_data, frame + 3, len - 3);
@@ -1836,6 +1843,7 @@ static void reset_lapm(v42_state_t *ss)
     s->far_busy = false;
     s->busy_discarded = false;
     s->rejected = false;
+    s->reject_gap = 0;
     s->peer_ready_pending = false;
     s->vs = 0;
     s->va = 0;

@@ -122,7 +122,27 @@ instead moved caller CONNECT from 58.12 to 59.78 s on the 10 dB µ-law
 V.34 +EFRAM=16,16 test. With the original timing, both the previous and
 fixed builds reproduced the same incomplete 64-line transfer at 130 s
 (4368 caller DTE bytes, 6545 answerer). The previous build completed
-two of three trials. This intermittent failure remains open.
+two of three trials. The repeated-loss case below explains a delay on this channel.
+
+## Repeated loss of the frame requested by REJ
+
+On the noisy V.34 link the caller wanted N(S)=5. It received 8 through
+13, then 13 again at 13.42 s with V(R) still 5. The second 13 showed a
+retransmission had already passed the missing frame. The receiver kept
+suppressing REJ and the next pass appeared at 14.44 s.
+
+V.42 §8.5.1 allows a new REJ condition when received frames show that a
+retransmission failed to fill the gap. The receiver compares successive
+N(S) offsets from V(R) modulo 128. An equal or smaller offset within the
+window triggers a fresh REJ. Increasing offsets preserve suppression.
+The link test loses 126 on three passes across sequence zero, checks
+each REJ and verifies all 129 payload bytes in order.
+
+With 10 dB noise toward the caller, µ-law and +EFRAM=16,16, alternating
+the original and modified receivers gave 6/10 and 10/10 complete
+bidirectional 64-line transfers within 130 simulated seconds. The modified
+runs ended at 79.20–86.30 s. These are whole-engine loopbacks. The
+deadline, payload, modulation rates and T401 settings were unchanged.
 
 ## Not done
 

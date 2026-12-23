@@ -106,6 +106,7 @@ typedef struct
     bool local_busy;
     bool far_busy;
     bool rejected;
+    uint8_t reject_gap;  /* Last observed N(S) offset during REJ, zero if unknown */
     bool peer_ready_pending;
     /*! \brief An I frame was discarded in the own-receiver busy condition, so
                its clearance must be an REJ rather than an RR (V.42 8.4.7). */
