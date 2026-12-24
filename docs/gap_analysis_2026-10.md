@@ -33,6 +33,10 @@ clears down instead of falling to V.22bis) are on `v90ras` and `v90isdn`
     largest TX gap 21.2 ms.
   - The clear-down path, in engine pairs only (fast.list, V.34 and V.90-digital
     rows).
+- **25 December:** both services moved to `441113e6` (LAPM recovery, V.44
+  rework). RasFinder 4/4 and four D-Modem PPP callers pass, but with no bulk
+  payload to hardware, no LAPM recovery on a live line and no live V.44
+  hardware call.
 - **Missing:**
   - The Diva cards **dialling into** `v90ras`. On 21 December every
     Diva-originated call (controllers 3, 4, 7 and 8, speech or data, including

@@ -2835,6 +2835,49 @@ commit, fetched there with git: copying from the Mac timed out). Previous
 binary `/opt/v90ras/sip_v90_modem.pre-5e3be35c` (= 736f028b). v90ras and
 v90isdn restarted with no call up.
 
+## Deployed 441113e6 (2026-12-25 10:59)
+
+Carries everything since 5e3be35c: the LAPM fixes (REJ renewal, polls during
+REJ, sizes applied only after a valid XID, three optional-function octets by
+default; V.42 8.5.1, 8.10, 9.2), the V.44 rework (extensions, transparent
+mode, `+DS44` limits) and the opt-in 32/64-state V.92 trellises. fast.list on
+the Mac: 904 of 905; the one failure was a stale `docs/env_knobs.md`, since
+regenerated. Built in `/root/deploy-441113e6`, a copy of the 5e3be35c tree with
+no `.git` (that tree's `.git` file points at deploy-5640b4d3's worktree, so git
+commands there touch the other tree), changed files overlaid by content. md5
+`e8bfb236…`; previous binary `/opt/v90ras/sip_v90_modem.pre-441113e6`. v90ras
+and v90isdn restarted with no call up. The Cisco and the Diva cards were off,
+so v90isdn is not re-tested.
+
+RasFinder, new build on test accounts before the deploy, 75 s calls (about 45 s
+of data): 4/4 LAPM and login banner, no retrain from data, no `TX send late`.
+
+| Line | Offer | Rate (down/up) | XID result |
+|---|---|---|---|
+| 6311 | V.90, V.42bis | 50666/31200 | V.42bis P0=3 P1=1024 P2=32 |
+| 6313 | V.34, V.42bis | 33600 | V.42bis P0=3 P1=1024 P2=32 |
+| 6311 | V.34, V.44 | 33600, then one 11.6 each way | declined, plain LAPM |
+| 6313 | V.90, V.44 | 50666/31200 | declined, plain LAPM |
+
+The peer does not take V.44, so V.44 still has no live hardware call. These
+calls carried only the login banner: no bulk payload and no LAPM recovery.
+
+D-Modem on CT 128 into 2950 (`half_sip_call2.py`, `ATX3;AT+MS=V90`, 20 LCP
+echoes and 20 pings of 1000 bytes), 4/4 PASS with 0 bad PPP frames: ESS 50666,
+Broadcom 46666, Intel 54666, Agere V.34 31200 (it fell back from V.90 on both
+of its calls that trained; its V.90 attempt is known to be intermittent,
+`docs/dmodem_interop.md`).
+
+Two traps in driving these calls:
+- They refuse multilink, so only one at a time can own `v90ras0`. Dialled
+  together, the other pppds exit with `Couldn't create ppp interface v90ras0:
+  File exists` although the modems are up. With four calls starting together
+  the server also logged `TX send late` four times (5.5-54.8 ms).
+- Killing `half_sip_call2.py` (e.g. with `timeout`) sends no BYE. The old call
+  lingers up to 120 s, and a new one on the same SIP/RTP ports takes its BYE
+  and its RTP, which looks like a failed answer or a failed training. Let it
+  finish, or change ports, and dial only when `/run/v90ras/busy` is empty.
+
 ## TopRouter ISDN stack out of timers (2026-12-21 11:31)
 
 From some time after the 03:30 check, no ISDN call crossed the TopRouter in
