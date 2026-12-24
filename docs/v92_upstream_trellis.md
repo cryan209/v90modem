@@ -351,3 +351,74 @@ capability; that call transferred payload over V.90 (56000/31200)
 instead, so it does **not** establish independent live 64-state
 receive interoperability. The wider digital profile remains opt-in
 until such testing is complete.
+
+### Established vendor DSP and wired SIP rigs (25 December 2026)
+
+The isolated x86-64 Linux build of `9eb687f2` on vmhost CT128 uses the
+updated SpanDSP V.42 source plus the existing configured vendor libraries.
+No production modem server or ATA firmware/configuration was replaced.
+Binary SHA-256: `half_v90modem`
+`1e1413f4af8375af4d5ce3177dcd85e7826f9a4f081adaffb14ee45c58a5292b`,
+`sip_v90_modem`
+`67a74d76009da100e12575bcad9ec7320016180f67359cf3378919612ce7aa12`.
+
+The same binaries were tested with `ME_V92_TRELLIS=16`, 32 and 64 using
+the established D-Modem vendor DSP matrix (paced G.711 network and
+`STREAM=10`). Rates below are the actual final data mode in the engine
+trace, not the DTE's CONNECT speed. Each passing row received 7,340 and
+7,780 exact bytes respectively.
+
+| Peer / law | 16-state selection | 32-state selection | 64-state selection |
+|---|---|---|---|
+| SmartLink μ | V.92 56000/34666 | V.92 56000/34666 | V.92 56000/34666 |
+| SmartLink A | V.92 56000/34666 | V.92 56000/34666 | V.92 56000/34666 |
+| ESS μ | V.92 52000/37333 | V.90 50666/31200 after V.92 | V.92 50666/37333 |
+| ESS A | V.92 48000/37333 | V.92 52000/37333, initial payload failure | V.92 48000/37333 |
+| Broadcom μ | V.92 50666/32000 | V.92 50666/32000 | V.92 50666/32000 |
+| HSF μ | V.34 26400/24000 | not tested | V.34 26400/24000 |
+| HSF A | no CONNECT | not tested | V.34 26400/24000 |
+| Agere μ | V.90 53333/31200 | not tested | V.90 53333/31200 |
+| Intel μ | V.90 52000/31200 | not tested | V.90 52000/31200 |
+
+All nine 64-state-selected calls delivered exact data; five actually
+entered V.92 PCM upstream with B1u lock. SmartLink independently reported
+`CPObj->trellisState = 2` and `trellisType = 2` on both laws. The HSF
+could not form CPd from TRN2u, and Intel did not send CPu; the same
+problems occurred in the 16-state controls, so these are not evidence
+of a regression caused by the new 64-state decoder. The ESS 32-state
+A-law failure contained carrier-loss/command-mode text; two fresh
+32-state calls subsequently passed at 48000/37333 and 52000/37333 and
+the intervening fresh 64-state control passed at 52000/37333. No
+universal 32-state stability or throughput gain is claimed.
+
+For the wired SIP test, the isolated server temporarily registered the
+unused internal test extension and slmodemd in CT100 called through
+Asterisk over PCMU. The same actual 64-state selection was independently
+logged by the caller. The first call reached V.92 48000/36000 after
+one initial peer retrain, with B1u correlation 1.0; LAPM/V.42bis
+transferred 65,536 independent pseudorandom bytes in each direction,
+both SHA-256 acknowledgements matched, and the caller returned to AT/ATH.
+The server verified upstream in 16.84 s; the caller verified downstream
+in 17.36 s.
+
+A physical Conexant CX93001 on the tinyprox HT802 rig was also tested
+with V.92 and PCM upstream enabled. The DTE reported CONNECT 50667,
+but the isolated v90modem SIP endpoint never rang and Asterisk saw no
+call to that endpoint. This was not a qualifying test of our digital
+receiver. The test was hung up, the modem's AT responsiveness and
+`+PIG=1` restoration were confirmed, and no ATA changes were made.
+
+A second fresh wired SIP call selected 64 states and held
+48000/37333, again with B1u correlation 1.0 and only one initial
+peer retrain before DATA. Both sides verified 262,144 independent
+binary bytes and acknowledged matching hashes; receive times
+65.999 s upstream (31.78 kbit/s payload) and 66.478 s downstream.
+No subsequent retrain/fallback occurred in the server's data trace.
+The caller returned to AT/ATH; the server disconnected and
+unregistered. This is independent live digital-role qualification
+via the actual SmartLink DSP and SIP bearer, not a physical modem
+qualification. Retain the opt-in default until more hardware paths
+are tested.
+
+Evidence retained locally under
+`artifacts/trellis64-rig-20261225/` and in the isolated rig directories.
