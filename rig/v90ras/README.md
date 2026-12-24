@@ -2909,8 +2909,23 @@ share core 1.
 The sender asks for the top priority but cannot have it: CT 117 is unprivileged,
 and `chrt` and a negative `nice` are both refused. Lowering the workers' priority
 would only reorder threads inside CT 117, not against the other containers.
-The remedy to try is a larger CPU weight for CT 117 (`pct set 117 --cpuunits`)
-or cores that LibreNMS and netflow do not use, then the same rounds again.
+So the first remedy tried was a larger CPU weight.
+
+**CT 117 CPU weight 100 -> 400 (12:30, `pct set 117 --cpuunits 400`, live and
+persistent; undo with `--delete cpuunits`).** The same four rounds of four calls,
+two at each start offset, across 12:35, 12:40, 12:45 and 12:50:
+
+| Weight | Late sends | Waits > 5 ms | Waits > 10 ms | Longest wait |
+|---|---|---|---|---|
+| 100 | 1 (6.2 ms) | 51 | 10 | 18.8 ms |
+| 400 | 1 (5.3 ms) | 18 | 4 | 18.3 ms |
+
+LibreNMS used as much CPU in both sets (80-89% of a core against 81-99%);
+netflow was quieter in the last two rounds (6-8% against 22-36%). So the
+weight makes waits rarer, not shorter: it is kept, but it is a mitigation. The
+sender's two-tick lead does not cover a thread that is not scheduled at its due
+instant. What would remove the overlap is cores that CT 131 and CT 133 do not
+use; Proxmox currently assigns all three from `cores:` alone.
 
 ## TopRouter ISDN stack out of timers (2026-12-21 11:31)
 
