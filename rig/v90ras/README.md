@@ -2872,11 +2872,45 @@ Two traps in driving these calls:
 - They refuse multilink, so only one at a time can own `v90ras0`. Dialled
   together, the other pppds exit with `Couldn't create ppp interface v90ras0:
   File exists` although the modems are up. With four calls starting together
-  the server also logged `TX send late` four times (5.5-54.8 ms).
+  the server also logged `TX send late` four times (5.5-54.8 ms; next section).
 - Killing `half_sip_call2.py` (e.g. with `timeout`) sends no BYE. The old call
   lingers up to 120 s, and a new one on the same SIP/RTP ports takes its BYE
   and its RTP, which looks like a failed answer or a failed training. Let it
   finish, or change ports, and dial only when `/run/v90ras/busy` is empty.
+
+## Late TX packets: other containers on the same cores (2026-12-25 11:17-11:46)
+
+Four calls dialled together at 10:59:48 logged `TX send late` four times
+between 11:00:01.9 and 11:00:03.6 (9.4, 54.8, 5.5 and 12.4 ms), with five
+frames queued behind the worst one: the bridge had made them on time and the
+sender thread was not running. The journal has no other late send since the
+21 December deploy.
+
+Starting calls together is not enough to cause it. Calls into 2950 from CT 128
+were ended 21 s after answer (before PPP), while every modem thread's scheduler
+wait (`/proc/PID/task/TID/schedstat`) was sampled at 50 Hz:
+
+| Rounds | Late sends | Thread waits > 5 ms | Longest wait |
+|---|---|---|---|
+| 4 x 4 calls, 2 x 2, 2 x 1, away from the marks below | 0 | 2 in all 8 rounds | 9.9 ms |
+| 4 x 4 calls across 11:30, 11:35, 11:40, 11:45 | 1 (6.2 ms) | 9-16 per round | 18.8 ms |
+
+Every five minutes LibreNMS (CT 131, cores 3 and 9) starts its pollers and
+holds core 3 at 70-100% for several seconds; netflow (CT 133, cores 1, 5, 9,
+10) follows and takes core 1 to 95-100%. CT 117 runs on cores 1, 2, 3 and 8,
+and all three containers have the same CPU weight (100). The Ja worker and the
+CP worker want most of a core each during Phases 3 and 4, so four calls training
+at such a mark have too few cores left.
+
+Not proven: the 54.8 ms case was not reproduced, so its link to LibreNMS rests
+on its timing (the batch started at 11:00:01). The test callers in CT 128 also
+share core 1.
+
+The sender asks for the top priority but cannot have it: CT 117 is unprivileged,
+and `chrt` and a negative `nice` are both refused. Lowering the workers' priority
+would only reorder threads inside CT 117, not against the other containers.
+The remedy to try is a larger CPU weight for CT 117 (`pct set 117 --cpuunits`)
+or cores that LibreNMS and netflow do not use, then the same rounds again.
 
 ## TopRouter ISDN stack out of timers (2026-12-21 11:31)
 
