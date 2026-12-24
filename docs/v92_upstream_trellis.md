@@ -296,3 +296,58 @@ The ordinary server binary/source were restored after building the separate
 probe; ordinary slmodemd_map was not replaced. No pending Mac SpanDSP edits
 were included. Server, peer, endpoint and host-driver probe processes were
 confirmed stopped after the final call.
+
+## 6. CPd 32- and 64-state support (25 December 2026)
+
+The PCM-upstream waveform encoder, hard inverse, frame-local Viterbi and
+continuous streaming receiver now honour CPd trellis codes 0/1/2 (16/32/64
+states). Code 3 is still rejected. The convolutional transitions follow
+V.34 Figures 10–12 and Table 13 with V.92 §6.4.4's four-symbol clock.
+The digital profile defaults to 16 states as before;
+`ME_V92_TRELLIS=32` or `ME_V92_TRELLIS=64` selects a wider receive
+trellis when V.92 PCM upstream is negotiated. An analogue modem honours
+the trellis in received CPd without a local override.
+
+When joining B1u midway through the scrambled ones, a three-transition
+frame does not always distinguish all six state registers. The frame
+decoder therefore preserves every end state consistent with the selected
+symbol sequence, resolving ambiguity with subsequent parity observations.
+The streaming decoder inherits that set if necessary. The four-frame
+lookahead and payload bit clock are unchanged.
+
+Regression evidence:
+- All 1,792 state/input transitions match the independently generated
+  V.34 convolutional tables already used by SpanDSP.
+- All CPd rate indices 1–19 round-trip with 16, 32 and 64 states; the
+  exact inverse, single-frame Viterbi with induced symbol errors, and
+  continuous traceback tests pass.
+- Equalised B1u acquisition (including starting 15 frames late) passes
+  for 32 and 64 states, each delivering 400 exact payload frames in
+  each positive case. Data-only inputs do not falsely acquire B1u.
+- `vpcm_loopback_test --all-tests` and `v92_b1u_lock_test` pass.
+
+### Independent D-Modem Go peer
+
+Full-duplex 8 kHz G.711 waveform exchange with D-Modem Go
+`dccd419cc5e0a0e5fca3add3e2b0324f6ff555b0` using Go 1.27.5.
+The Go peer was locally adjusted to allow the longer V.42 detection
+window and recognise the 24.5T Su-bar return phase; its default
+64-state encoder/decoder was not changed. An optional test hook
+selects 16 or 32 for controls. Neither peer bypassed modem training,
+error correction or compression. This is software bearer evidence,
+not an analogue hardware qualification.
+
+| v90modem role | G.711 | CPd states | Down/up (bit/s) | Bytes transferred down/up, exact |
+|---|---|---:|---|---|
+| Analogue caller | μ-law | 64 | 56000/41333 | 65536/65549 |
+| Analogue answerer | A-law | 64 | 56000/41333 | 65536/65549 |
+| Analogue caller | μ-law | 32 | 56000/41333 | 32768/32781 |
+| Analogue caller | A-law | 16 | 56000/41333 | 32768/32781 |
+
+All four negotiated LAPM and V.42bis. The two 64-state runs decoded
+all 2,976 B1u bits as ones. With v90modem as the digital answerer and
+the Go analogue caller, the latter did not advertise the V.92 INFO0a
+capability; that call transferred payload over V.90 (56000/31200)
+instead, so it does **not** establish independent live 64-state
+receive interoperability. The wider digital profile remains opt-in
+until such testing is complete.

@@ -3,7 +3,7 @@
  *
  * ITU-T V.92 (11/2000), §6.3 and §6.4.  The bit-domain modulus core is
  * followed by the CPd-selected constellation, precoder/prefilter and
- * 16-state V.34 convolutional encoder.  The receive side provides both an
+ * 16-, 32- or 64-state V.34 convolutional encoder.  The receive side provides both an
  * exact slicer and an initial two-candidate Viterbi path.
  */
 
@@ -14,7 +14,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* V.92 §6.4.3-.4 incorporates V.34 Table 13 and Figure 10 verbatim. */
+/* V.92 §6.4.3-.4 incorporates V.34 Table 13 and Figures 10-12. */
 static const uint8_t v92_conv_input[8][8] = {
     {0,0,1,1,8,8,9,9}, {3,2,2,3,11,10,10,11},
     {5,5,4,4,13,13,12,12}, {6,7,7,6,14,15,15,14},
@@ -41,6 +41,32 @@ static const uint8_t v92_conv16[16][16] = {
     {0x07,0x06,0x01,0x00,0x07,0x06,0x01,0x00,0x07,0x06,0x01,0x00,0x07,0x06,0x01,0x00},
     {0x0B,0x0A,0x0D,0x0C,0x0B,0x0A,0x0D,0x0C,0x0B,0x0A,0x0D,0x0C,0x0B,0x0A,0x0D,0x0C}
 };
+
+/* CPd codes 0, 1, 2 select V.34 Figures 10, 11 and 12.
+ * The state register is packed T1 first (least significant bit), as is
+ * the table-13 differential label (Y1 first).  V.92 clocks it every 4T. */
+static int trellis_states(unsigned select)
+{
+    return select <= 2 ? 16 << select : 0;
+}
+
+static inline uint8_t conv_next(unsigned select, unsigned t, unsigned y)
+{
+    if (select == 0)
+        return v92_conv16[t][y];
+    unsigned t1 = t & 1, t2 = (t >> 1) & 1, t3 = (t >> 2) & 1;
+    unsigned t4 = (t >> 3) & 1, t5 = (t >> 4) & 1, t6 = (t >> 5) & 1;
+    unsigned y1 = y & 1, y2 = (y >> 1) & 1, y3 = (y >> 2) & 1, y4 = (y >> 3) & 1;
+
+    if (select == 1)
+        return (uint8_t)((t1 << 4) | ((t5 ^ y2) << 3)
+                         | ((t4 ^ y1) << 2) | ((t3 ^ y4) << 1)
+                         | (t2 ^ y2));
+    return (uint8_t)(((t6 ^ t5 ^ ((t5 ^ y1) & t4) ^ y4) << 5)
+                     | ((t6 ^ t5 ^ t3 ^ y3 ^ (y2 & t4)) << 4)
+                     | ((t4 ^ t5 ^ y1) << 3) | (t4 << 2)
+                     | (t1 << 1) | (t2 ^ t4 ^ y2));
+}
 
 #if !defined(__SIZEOF_INT128__)
 #error "V.92 upstream modulus coding requires an unsigned integer wider than 72 bits"
@@ -254,7 +280,7 @@ static bool wave_profile_validate(const v92_cpd_frame_t *cpd, bool receive)
     v92_upstream_profile_t profile;
 
     if (!cpd || !cpd->modulus_present || !cpd->constellations_present
-        || cpd->trellis_select != 0 || cpd_gain(cpd) <= 0.0
+        || !trellis_states(cpd->trellis_select) || cpd_gain(cpd) <= 0.0
         || !wave_data_profile(cpd, &profile))
         return false;
     if (cpd->coeffs_present
@@ -492,7 +518,7 @@ static bool select_equivalence_point(const v92_cpd_frame_t *cpd,
 }
 
 /* §6.4.2-.4 from the modulus encoder's outputs onward: equivalence-class
- * point selection, precoder, prefilter and the 16-state trellis.  The data
+ * point selection, precoder, prefilter and the selected trellis.  The data
  * path reaches it through §6.4.1; RM and RM' (8.7.4, Tables 25/26) are
  * defined directly as Ki, so they enter here. */
 bool v92_upstream_wave_encode_ki(v92_upstream_wave_tx_t *state,
@@ -507,7 +533,8 @@ bool v92_upstream_wave_encode_ki(v92_upstream_wave_tx_t *state,
 
     if (!state || !ki || !samples
         || !v92_upstream_wave_tx_profile_validate(cpd)
-        || !wave_data_profile(cpd, &profile))
+        || !wave_data_profile(cpd, &profile)
+        || state->convolutional_state >= trellis_states(cpd->trellis_select))
         return false;
     for (int i = 0; i < V92_UPSTREAM_INTERVALS; i++)
         if (ki[i] >= profile.moduli[i])
@@ -548,9 +575,9 @@ bool v92_upstream_wave_encode_ki(v92_upstream_wave_tx_t *state,
             int input = v92_conv_input[s0][s1];
 
             /* V.92 §6.4.4 replaces V.34's 2T delays with 4T delays: one
-             * Figure-10 transition follows each four upstream symbols. */
+             * V.34 convolutional transition follows each four upstream symbols. */
             trial.convolutional_state =
-                v92_conv16[trial.convolutional_state][input];
+                conv_next(cpd->trellis_select, trial.convolutional_state, input);
         }
     }
     *state = trial;
@@ -661,7 +688,8 @@ bool v92_upstream_wave_decode_ki(v92_upstream_wave_rx_t *state,
 
     if (!state || !samples || !ki
         || !v92_upstream_wave_profile_validate(cpd)
-        || !wave_data_profile(cpd, &profile))
+        || !wave_data_profile(cpd, &profile)
+        || state->convolutional_state >= trellis_states(cpd->trellis_select))
         return false;
     trial = *state;
     for (int i = 0; i < V92_UPSTREAM_INTERVALS; i++) {
@@ -698,7 +726,7 @@ bool v92_upstream_wave_decode_ki(v92_upstream_wave_rx_t *state,
             int input = v92_conv_input[s0][s1];
 
             trial.convolutional_state =
-                v92_conv16[trial.convolutional_state][input];
+                conv_next(cpd->trellis_select, trial.convolutional_state, input);
         }
     }
     *state = trial;
@@ -792,12 +820,13 @@ bool v92_upstream_wave_decode_viterbi_frame(
     int bits_max)
 {
     v92_upstream_profile_t profile;
-    v92_viterbi_path_t paths[16];
-    v92_viterbi_path_t next[16];
+    v92_viterbi_path_t paths[V92_UPSTREAM_MAX_TRELLIS_STATES];
+    v92_viterbi_path_t next[V92_UPSTREAM_MAX_TRELLIS_STATES];
     int candidates[V92_UPSTREAM_INTERVALS][2];
     double errors[V92_UPSTREAM_INTERVALS][2];
     double gain;
-    int initial_state;
+    int initial_state, states;
+    uint64_t start_mask, end_mask = 0;
     int best_state = -1;
     double best_metric = HUGE_VAL;
     uint8_t best_bits[V92_UPSTREAM_MAX_FRAME_BITS];
@@ -809,8 +838,10 @@ bool v92_upstream_wave_decode_viterbi_frame(
     if (!state || !samples || !bits_out || !v92_upstream_viterbi_supported(cpd)
         || !v92_upstream_wave_profile_validate(cpd)
         || !wave_data_profile(cpd, &profile)
-        || bits_max < v92_upstream_bits_per_frame(profile.drn))
+        || bits_max < v92_upstream_bits_per_frame(profile.drn)
+        || state->convolutional_state >= trellis_states(cpd->trellis_select))
         return false;
+    states = trellis_states(cpd->trellis_select);
     gain = cpd_gain(cpd);
     memcpy(x_hist, state->x_history, sizeof(x_hist));
     memcpy(v_hist, state->v_history, sizeof(v_hist));
@@ -836,19 +867,18 @@ bool v92_upstream_wave_decode_viterbi_frame(
 
     memset(paths, 0, sizeof(paths));
     initial_state = state->convolutional_state;
-    paths[initial_state].valid = true;
-    if (state->any_initial_state) {
-        for (int st = 0; st < 16; st++)
-            paths[st].valid = true;
-        state->any_initial_state = false;
-    }
-    for (int st = 0; st < 16; st++)
+    start_mask = state->any_initial_state ? UINT64_MAX
+                : state->possible_states ? state->possible_states
+                : UINT64_C(1) << initial_state;
+    for (int st = 0; st < states; st++) {
+        paths[st].valid = (start_mask >> st) & 1;
         paths[st].origin = st;
+    }
     for (int group = 0; group < 3; group++) {
         int base = 4*group;
 
         memset(next, 0, sizeof(next));
-        for (int previous = 0; previous < 16; previous++) {
+        for (int previous = 0; previous < states; previous++) {
             if (!paths[previous].valid)
                 continue;
             for (int choices = 0; choices < 16; choices++) {
@@ -874,7 +904,7 @@ bool v92_upstream_wave_decode_viterbi_frame(
                 s0 = subset_label(eta[0], eta[1]);
                 s1 = subset_label(eta[2], eta[3]);
                 input = v92_conv_input[s0][s1];
-                destination = v92_conv16[previous][input];
+                destination = conv_next(cpd->trellis_select, previous, input);
                 if (!next[destination].valid
                     || metric < next[destination].metric) {
                     next[destination] = paths[previous];
@@ -890,7 +920,7 @@ bool v92_upstream_wave_decode_viterbi_frame(
     /* A modulus product may exceed 2^K, so a geometrically valid survivor
      * can still be outside the source alphabet.  Select the cheapest path
      * that also passes the exact §6.4.1 inverse. */
-    for (int destination = 0; destination < 16; destination++) {
+    for (int destination = 0; destination < states; destination++) {
         v92_upstream_rx_state_t data_trial;
         uint8_t ki[V92_UPSTREAM_INTERVALS];
         uint8_t recovered[V92_UPSTREAM_MAX_FRAME_BITS];
@@ -918,7 +948,7 @@ bool v92_upstream_wave_decode_viterbi_frame(
                                          paths[destination].eta[p + 1]);
                     int b = subset_label(paths[destination].eta[p + 2],
                                          paths[destination].eta[p + 3]);
-                    y0_state = v92_conv16[y0_state][v92_conv_input[a][b]];
+                    y0_state = conv_next(cpd->trellis_select, y0_state, v92_conv_input[a][b]);
                 }
                 {
                     int parity = positive_mod(paths[destination].eta[base]
@@ -943,6 +973,26 @@ bool v92_upstream_wave_decode_viterbi_frame(
     if (best_state < 0)
         return false;
 
+    /* With an unknown starting state, several states can have identical
+     * symbol decisions. Three transitions need not identify all six
+     * registers of the 64-state encoder. Keep exactly those states that
+     * could have produced the chosen eta sequence, rather than breaking
+     * the tie arbitrarily and poisoning the next B1u frame. */
+    for (int st = 0; st < states; st++) {
+        int current = st;
+        bool valid = (start_mask >> st) & 1;
+        for (int g = 0; valid && g < 3; g++) {
+            const int *eta = &paths[best_state].eta[4*g];
+            int parity = positive_mod(eta[0] + eta[1] + eta[2] + (current & 1), 2);
+            valid = positive_mod(eta[3] - parity, 2) == 0;
+            current = conv_next(cpd->trellis_select, current,
+                                v92_conv_input[subset_label(eta[0], eta[1])]
+                                              [subset_label(eta[2], eta[3])]);
+        }
+        if (valid)
+            end_mask |= UINT64_C(1) << current;
+    }
+
     for (int i = 0; i < V92_UPSTREAM_INTERVALS; i++) {
         int set = cpd->dfi[i%6];
         int eta = paths[best_state].eta[i];
@@ -964,6 +1014,8 @@ bool v92_upstream_wave_decode_viterbi_frame(
     }
     state->data = best_data;
     state->convolutional_state = (uint8_t)best_state;
+    state->any_initial_state = false;
+    state->possible_states = end_mask == (UINT64_C(1) << best_state) ? 0 : end_mask;
     memcpy(bits_out, best_bits,
            (size_t)v92_upstream_bits_per_frame(profile.drn));
     return true;
@@ -975,7 +1027,7 @@ bool v92_upstream_trellis_init(v92_upstream_trellis_t *state,
 {
     if (!state || !initial || !cpd || !v92_upstream_viterbi_supported(cpd)
         || !v92_upstream_wave_profile_validate(cpd)
-        || initial->convolutional_state >= 16)
+        || initial->convolutional_state >= trellis_states(cpd->trellis_select))
         return false;
     memset(state, 0, sizeof(*state));
     state->cpd = *cpd;
@@ -984,9 +1036,11 @@ bool v92_upstream_trellis_init(v92_upstream_trellis_t *state,
     wave_data_profile(cpd, &state->profile);
     state->data = initial->data;
     state->convolutional_state = initial->convolutional_state;
-    for (int i = 0; i < 16; i++)
+    for (int i = 0; i < trellis_states(cpd->trellis_select); i++)
         state->metric[i] = (initial->any_initial_state
-                           || i == initial->convolutional_state) ? 0.0 : HUGE_VAL;
+                           || (initial->possible_states
+                               ? ((initial->possible_states >> i) & 1)
+                               : i == initial->convolutional_state)) ? 0.0 : HUGE_VAL;
     state->initialized = true;
     return true;
 }
@@ -1029,11 +1083,14 @@ int v92_upstream_trellis_feed(v92_upstream_trellis_t *state,
     double gain;
     uint8_t ki[V92_UPSTREAM_INTERVALS];
     int eta_frame[V92_UPSTREAM_INTERVALS];
-    int previous_frame[3], end_state, emitted_end = 0;
+    int previous_frame[3], end_state, emitted_end = 0, states;
     double stripped[V92_UPSTREAM_INTERVALS];
 
     if (!state || !state->initialized || !samples || !bits_out
         || bits_max < v92_upstream_bits_per_frame(state->profile.drn))
+        return -2;
+    states = trellis_states(state->cpd.trellis_select);
+    if (!states)
         return -2;
     gain = cpd_gain(&state->cpd);
     for (int i = 0; i < V92_UPSTREAM_INTERVALS; i++)
@@ -1060,7 +1117,7 @@ int v92_upstream_trellis_feed(v92_upstream_trellis_t *state,
     }
     for (int group = 0; group < 3; group++) {
         int candidates[4][2];
-        double errors[4][2], next[16], minimum = HUGE_VAL;
+        double errors[4][2], next[V92_UPSTREAM_MAX_TRELLIS_STATES], minimum = HUGE_VAL;
         v92_upstream_survivor_t *back =
             state->history[state->groups%V92_UPSTREAM_TRELLIS_HISTORY];
 
@@ -1068,9 +1125,9 @@ int v92_upstream_trellis_feed(v92_upstream_trellis_t *state,
             two_nearest_points(&state->cpd, 4*group + j,
                                 samples[4*group + j]/gain,
                                 candidates[j], errors[j]);
-        for (int j = 0; j < 16; j++)
+        for (int j = 0; j < states; j++)
             next[j] = HUGE_VAL;
-        for (int previous = 0; previous < 16; previous++) {
+        for (int previous = 0; previous < states; previous++) {
             if (!isfinite(state->metric[previous]))
                 continue;
             for (int choice = 0; choice < 16; choice++) {
@@ -1088,7 +1145,7 @@ int v92_upstream_trellis_feed(v92_upstream_trellis_t *state,
                     continue;
                 input = v92_conv_input[subset_label(eta[0], eta[1])]
                                       [subset_label(eta[2], eta[3])];
-                destination = v92_conv16[previous][input];
+                destination = conv_next(state->cpd.trellis_select, previous, input);
                 if (metric < next[destination]) {
                     next[destination] = metric;
                     back[destination].previous = (uint8_t)previous;
@@ -1097,13 +1154,13 @@ int v92_upstream_trellis_feed(v92_upstream_trellis_t *state,
                 }
             }
         }
-        for (int j = 0; j < 16; j++)
+        for (int j = 0; j < states; j++)
             if (next[j] < minimum)
                 minimum = next[j];
         /* A valid profile has both parities among its adjacent candidates.
          * Normalise each transition so metric magnitude cannot grow with
          * call duration; never collapse the alternatives to one state. */
-        for (int j = 0; j < 16; j++)
+        for (int j = 0; j < states; j++)
             state->metric[j] = next[j] - minimum;
         state->groups++;
     }
@@ -1111,7 +1168,7 @@ int v92_upstream_trellis_feed(v92_upstream_trellis_t *state,
         return 0;
 
     end_state = 0;
-    for (int j = 1; j < 16; j++)
+    for (int j = 1; j < states; j++)
         if (state->metric[j] < state->metric[end_state])
             end_state = j;
     /* Trace the oldest full frame, four frames behind the input. The

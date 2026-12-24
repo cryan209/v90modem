@@ -4,7 +4,7 @@
  * lu is 3.8's LU: TRN2u's level and, per Table 30, the scale of the
  * data-mode signal, which goes out as LU x G x v.
  * The network codec is outside this endpoint. Supports the implemented
- * 16-state upstream encoder; unsupported CPd profiles fail explicitly. */
+ * 16-, 32- and 64-state upstream encoder; unsupported CPd profiles fail explicitly. */
 #ifndef V92_ANALOGUE_PHASE4_H
 #define V92_ANALOGUE_PHASE4_H
 #include "v90_analogue_phase4.h"

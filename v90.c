@@ -6609,7 +6609,12 @@ void v90_enable_v92_mode(v90_state_t *s)
      * explicit v90_set_v92_cpd_profile() call refine it. */
     if (s->v92_gain_q0_16 == 0) {
         s->v92_upstream_drn = 14;      /* (14 + 17) x 8000 / 6 bps */
-        s->v92_trellis_select = 0;     /* 16-state */
+        /* Keep the established digital receive profile as default; wider
+         * trellises can be selected explicitly for interoperability tests.
+         * The analogue transmitter always honours the received CPd. */
+        const char *trellis = getenv("ME_V92_TRELLIS");
+        s->v92_trellis_select = trellis && strcmp(trellis, "64") == 0 ? 2
+                             : trellis && strcmp(trellis, "32") == 0 ? 1 : 0;
         /* Used only until LU_rx is measured (then G is derived; see
          * v90_build_v92_cpd_frame()).  Points are 16-bit, so here G caps
          * the levels at 65535 x G: take Table 30's largest 4G. */

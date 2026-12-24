@@ -121,6 +121,7 @@ static void score(sink_t *s)
         s->wrong += s->bits[i] != s->expected[s->got];
 }
 
+static unsigned trellis_select;
 static int skip_b1u_frames;   /* start the feed this far into B1u */
 
 static void run_case(int member, int lead, double noise, bool with_b1u,
@@ -142,6 +143,7 @@ static void run_case(int member, int lead, double noise, bool with_b1u,
     int got_frames = 0;
 
     make_cpd(&cpd, drn, k3_half);
+    cpd.trellis_select = (uint8_t)trellis_select;
     k = v92_upstream_bits_per_frame(cpd.selected_upstream_drn);
     nsym = lead + (V92_B1U_FRAMES + DATA_FRAMES + TAIL_FRAMES)*12;
     samples = calloc((size_t)nsym, sizeof(double));
@@ -209,9 +211,9 @@ static void run_case(int member, int lead, double noise, bool with_b1u,
                   (unsigned long long)rx->candidates_started);
         }
     }
-    printf("member %d lead %4d noise %3.0f drn %2d k3/2 %d b1u %d: locked %d, "
+    printf("trellis %u member %d lead %4d noise %3.0f drn %2d k3/2 %d b1u %d: locked %d, "
            "%d data frames, %d wrong bits, %llu alignments tried\n",
-           member, lead, noise, (int)cpd.selected_upstream_drn, k3_half ? 1 : 0, with_b1u ? 1 : 0, rx->locked ? 1 : 0,
+           16U << trellis_select, member, lead, noise, (int)cpd.selected_upstream_drn, k3_half ? 1 : 0, with_b1u ? 1 : 0, rx->locked ? 1 : 0,
            got_frames, sink.wrong,
            (unsigned long long)rx->candidates_started);
     free(samples);
@@ -225,6 +227,7 @@ static void run_case(int member, int lead, double noise, bool with_b1u,
 static void test_stream_rates(void)
 {
     int saw_differential = 0;
+    for (int select = 0; select <= 2; select++)
     for (int drn = 1; drn <= 19; drn++) {
         v92_cpd_frame_t c = {0};
         v92_upstream_wave_tx_t tx;
@@ -238,6 +241,7 @@ static void test_stream_rates(void)
 
         c.modulus_present = c.constellations_present = true;
         c.selected_upstream_drn = (uint8_t)drn;
+        c.trellis_select = (uint8_t)select;
         c.gain_q0_16 = 32768;
         /* Minimal even LC for this K also exercises differential folding,
          * unlike an oversized alphabet with R permanently below P/2. */
@@ -253,6 +257,15 @@ static void test_stream_rates(void)
         v92_upstream_wave_tx_init(&tx);
         v92_upstream_wave_rx_init(&initial);
         CHECK(v92_upstream_trellis_init(&stream, &c, &initial), "stream init drn %d", drn);
+        {
+            v92_upstream_wave_rx_t invalid = initial;
+            v92_cpd_frame_t bad = c;
+            invalid.convolutional_state = (uint8_t)(16 << select);
+            CHECK(!v92_upstream_trellis_init(&stream, &c, &invalid), "out of range state");
+            bad.trellis_select = 3;
+            CHECK(!v92_upstream_wave_profile_validate(&bad)
+                  && !v92_upstream_wave_tx_profile_validate(&bad), "reserved trellis code");
+        }
         for (int f = 0; f < 64; f++) {
             int result;
             for (int i = 0; i < k; i++) source[f][i] = (uint8_t)(rnd() & 1);
@@ -510,6 +523,15 @@ int main(void)
         run_case(V92_UPSTREAM_MEMBER_MIN_X, 77, 90.0, true, 6, h, true);
     }
     precode_p1[0] = precode_p1[1] = 0.0;
+    for (trellis_select = 1; trellis_select <= 2; trellis_select++) {
+        run_case(V92_UPSTREAM_MEMBER_MIN_X, 0, 0.0, true, 6, true, true);
+        run_case(V92_UPSTREAM_MEMBER_MIN_X, 503, 30.0, true, 6, true, true);
+        skip_b1u_frames = 15;
+        run_case(V92_UPSTREAM_MEMBER_MIN_X, 503, 30.0, true, 6, true, true);
+        skip_b1u_frames = 0;
+        run_case(V92_UPSTREAM_MEMBER_MIN_X, 200, 30.0, false, 6, true, false);
+    }
+    trellis_select = 0;
     test_stream_rates();
     test_stream_erasure();
     test_erasure_bit_clock();

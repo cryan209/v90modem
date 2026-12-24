@@ -3864,6 +3864,7 @@ static bool test_v92_upstream_waveform_frames(void)
     uint32_t prng = 0x6404B1U;
 
     vpcm_log("Test: V.92 §6.4 upstream constellation/precoder/trellis frames");
+    for (int select = 0; select <= 2; select++)
     for (int filtered = 0; filtered <= 1; filtered++) {
         int first_drn = filtered ? 9 : 1;
         int last_drn = filtered ? 9 : 19;
@@ -3878,6 +3879,7 @@ static bool test_v92_upstream_waveform_frames(void)
             int k = v92_upstream_bits_per_frame((uint8_t)drn);
 
             v92_test_build_upstream_cpd(&cpd, drn, filtered != 0);
+            cpd.trellis_select = (uint8_t)select;
             if (!v92_upstream_wave_profile_validate(&cpd)) {
                 fprintf(stderr,
                         "V.92 upstream waveform rejected profile drn=%d filtered=%d\n",
@@ -3917,11 +3919,11 @@ static bool test_v92_upstream_waveform_frames(void)
             }
         }
     }
-    /* Exercise the 16-state Viterbi path with one deliberately wrong hard
+    /* Exercise each Viterbi path with one deliberately wrong hard
      * decision per frame.  Moving symbol 3 just across its nearest-point
      * boundary flips §6.4.2's Y0 parity; the second candidate is the valid
-     * Figure-10 survivor. */
-    {
+     * trellis survivor. */
+    for (int select = 0; select <= 2; select++) {
         v92_cpd_frame_t cpd;
         v92_upstream_wave_tx_t tx;
         v92_upstream_wave_rx_t rx;
@@ -3932,6 +3934,7 @@ static bool test_v92_upstream_waveform_frames(void)
         int k = v92_upstream_bits_per_frame(9);
 
         v92_test_build_upstream_cpd(&cpd, 9, false);
+        cpd.trellis_select = (uint8_t)select;
         v92_upstream_wave_tx_init(&tx);
         v92_upstream_wave_rx_init(&rx);
         for (int frame = 0; frame < 64; frame++) {
@@ -3960,7 +3963,7 @@ static bool test_v92_upstream_waveform_frames(void)
         }
     }
 
-    vpcm_log("PASS: V.92 §6.4 upstream waveform frames (16-state, drn=1..19, Viterbi correction)");
+    vpcm_log("PASS: V.92 §6.4 upstream waveform frames (16/32/64-state, drn=1..19, Viterbi correction)");
     return true;
 }
 

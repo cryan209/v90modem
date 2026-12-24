@@ -2114,7 +2114,7 @@ static unsigned me_v34_training_fail_retrains(void)
  * INFO0 capability bits set -- slmodemd reports "V92 capabilities: local=1 ,
  * remote=1 , selected=90" the instant it consumes our INFO1d.  Off by default
  * because the PCM-upstream receiver is still experimental: its B1u and
- * 16-state data path now exist, but foreign-bearer timing/equalizer coverage
+ * 16/32/64-state data path now exist, but foreign-bearer timing/equalizer coverage
  * does not.  Set ME_V92_PCM_UPSTREAM=1 to exercise it explicitly. */
 /* ME_V92_PCM_UPSTREAM when set, else the DTE's +PIG (V.250 6.8.5: 0 is
  * "enable PCM upstream"). */

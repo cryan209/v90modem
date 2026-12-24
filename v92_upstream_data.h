@@ -3,7 +3,7 @@
  *
  * Implements the analogue-modem data transmitter and deterministic receiver:
  * GPA (§6.3), the twelve-interval modulus encoder (§6.4.1), precoder and
- * prefilter (§6.4.2), inverse map (§6.4.3), and the initial 16-state V.34
+ * prefilter (§6.4.2), inverse map (§6.4.3), and the 16-, 32- and 64-state V.34
  * convolutional-code/Viterbi path (§6.4.4).
  */
 
@@ -82,8 +82,11 @@ typedef struct {
     uint64_t slicing_errors;
     /* Next Viterbi frame starts from any trellis state (joining a stream
      * part way through, e.g. B1u after its first frame); cleared by the
-     * decode, which leaves the survivor's end state. */
+     * decode. Equal-symbol survivors retain all possible end states until
+     * later parity observations disambiguate them. Zero mask means known
+     * convolutional_state. */
     bool any_initial_state;
+    uint64_t possible_states;
     /* The last decoded frame's symbols as the decoder settled them: the
      * Viterbi survivor's signed constellation points (before the CPd gain G).
      * With no precoder or prefilter coefficients, G times these is what was
@@ -117,8 +120,8 @@ bool v92_upstream_decode_frame(v92_upstream_rx_state_t *state,
                                uint8_t *bits_out,
                                int bits_max);
 
-/* Reference §6.4.2-.4 waveform path.  It currently implements the 16-state
- * convolutional encoder selected by CPd trellis code 0.  Samples are linear
+/* Reference §6.4.2-.4 waveform path.  It implements the
+ * convolutional encoder selected by CPd trellis codes 0, 1 or 2.  Samples are linear
  * values after the CPd gain G; the live G.711 slicer/equalizer sits outside
  * this deterministic core. */
 void v92_upstream_wave_tx_init(v92_upstream_wave_tx_t *state);
@@ -158,7 +161,7 @@ bool v92_upstream_rm_ki(const v92_cpd_frame_t *cpd, bool primed,
 v92_rm_class_t v92_upstream_rm_classify(const v92_cpd_frame_t *cpd,
                                         const uint8_t ki[V92_UPSTREAM_INTERVALS]);
 
-/* Three-transition, 16-state Viterbi decoder.  It keeps the two nearest
+/* Three-transition Viterbi decoder.  It keeps the two nearest
  * points per symbol and uses §6.4.4's Y0 parity/trellis constraint to correct
  * hard-slicer errors.  With precoder coefficients (any CPd for which
  * v92_upstream_viterbi_supported() holds) it first removes the §6.4.2
@@ -174,10 +177,11 @@ bool v92_upstream_wave_decode_viterbi_frame(
     int bits_max);
 
 /* Continuous §6.4.4 trellis for already-equalised, unfiltered u(n).
- * Keep all 16 metrics across frame boundaries; emit one source frame after
+ * Keep all selected-state metrics across frame boundaries; emit one source frame after
  * four frames (48 symbols, 6 ms) of lookahead. This is decoder latency, not
  * a change to the bearer/sample clock. B1u acquisition still uses the short
  * frame decoder above, then seeds this receiver with its known end state. */
+#define V92_UPSTREAM_MAX_TRELLIS_STATES 64
 #define V92_UPSTREAM_TRELLIS_DELAY_FRAMES 4
 #define V92_UPSTREAM_TRELLIS_DELAY_SYMBOLS \
     (V92_UPSTREAM_TRELLIS_DELAY_FRAMES*V92_UPSTREAM_INTERVALS)
@@ -194,8 +198,8 @@ typedef struct {
     v92_cpd_frame_t cpd;
     v92_upstream_profile_t profile;
     v92_upstream_rx_state_t data;
-    double metric[16];
-    v92_upstream_survivor_t history[V92_UPSTREAM_TRELLIS_HISTORY][16];
+    double metric[V92_UPSTREAM_MAX_TRELLIS_STATES];
+    v92_upstream_survivor_t history[V92_UPSTREAM_TRELLIS_HISTORY][V92_UPSTREAM_MAX_TRELLIS_STATES];
     uint64_t groups;
     double decided[V92_UPSTREAM_INTERVALS];
     uint8_t convolutional_state; /* end of the last emitted frame */
