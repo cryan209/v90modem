@@ -200,6 +200,8 @@ SPAN_DECLARE(const char *) v42_status_to_str(int status)
         return "V.42 unsupported";
     case V42_STATUS_XID_NEGOTIATED:
         return "V.42 XID negotiated";
+    case V42_STATUS_XID_UPDATED:
+        return "V.42 live XID link parameters updated";
     case SIG_STATUS_LINK_CONNECTED:
     case SIG_STATUS_LINK_DISCONNECTED:
     case SIG_STATUS_LINK_ERROR:
@@ -376,6 +378,58 @@ static bool valid_v44(const v42_v44_parameters_t *v)
 
 static int smaller_v44(int a, int b) { return a < b ? a : b; }
 
+/* V.42 7.6/8.10.1/9.2.3/9.2.4: accept live link parameter
+   negotiation without invalidating already transmitted/prefetched I frames.
+   The responder can choose any value between the proposal and defaults.
+   We cannot know which old-size incoming I frames the peer still has
+   to retransmit, so do not shrink our receive limits mid-connection.
+   For our transmit direction, protect the retained I-frame queue. */
+static int update_live_xid(v42_state_t *ss, v42_config_parameters_t *p, bool response)
+{
+    lapm_state_t *s = &ss->lapm;
+    int pending = (s->info_put - s->info_acked + V42_INFO_FRAMES) % V42_INFO_FRAMES;
+    int minimum_n401 = 1;
+    for (int i = s->info_acked; i != s->info_put; i = (i + 1) % V42_INFO_FRAMES)
+    {
+        if (s->info_buf[i].len - 3 > minimum_n401)
+            minimum_n401 = s->info_buf[i].len - 3;
+    }
+    if (p->v42_tx_n401 < minimum_n401
+        || p->v42_tx_window_size_k < pending
+        || p->v42_rx_n401 < s->rx_n401
+        || p->v42_rx_window_size_k < s->rx_window_size_k)
+    {
+        /* A responder can state a conservative (larger) value. A response
+           cannot be unilaterally changed: reject an unsafe agreement. */
+        if (response)
+            return -1;
+        if (p->v42_tx_n401 < minimum_n401) p->v42_tx_n401 = minimum_n401;
+        if (p->v42_tx_window_size_k < pending) p->v42_tx_window_size_k = pending;
+        if (p->v42_rx_n401 < s->rx_n401) p->v42_rx_n401 = s->rx_n401;
+        if (p->v42_rx_window_size_k < s->rx_window_size_k) p->v42_rx_window_size_k = s->rx_window_size_k;
+    }
+    /* V.42bis 5.1/5.6: compression parameters are fixed for the duration
+       of the established error-corrected connection. V.44 7.3/7.4:
+       this implementation negotiated XID mode (C0.N=0), not EPM.
+       Preserve all dictionary settings/history, including when the
+       live XID omits a private negotiation group. */
+    if (!ss->negotiated.valid)
+    {
+        /* A connection established by SABME with no XID has no codec. */
+        memset(&ss->negotiated,0,sizeof(ss->negotiated));
+        ss->negotiated.compression_p1 = 512;
+        ss->negotiated.compression_p2 = 6;
+    }
+    ss->negotiated.valid = true;
+    ss->negotiated.tx_n401 = s->tx_n401 = p->v42_tx_n401;
+    ss->negotiated.rx_n401 = s->rx_n401 = p->v42_rx_n401;
+    ss->negotiated.tx_window_size_k = s->tx_window_size_k = p->v42_tx_window_size_k;
+    ss->negotiated.rx_window_size_k = s->rx_window_size_k = p->v42_rx_window_size_k;
+    ss->negotiated.xid_optional_functions_octets = s->xid_optional_functions_octets;
+    report_rx_status_change(ss,V42_STATUS_XID_UPDATED);
+    return 0;
+}
+
 static int receive_xid(v42_state_t *ss, const uint8_t *frame, int len)
 {
     lapm_state_t *s;
@@ -395,6 +449,9 @@ static int receive_xid(v42_state_t *ss, const uint8_t *frame, int len)
 
     s = &ss->lapm;
     if (len < 3 || frame[2] != FI_GENERAL)
+        return -1;
+    /* V.42 8.7.1: release is not a compression negotiation. */
+    if (s->state == LAPM_RELEASE || ss->release_ua_stage || ss->release_ua_tail_bits)
         return -1;
     config = ss->config;
     /* V.42 8.10.2, 9.2.3/9.2.4: stage the proposed values until the
@@ -593,6 +650,8 @@ static int receive_xid(v42_state_t *ss, const uint8_t *frame, int len)
     if (response && v44_present && ss->config.v44_enabled
         && (peer_directions & ~ss->config.v44.directions))
         return -1;
+    if (s->state == LAPM_DATA)
+        return update_live_xid(ss,&config,response);
     ss->negotiated.v44_valid = v44_present && ss->config.v44_enabled;
     memset(&ss->negotiated.v44, 0, sizeof(ss->negotiated.v44));
     if (ss->negotiated.v44_valid)
@@ -618,6 +677,7 @@ static int receive_xid(v42_state_t *ss, const uint8_t *frame, int len)
     ss->negotiated.rx_window_size_k = s->rx_window_size_k = config.v42_rx_window_size_k;
     ss->negotiated.xid_optional_functions_octets = s->xid_optional_functions_octets;
     ss->negotiated.compression_p0 = config.comp;
+    ss->negotiated.v42bis_initiator_local = response;
     ss->negotiated.compression_p1 = config.comp_dict_size;
     ss->negotiated.compression_p2 = config.comp_max_string;
     report_rx_status_change(ss, V42_STATUS_XID_NEGOTIATED);
@@ -712,9 +772,13 @@ static void transmit_xid(v42_state_t *ss, uint8_t addr)
        so it goes last.  An offer of V.44 alone (no V.42bis configured) keeps
        its V.44-only form. */
     {
-        bool v44_out = (addr == s->cmd_addr && ss->config.v44_enabled)
-                       || (addr == s->rsp_addr && ss->negotiated.valid && ss->negotiated.v44_valid);
-        bool v42bis_out = !v44_out || (addr == s->cmd_addr && ss->config.comp != 0);
+        bool live = s->state == LAPM_DATA && ss->negotiated.valid;
+        bool rsp = addr == s->rsp_addr;
+        bool agreed = live || (rsp && ss->negotiated.valid);
+        bool v44_out = live ? ss->negotiated.v44_valid
+                       : (!rsp && ss->config.v44_enabled)
+                         || (rsp && ss->negotiated.valid && ss->negotiated.v44_valid);
+        bool v42bis_out = !v44_out || (!live && !rsp && ss->config.comp != 0);
 
         if (v42bis_out)
         {
@@ -742,29 +806,30 @@ static void transmit_xid(v42_state_t *ss, uint8_t addr)
                11 Both directions. */
             *buf++ = PI_V42BIS_COMPRESSION_REQUEST;
             *buf++ = 1;
-            *buf++ = (addr == s->rsp_addr && ss->negotiated.valid)
-                         ? ss->negotiated.compression_p0 : ss->config.comp;
+            int p0 = agreed ? ss->negotiated.compression_p0 : ss->config.comp;
+            /* Re-express the existing directions relative to the
+               initiator of this XID, which may be the opposite DCE. */
+            if (live && ss->negotiated.v42bis_initiator_local != !rsp)
+                p0 = ((p0 & 1) << 1) | ((p0 & 2) >> 1);
+            *buf++ = p0;
 
             /* V.42bis P1 */
             *buf++ = PI_V42BIS_NUM_CODEWORDS;
             *buf++ = 2;
-            put_net_unaligned_uint16(buf, (addr == s->rsp_addr && ss->negotiated.valid)
-                                         ? ss->negotiated.compression_p1 : ss->config.comp_dict_size);
+            put_net_unaligned_uint16(buf, agreed ? ss->negotiated.compression_p1 : ss->config.comp_dict_size);
             buf += 2;
 
             /* V.42bis P2 */
             *buf++ = PI_V42BIS_MAX_STRING_LENGTH;
             *buf++ = 1;
-            *buf++ = (addr == s->rsp_addr && ss->negotiated.valid)
-                         ? ss->negotiated.compression_p2 : ss->config.comp_max_string;
+            *buf++ = agreed ? ss->negotiated.compression_p2 : ss->config.comp_max_string;
 
             len += group_len;
         }
 
         if (v44_out)
         {
-            const v42_v44_parameters_t *v = addr == s->cmd_addr
-                                           ? &ss->config.v44 : &ss->negotiated.v44;
+            const v42_v44_parameters_t *v = live || rsp ? &ss->negotiated.v44 : &ss->config.v44;
             int values[] = {v->capability, v->directions, v->tx_codewords, v->rx_codewords,
                             v->tx_max_string, v->rx_max_string, v->tx_history, v->rx_history};
             static const int widths[] = {1, 1, 2, 2, 1, 1, 2, 2};

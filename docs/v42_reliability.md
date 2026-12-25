@@ -446,3 +446,85 @@ but none of the vendor logs contained an ACK overtaking the rewind
 cursor; the crossing is demonstrated by the two-ended fault injection,
 not claimed as a vendor hardware reproduction. No production service
 or physical modem settings changed.
+
+### Mid-connection XID and compression history (25 December 2026)
+
+V.42 7.6 and 8.10 permit link-parameter negotiation after connection
+establishment. V.42bis 5.1 explicitly fixes the compression parameters
+for the duration of that error-corrected connection; 5.6 resets the
+dictionary on L-ESTABLISH or destructive L-SIGNAL, not ordinary XID.
+V.44 7.3/7.4.1 similarly keeps the negotiated capability in effect;
+the separate EPM/C-PARM procedure of 7.4.2 would require no data
+in transit and both sides to have negotiated that mode. We negotiate
+XID mode (C0.N=0), not EPM.
+
+**Reproduction:** two independently running data stacks, with 1,024
+known bytes transferred and acknowledged in both directions to warm
+the dictionaries, receive a valid peer XID either before the next
+burst or while the next burst is outstanding. The other codec has not
+reset. Vary recipient (caller/answerer), compression (V.42bis/V.44),
+and content (link-only or identical compression parameters). With
+the original implementation, 14 of 16 cases failed: even an identical
+XID called ds_compression_release(), lost partially flushed encoder
+output, recreated dictionaries, and sometimes led to C-ERROR or a
+truncated/incorrect byte stream. A link-only XID also silently changed
+the active compression parameters back to plain LAPM.
+
+Fix:
+
+* Parse and validate the whole XID; once LAPM is established, update
+  only link-layer parameters. Preserve the original P0/P1/P2 and/or
+  V.44 parameters, partial compressed output and codecs. Re-state the
+  active compression agreement rather than agreeing to a mid-call
+  codec/parameter change. V.42bis P0 is relative to the original
+  negotiation initiator: when an XID is initiated by the opposite
+  entity later, swap the direction bits in the response, not the
+  running codec's direction.
+* Distinguish a V.42 live link-parameter update from initial XID
+  negotiation in the status callback. The data stack does not
+  re-emit the initial DS_LINK_XID_NEGOTIATED event, which would
+  reinitialize codecs or reapply connection-establishment policy.
+  Actual SABME/link re-establishment still resets dictionaries as
+  required. An established plain LAPM connection cannot acquire a
+  compressor via a late XID. XID cannot restart compression during
+  DISC/UA release.
+* V.42 9.2.3/9.2.4 permit a responder to select a value between the
+  initiator's proposal and the default. When shrinking transmit
+  N401/k on a live link, protect every retained (including
+  prefetched/rewound) I-frame and its window slot; once those are
+  acknowledged, a later negotiation can select smaller limits.
+  Retain the existing receive allowance against old-size I-frames
+  still outstanding at the peer, whose queue is not visible locally.
+  If acting as initiator, do not silently accept an unsafe smaller
+  response. This is deliberately conservative, not full support for
+  arbitrary active renegotiation or V.44 EPM.
+
+All 34 new data-stack cases pass: the original 16 plus unilateral
+compression directions, attempts to change an established compression
+agreement, malformed XID, and plain LAPM attempts to enable compression.
+The drained cases inject a complete CRC-valid HDLC frame into the idle
+bit direction, capture the actual response, and check both original
+dictionary streams' final 2,048-byte payloads; pending cases inject at
+the decoded-frame seam while the two real data streams run normally,
+capture the serialized response, and check exact payloads. Initial
+compression-negotiated event count remains one per endpoint.
+
+Two additional wire tests with a separate scripted HDLC peer negotiate
+N401=16/k=2 after direct SABME. When five 128-octet frames are still
+outstanding, the response retains TX N401=128 and k=5; their cumulative
+ACK is accepted. A subsequent drained negotiation selects TX N401=16
+and k=2 and the wire observes exactly two small frames before another
+ACK allows the third. RX keeps N401=128/k=15 and accepts a full old-size
+incoming I-frame. This does not depend on private-state inspection.
+
+Regression: 165 link checks, 209 data-stack checks and 111 stress
+cases passed; both stress and data-stack suites also passed with
+duplicate-RR compatibility enabled. Throughput and V.42bis suites
+passed. Two full V.90 engine pairs (mu-law and A-law) exchanged
+32 KiB exact each way at 56,000/31,200 on the isolated build.
+Ten D-Modem vendor-DSP V.90/V.92 regression calls each delivered
+7,340 bytes down / 7,780 up exactly (Smart Link and ESS both modes,
+HSF, PCTel, Agere, Broadcom, Intel, SM56). None of those ten peers
+issued a live XID; the live-XID reproduction/validation is via the
+independent HDLC/data-stack test peers, not a physical hardware
+qualification. No live Asterisk service or ATA settings changed.

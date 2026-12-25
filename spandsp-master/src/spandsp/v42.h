@@ -45,7 +45,9 @@ typedef enum
     V42_STATUS_DETECTING = 0,
     V42_STATUS_DETECTION_SUCCEEDED = 1,
     V42_STATUS_DETECTION_UNSUPPORTED = 2,
-    V42_STATUS_XID_NEGOTIATED = 3
+    V42_STATUS_XID_NEGOTIATED = 3,
+    /* Only link-layer parameters may change during a live XID. Not C-INIT. */
+    V42_STATUS_XID_UPDATED = 4
 } v42_status_t;
 
 /* V.44 Annex A: parameters are relative to the sending/local endpoint,
@@ -68,6 +70,9 @@ typedef struct
     int rx_window_size_k;
     int xid_optional_functions_octets;
     int compression_p0;
+    /* V.42bis P0 is relative to the original compression negotiation,
+       not to the initiator of any later link-layer XID. */
+    bool v42bis_initiator_local;
     int compression_p1;
     int compression_p2;
     bool v44_valid;

@@ -282,6 +282,7 @@ typedef struct {
     int rx_len;
     bool connected;
     bool xid;
+    int xid_count;
     bool failed;
 } lapm_endpoint_t;
 
@@ -306,10 +307,161 @@ static void lapm_event(void *ctx, ds_link_event_t event)
 
     if (event == DS_LINK_CONNECTED)
         ep->connected = true;
-    else if (event == DS_LINK_XID_NEGOTIATED)
+    else if (event == DS_LINK_XID_NEGOTIATED) {
         ep->xid = true;
+        ep->xid_count++;
+    }
     else if (event == DS_LINK_ERROR || event == DS_LINK_UNSUPPORTED)
         ep->failed = true;
+}
+
+typedef struct { uint8_t bytes[96]; int len, count; } live_xid_wire_t;
+
+static void capture_live_xid(void *ctx,const uint8_t *p,int n,int ok)
+{
+    live_xid_wire_t *w = ctx;
+    if (ok && n>=3 && n<=(int)sizeof(w->bytes) && (p[1]&0xef)==0xaf && p[2]==0x82) {
+        memcpy(w->bytes,p,(size_t)n);
+        w->len=n;
+        w->count++;
+    }
+}
+
+static bool xid_wire_contains(const live_xid_wire_t *w,const uint8_t *seq,int len)
+{
+    for (int i=0;i+len<=w->len;i++)
+        if (!memcmp(w->bytes+i,seq,(size_t)len)) return true;
+    return false;
+}
+
+/* V.42bis 5.1/5.6 and V.44 7.3/7.4.1: XID after SABME
+   is not C-INIT. Exercise two independent codecs with a warmed dictionary,
+   then inject a valid peer XID at the LAPM frame receive seam. The peer
+   continues to encode/decode with its original dictionary. */
+static void test_live_xid_dictionary(int compression, int p0, bool reverse,
+                                     int full, bool pending)
+{
+    data_stack_t caller = {0}, answerer = {0};
+    lapm_endpoint_t ce = {0}, ae = {0};
+    bool ci = false, ai = false, ok = false;
+    data_stack_t *target = reverse ? &caller : &answerer;
+    v42_negotiated_parameters_t before, after;
+    live_xid_wire_t captured = {0};
+    hdlc_tx_state_t *injector = NULL;
+    hdlc_rx_state_t *wire = NULL;
+    uint8_t xid[96] = {reverse ? 1 : 3,0xaf,0x82,
+        0x80,0,19,3,3,0x8a,0x89,0,5,2,4,0,6,2,4,0,7,1,15,8,1,15};
+    int len = 25;
+    uint8_t bis[] = {0xf0,0,15,0,3,'V','4','2',1,1,3,2,2,4,0,3,1,32};
+    uint8_t v44[] = {0xff,0x40,3,'V','4','4',0x41,1,0,0x42,1,3,
+        0x43,2,2,0,0x44,2,2,0,0x45,1,32,0x46,1,32,
+        0x47,2,4,0,0x48,2,4,0};
+    if (full) {
+        bis[10] = full==2 ? (compression==0 ? 3 : 0) : reverse ? ((p0&1)<<1)|((p0&2)>>1) : p0;
+        if (full==2) v44[11]=1;
+        const uint8_t *tail = compression == 44 ? v44 : bis;
+        int n = compression == 44 ? sizeof(v44) : sizeof(bis);
+        memcpy(xid+len,tail,(size_t)n);
+        len += n;
+    }
+    if (full==3) xid[5]=0xff; /* malformed group length: no response/commit */
+    ce.tx_len = ae.tx_len = 1024;
+    for (int i=0;i<2048;i++) {
+        ce.tx[i]=(uint8_t)("ABCDABCCDCBA"[i%12] + (i%60)/12);
+        ae.tx[i]=(uint8_t)("WXYZZYXXYYZZ"[i%12] + (i%60)/12);
+    }
+    if (compression == 44) {
+        ci = ds_init_v44(&caller,true,false,9600,NULL,lapm_pull,&ce,lapm_push,&ce,lapm_event,&ce)==0;
+        ai = ds_init_v44(&answerer,false,false,9600,NULL,lapm_pull,&ae,lapm_push,&ae,lapm_event,&ae)==0;
+    } else {
+        ci = ds_init_v42_ex(&caller,true,false,9600,p0,1024,32,lapm_pull,&ce,lapm_push,&ce,lapm_event,&ce)==0;
+        ai = ds_init_v42_ex(&answerer,false,false,9600,p0,1024,32,lapm_pull,&ae,lapm_push,&ae,lapm_event,&ae)==0;
+    }
+    if (!ci || !ai) goto done;
+    for (int i=0;i<9600*10;i++) {
+        ds_rx_put_bit(&answerer,ds_tx_get_bit(&caller));
+        ds_rx_put_bit(&caller,ds_tx_get_bit(&answerer));
+        if (ce.rx_len==1024 && ae.rx_len==1024
+            && ds_lapm_tx_drained(&caller) && ds_lapm_tx_drained(&answerer)) break;
+    }
+    if (ce.rx_len!=1024 || ae.rx_len!=1024
+        || memcmp(ce.rx,ae.tx,1024) || memcmp(ae.rx,ce.tx,1024)
+        || v42_get_negotiated_parameters(target->v42,&before)) goto done;
+    wire = hdlc_rx_init(NULL,false,false,1,capture_live_xid,&captured);
+    if (!wire) goto done;
+    if (pending) {
+        ce.tx_len=ae.tx_len=2048;
+        /* Ensure the next burst is still outstanding in LAPM when the
+           negotiation arrives. DTE and compressor queues are live. */
+        for (int i=0;i<128;i++) {
+            ds_rx_put_bit(&answerer,ds_tx_get_bit(&caller));
+            ds_rx_put_bit(&caller,ds_tx_get_bit(&answerer));
+        }
+        if (ds_lapm_tx_drained(target)) goto done;
+        /* Inject at the decoded-frame seam while both streams continue
+           clocking unchanged. This tests outstanding/partially sent data. */
+        lapm_receive(target->v42,xid,len,1);
+    } else {
+        /* Both payload queues are drained. Introduce a complete HDLC XID
+           with CRC and flags in the otherwise idle bit direction, and
+           observe the response independently on the real HDLC path. */
+        injector = hdlc_tx_init(NULL,false,1,false,NULL,NULL);
+        if (!injector) goto done;
+        hdlc_tx_flags(injector,16);
+        if (hdlc_tx_frame(injector,xid,len)) goto done;
+        for (int i=0;i<2048;i++) {
+            ds_rx_put_bit(target,hdlc_tx_get_bit(injector));
+            int bit=ds_tx_get_bit(target);
+            hdlc_rx_put_bit(wire,bit);
+            ds_rx_put_bit(reverse?&answerer:&caller,bit);
+        }
+        ce.tx_len=ae.tx_len=2048;
+    }
+    if (v42_get_negotiated_parameters(target->v42,&after)) goto done;
+    bool same = before.compression_p0 == after.compression_p0
+         && before.v42bis_initiator_local == after.v42bis_initiator_local
+         && before.compression_p1 == after.compression_p1
+         && before.compression_p2 == after.compression_p2
+         && before.v44_valid == after.v44_valid
+         && (!before.v44_valid || !memcmp(&before.v44,&after.v44,sizeof(before.v44)));
+    for (int i=0;i<9600*10;i++) {
+        int cbit=ds_tx_get_bit(&caller);
+        ds_rx_put_bit(&answerer,cbit);
+        int abit=ds_tx_get_bit(&answerer);
+        ds_rx_put_bit(&caller,abit);
+        hdlc_rx_put_bit(wire,reverse?cbit:abit);
+        if (ce.failed || ae.failed) break;
+        if (ce.rx_len==2048 && ae.rx_len==2048
+            && ds_lapm_tx_drained(&caller) && ds_lapm_tx_drained(&answerer)) break;
+    }
+    bool reply_ok;
+    if (compression==44) {
+        const uint8_t seq[] = {0xff,0x40,3,'V','4','4',0x41,1,0,0x42,1,
+                               (uint8_t)before.v44.directions};
+        reply_ok = xid_wire_contains(&captured,seq,sizeof(seq));
+    } else {
+        int reply_p0=reverse?((p0&1)<<1)|((p0&2)>>1):p0;
+        const uint8_t seq[] = {0xf0,0,15,0,3,'V','4','2',1,1,(uint8_t)reply_p0,
+                               2,2,4,0,3,1,32};
+        reply_ok = xid_wire_contains(&captured,seq,sizeof(seq));
+    }
+    ok = same && (full==3 ? captured.count==0 : reply_ok && captured.count==1)
+      && ce.xid_count==1 && ae.xid_count==1
+      && ds_link_is_ready(&caller) && ds_link_is_ready(&answerer)
+      && !ce.failed && !ae.failed && ce.rx_len==2048 && ae.rx_len==2048
+      && !memcmp(ce.rx,ae.tx,2048) && !memcmp(ae.rx,ce.tx,2048);
+    if (!ok) fprintf(stderr,"live XID comp=%d p0=%d reverse=%d full=%d pending=%d same=%d reply=%d count=%d rx=%d/%d failed=%d/%d\n",
+                     compression,p0,reverse,full,pending,same,reply_ok,captured.count,ce.rx_len,ae.rx_len,ce.failed,ae.failed);
+done:
+    if (wire) hdlc_rx_free(wire);
+    if (injector) hdlc_tx_free(injector);
+    if (ci) ds_release(&caller);
+    if (ai) ds_release(&answerer);
+    char label[128];
+    snprintf(label,sizeof(label),"%s live XID P0=%d role=%s %s %s preserves dictionary and data",
+             compression==44?"V.44":compression==0?"plain LAPM":"V.42bis",p0,reverse?"caller":"answerer",
+             full==3?"malformed":full==2?"attempted change":full?"same parameters":"link-only",pending?"pending":"drained");
+    CHECK(ok,label);
 }
 
 /* V.42 7.7 and 8.7.1: drain compressor and acknowledged frame queue
@@ -1347,6 +1499,23 @@ int main(void)
     test_raw_roundtrip();
     test_packed_byte_helpers();
     test_v14_v90_style_reservoir();
+    for (int comp=3; comp<=44; comp+=41)
+        for (int reverse=0; reverse<2; reverse++)
+            for (int full=0; full<2; full++)
+                for (int pending=0; pending<2; pending++)
+                    test_live_xid_dictionary(comp,3,reverse,full,pending);
+    for (int p0=1; p0<=2; p0++)
+        for (int reverse=0; reverse<2; reverse++)
+            for (int full=0;full<2;full++)
+                test_live_xid_dictionary(3,p0,reverse,full,false);
+    for (int comp=3;comp<=44;comp+=41)
+        for (int reverse=0;reverse<2;reverse++)
+            test_live_xid_dictionary(comp,3,reverse,2,false);
+    for (int comp=3;comp<=44;comp+=41)
+        for (int reverse=0;reverse<2;reverse++)
+            test_live_xid_dictionary(comp,3,reverse,3,false);
+    for (int reverse=0;reverse<2;reverse++)
+        test_live_xid_dictionary(0,0,reverse,2,false);
     test_orderly_drain(0);
     test_orderly_drain(3);
     test_orderly_drain(44);

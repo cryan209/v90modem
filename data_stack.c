@@ -261,6 +261,13 @@ static void ds_v42_status(void *user_data, int status)
     case V42_STATUS_DETECTION_SUCCEEDED:
         event = DS_LINK_DETECTED;
         break;
+    case V42_STATUS_XID_UPDATED:
+        /* L-SETPARM on an established link is not C-INIT. The compressed
+           stream, partial encoder output and dictionaries remain live.
+           Do not re-emit the initial DS_LINK_XID_NEGOTIATED event: its
+           consumers enforce the DTE's connection-establishment policy. */
+        report = false;
+        break;
     case V42_STATUS_XID_NEGOTIATED:
     {
         v42_negotiated_parameters_t p;
@@ -293,7 +300,7 @@ static void ds_v42_status(void *user_data, int status)
         {
             /* Annex A P0 bit 0 means initiator->responder. SpanDSP's codec
                API uses bit 1 for local encoding and bit 0 for decoding. */
-            int local_p0 = s->calling_party
+            int local_p0 = p.v42bis_initiator_local
                            ? ((p.compression_p0 & 1) << 1) | ((p.compression_p0 & 2) >> 1)
                            : p.compression_p0;
             s->v42bis = v42bis_init(NULL, local_p0, p.compression_p1, p.compression_p2,

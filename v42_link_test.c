@@ -24,7 +24,7 @@ typedef struct {
     bool detection_succeeded;
     bool detection_unsupported;
     bool xid_negotiated;
-    int xid_events;
+    int xid_events, xid_updates;
     bool connected;
     bool disconnected;
     bool link_error;
@@ -90,6 +90,9 @@ static void status_changed(void *user_data, int status)
     case V42_STATUS_XID_NEGOTIATED:
         ep->xid_negotiated = true;
         ep->xid_events++;
+        break;
+    case V42_STATUS_XID_UPDATED:
+        ep->xid_updates++;
         break;
     case SIG_STATUS_LINK_CONNECTED:
         ep->connected = true;
@@ -720,6 +723,8 @@ done:
 typedef struct {
     int disc, poll, supervisory, info;
     uint8_t last_ns;
+    int last_info_len;
+    xid_wire_t xid;
 } ack_wire_t;
 
 static void capture_ack_wire(void *user, const uint8_t *p, int n, int ok)
@@ -727,6 +732,8 @@ static void capture_ack_wire(void *user, const uint8_t *p, int n, int ok)
     ack_wire_t *w = user;
     if (!ok || n < 2) return;
     if (n == 2 && p[1] == 0x53) w->disc++;
+    if (n >= 3 && (p[1]&0xef)==0xaf && p[2]==0x82)
+        capture_v44_xid(&w->xid,p,n,ok);
     if (n == 3 && (p[1] & 3) == 1) {
         w->supervisory++;
         if (p[0] == 1 && (p[2] & 1)) w->poll++;
@@ -734,6 +741,7 @@ static void capture_ack_wire(void *user, const uint8_t *p, int n, int ok)
     if (n >= 3 && !(p[1] & 1)) {
         w->info++;
         w->last_ns = p[1] >> 1;
+        w->last_info_len = n-3;
     }
 }
 
@@ -744,6 +752,104 @@ static void pump_ack_wire(v42_state_t *rx, hdlc_tx_state_t *peer,
         v42_rx_bit(rx,hdlc_tx_get_bit(peer));
         hdlc_rx_put_bit(wire,v42_tx_bit(rx));
     }
+}
+
+/* Read response N401/k in transmitter-relative order (Table 11). */
+static bool live_xid_response_limits(const xid_wire_t *w,int tx_n,int rx_n,int tx_k,int rx_k)
+{
+    if (w->len<8 || w->bytes[3]!=0x80) return false;
+    int end=6+(w->bytes[4]<<8)+w->bytes[5], vals[4]={-1,-1,-1,-1};
+    if (end>w->len) return false;
+    for (int i=6;i+2<=end;) {
+        int id=w->bytes[i++], n=w->bytes[i++];
+        if (i+n>end) return false;
+        if (id>=5 && id<=8 && n>=1 && n<=2) {
+            int value=n==2 ? (w->bytes[i]<<8)|w->bytes[i+1] : w->bytes[i];
+            vals[id-5]=id<=6 ? value/8 : value;
+        }
+        i+=n;
+    }
+    return vals[0]==tx_n && vals[1]==rx_n && vals[2]==tx_k && vals[3]==rx_k;
+}
+
+/* XID after direct SABME: a responder may choose a value between
+   the proposal and default. Protect outstanding frames before agreeing to
+   a smaller N401/k, and then apply smaller TX limits after their ACK.
+   Incoming old-size retransmissions must remain acceptable. */
+static bool live_xid_limits(bool pending)
+{
+    endpoint_t ep = {0};
+    ack_wire_t w = {0};
+    v42_state_t *rx=v42_init(NULL,false,false,get_payload,put_payload,&ep);
+    hdlc_tx_state_t *peer=hdlc_tx_init(NULL,false,1,false,NULL,NULL);
+    hdlc_rx_state_t *wire=hdlc_rx_init(NULL,false,false,1,capture_ack_wire,&w);
+    v42_negotiated_parameters_t negotiated;
+    bool ok=false;
+    int first = pending ? 5 : 0;
+    if (!rx || !peer || !wire) goto done;
+    v42_set_status_callback(rx,status_changed,&ep);
+    v42_set_bit_rate(rx,9600);
+    if (v42_set_link_parameters(rx,2,2,16,16)) goto done;
+    v42_restart(rx);
+    hdlc_tx_flags(peer,16);
+    const uint8_t sabme[]={3,0x7f};
+    if (hdlc_tx_frame(peer,sabme,sizeof(sabme))) goto done;
+    pump_ack_wire(rx,peer,wire,384);
+    if (!ep.connected || !v42_tx_drained(rx)) goto done;
+    if (pending) {
+        ep.tx_len=5*128;
+        for (int i=0;i<9600 && w.info<5;i++) pump_ack_wire(rx,peer,wire,1);
+        if (w.info!=5 || w.last_info_len!=128 || v42_tx_drained(rx)) goto done;
+    }
+    const uint8_t xid[]={3,0xaf,0x82,0x80,0,19,3,3,0x8a,0x89,0,
+                         5,2,0,128,6,2,0,128,7,1,2,8,1,2};
+    if (hdlc_tx_frame(peer,xid,sizeof(xid))) goto done;
+    pump_ack_wire(rx,peer,wire,1024);
+    if (v42_get_negotiated_parameters(rx,&negotiated)
+        || !live_xid_response_limits(&w.xid,pending?128:16,128,pending?5:2,15)
+        || negotiated.tx_n401!=(pending?128:16)
+        || negotiated.tx_window_size_k!=(pending?5:2)
+        || negotiated.rx_n401!=128 || negotiated.rx_window_size_k!=15
+        || negotiated.compression_p0!=0 || negotiated.v44_valid) goto done;
+    if (pending) {
+        /* The already-sent five frames can still be acknowledged after
+           the XID. Then a new request need not preserve their size. */
+        const uint8_t rr5[]={3,1,10};
+        if (hdlc_tx_frame(peer,rr5,sizeof(rr5))) goto done;
+        pump_ack_wire(rx,peer,wire,384);
+        if (!v42_tx_drained(rx)) goto done;
+        w.xid.len=0;
+        if (hdlc_tx_frame(peer,xid,sizeof(xid))) goto done;
+        pump_ack_wire(rx,peer,wire,1024);
+        if (!live_xid_response_limits(&w.xid,16,128,2,15)) goto done;
+    }
+    /* Three fresh small frames with a two-frame window. */
+    ep.tx_len+=48;
+    pump_ack_wire(rx,peer,wire,1000);
+    if (w.info!=first+2 || w.last_info_len!=16 || w.last_ns!=(first+1)) goto done;
+    const uint8_t rr2[]={3,1,(uint8_t)(2*(first+2))};
+    if (hdlc_tx_frame(peer,rr2,sizeof(rr2))) goto done;
+    pump_ack_wire(rx,peer,wire,800);
+    if (w.info!=first+3 || w.last_info_len!=16 || w.last_ns!=(first+2)) goto done;
+    const uint8_t rr3[]={3,1,(uint8_t)(2*(first+3))};
+    if (hdlc_tx_frame(peer,rr3,sizeof(rr3))) goto done;
+    pump_ack_wire(rx,peer,wire,384);
+    /* The peer may have sent a full old-size I frame before negotiation.
+       Our RX allowance was conservatively left unchanged. */
+    uint8_t old[131]={3,0,(uint8_t)(2*(first+3))};
+    memset(old+3,0x42,128);
+    if (hdlc_tx_frame(peer,old,sizeof(old))) goto done;
+    pump_ack_wire(rx,peer,wire,1400);
+    ok=ep.connected && !ep.disconnected && !w.disc && ep.rx_len==128
+       && ep.rx[0]==0x42 && ep.rx[127]==0x42 && v42_tx_drained(rx)
+       && ep.xid_updates==(pending?2:1) && ep.xid_events==0;
+done:
+    if (!ok) fprintf(stderr,"live XID limits pending=%d I=%d lastlen=%d lastns=%d XID reply=%d bytes DISC=%d rx=%d\n",
+                     pending,w.info,w.last_info_len,w.last_ns,w.xid.len,w.disc,ep.rx_len);
+    if (wire) hdlc_rx_free(wire);
+    if (peer) hdlc_tx_free(peer);
+    if (rx) v42_free(rx);
+    return ok;
 }
 
 /* 8.5.2/8.7.3: if a supervisory frame has an impossible cumulative
@@ -1569,6 +1675,8 @@ int main(void)
             snprintf(label,sizeof(label),"invalid N(R) cmd=%d ctrl=%d retains DISC retry",cmd,control);
             CHECK(invalid_supervisory_release(cmd,control),label);
         }
+    CHECK(live_xid_limits(false), "live XID safely changes TX N401/k after drain, retaining RX allowance");
+    CHECK(live_xid_limits(true), "live XID protects outstanding frames, then applies smaller TX limits");
     CHECK(busy_piggyback_ack(), "busy peer's I-frame acknowledgement preserves T401 enquiry");
     CHECK(duplicate_rr_guards(), "V.42 duplicate RR does not mask fresh-link gaps, polls, busy or active REJ");
     CHECK(repeated_reject(false), "V.42 renews REJ only on evidence of another pass across sequence wrap");
