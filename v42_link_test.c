@@ -614,13 +614,14 @@ done:
 }
 
 typedef struct {
-    int count;
+    int count, disc;
     uint8_t addr, control, nr_f;
 } supervisory_reply_t;
 
 static void capture_supervisory(void *user, const uint8_t *p, int n, int ok)
 {
     supervisory_reply_t *reply = user;
+    if (ok && n == 2 && p[1] == 0x53) reply->disc++;
     if (ok && n == 3 && (p[1] & 3) == 1) {
         reply->count++;
         reply->addr = p[0];
@@ -632,7 +633,7 @@ static void capture_supervisory(void *user, const uint8_t *p, int n, int ok)
 /* V.42 8.5.1: lose 126 on three successive passes, including a burst
    crossing sequence zero. Only a repeated or decreasing offset proves
    a new pass. No timer expires during the three bursts. */
-static bool repeated_reject(void)
+static bool repeated_reject(bool compat)
 {
     endpoint_t ep = {0};
     supervisory_reply_t reply = {0};
@@ -642,6 +643,7 @@ static bool repeated_reject(void)
     bool ok = false;
     if (!rx || !peer || !wire) goto done;
     v42_set_bit_rate(rx,56000);
+    v42_set_duplicate_rr_compat(rx,compat);
     v42_restart(rx);
     hdlc_tx_flags(peer,16);
     const uint8_t bursts[] = {127,0,1, 1,2, 127,0, 126,127,0};
@@ -681,6 +683,207 @@ done:
     if (wire) hdlc_rx_free(wire);
     if (peer) hdlc_tx_free(peer);
     if (rx) v42_free(rx);
+    return ok;
+}
+
+
+/* Check wire replies rather than inspecting state: a near-wrap N(S) on
+   a fresh link is not a duplicate; P/F, RNR and active REJ are retained. */
+static bool duplicate_rr_guards(void)
+{
+    endpoint_t ep = {0};
+    supervisory_reply_t reply = {0};
+    v42_state_t *rx = v42_init(NULL,false,false,get_payload,put_payload,&ep);
+    hdlc_tx_state_t *peer = hdlc_tx_init(NULL,false,1,false,NULL,NULL);
+    hdlc_rx_state_t *wire = hdlc_rx_init(NULL,false,false,1,capture_supervisory,&reply);
+    bool ok = false;
+    if (!rx || !peer || !wire) goto done;
+    v42_set_bit_rate(rx,56000);
+    v42_set_duplicate_rr_compat(rx,true);
+    v42_restart(rx);
+    hdlc_tx_flags(peer,16);
+    const uint8_t ns[] = {127,0,0,0,2,0,1,2};
+    const uint8_t ctrl[] = {9,1,1,5,9,1,1,1};
+    const uint8_t nr_f[] = {0,2,3,3,2,3,4,6};
+    for (int i=-1; i<(int)sizeof(ns); i++) {
+        if (i == 3) v42_set_local_busy_status(rx,true);
+        if (i == 4) v42_set_local_busy_status(rx,false);
+        /* Drain unsolicited busy/clear status before grading the reply. */
+        if (i == 3 || i == 4)
+            for (int j=0; j<384; j++) {
+                v42_rx_bit(rx,hdlc_tx_get_bit(peer));
+                hdlc_rx_put_bit(wire,v42_tx_bit(rx));
+            }
+        uint8_t frame[] = {3, i < 0 ? 0x7f : (uint8_t)(2*ns[i]),
+                           (uint8_t)(i == 2 || i == 3 || i == 5),
+                           i < 0 ? 0 : ns[i]};
+        reply.count = 0;
+        if (hdlc_tx_frame(peer,frame,i < 0 ? 2 : 4)) goto done;
+        for (int j=0; j<384; j++) {
+            v42_rx_bit(rx,hdlc_tx_get_bit(peer));
+            hdlc_rx_put_bit(wire,v42_tx_bit(rx));
+        }
+        if (i >= 0 && (reply.count != 1 || reply.control != ctrl[i]
+                       || reply.nr_f != nr_f[i])) {
+            fprintf(stderr,"duplicate guard %d: replies=%d ctrl=%u nr_f=%u\n",
+                    i,reply.count,reply.control,reply.nr_f);
+            goto done;
+        }
+    }
+    if (ep.rx_len != 3 || memcmp(ep.rx,"\x00\x01\x02",3)) goto done;
+    /* Acknowledge an outbound I-frame then replay a duplicate carrying
+       its old N(R). V.42 8.5.2 requires DISC, even in compatibility mode. */
+    ep.tx_len = 1;
+    for (int j=0; j<384; j++) {
+        v42_rx_bit(rx,hdlc_tx_get_bit(peer));
+        hdlc_rx_put_bit(wire,v42_tx_bit(rx));
+    }
+    if (ep.tx_pos != 1) goto done;
+    const uint8_t rr[] = {3,1,2};
+    const uint8_t stale[] = {3,4,0,2};
+    const uint8_t sabme[] = {3,0x7f};
+    const uint8_t near_wrap[] = {3,254,0,127};
+    const uint8_t *frames[] = {rr,stale,sabme,near_wrap};
+    const int sizes[] = {3,4,2,4};
+    for (int i=0; i<4; i++) {
+        reply.count = reply.disc = 0;
+        if (hdlc_tx_frame(peer,frames[i],sizes[i])) goto done;
+        for (int j=0; j<384; j++) {
+            v42_rx_bit(rx,hdlc_tx_get_bit(peer));
+            hdlc_rx_put_bit(wire,v42_tx_bit(rx));
+        }
+        if (i == 1 && (reply.disc != 1 || reply.count != 0)) goto done;
+        if (i == 3 && (reply.count != 1 || reply.control != 9 || reply.nr_f != 0))
+            goto done;
+    }
+    ok = ep.rx_len == 3;
+done:
+    if (wire) hdlc_rx_free(wire);
+    if (peer) hdlc_tx_free(peer);
+    if (rx) v42_free(rx);
+    return ok;
+}
+
+/* Decode and re-encode complete HDLC frames at line rate. A bounded FIFO
+   retains the extra frame in a duplicate injection without splicing bits.
+   Both directions have the same store-and-forward delay in all controls. */
+#define PROXY_QUEUE 128
+typedef struct {
+    hdlc_tx_state_t *tx;
+    hdlc_rx_state_t *rx;
+    struct { uint8_t bytes[256]; int len; } queue[PROXY_QUEUE];
+    int head, tail;
+    int iframes, rej, rr, injected, target, action;
+    unsigned duplicate_mask;
+    bool bad;
+} frame_proxy_t;
+
+static void proxy_enqueue(frame_proxy_t *p, const uint8_t *msg, int len)
+{
+    int next = (p->tail + 1) % PROXY_QUEUE;
+    if (next == p->head || len > (int)sizeof(p->queue[0].bytes)) {
+        p->bad = true;
+        return;
+    }
+    memcpy(p->queue[p->tail].bytes, msg, (size_t)len);
+    p->queue[p->tail].len = len;
+    p->tail = next;
+}
+
+static void proxy_rx(void *user, const uint8_t *msg, int len, int ok)
+{
+    frame_proxy_t *p = user;
+    if (len < 2) return;
+    if (!ok) { p->bad = true; return; }
+    bool info = len >= 3 && !(msg[1] & 1);
+    bool rr = len == 3 && msg[1] == 1;
+    if (info) p->iframes++;
+    if (rr) p->rr++;
+    if (len == 3 && msg[1] == 9) p->rej++;
+    /* Duplicate a short run across 127 -> 0, once per sequence. */
+    if (info && p->action == 4) {
+        unsigned offset = ((msg[1] >> 1) - 126) & 127;
+        if (offset < 3 && (offset == 0 || p->duplicate_mask)
+            && !(p->duplicate_mask & (1U << offset))) {
+            p->duplicate_mask |= 1U << offset;
+            p->injected++;
+            proxy_enqueue(p,msg,len);
+        }
+    }
+    if (!p->injected && ((info && (msg[1] >> 1) == p->target
+            && (p->action == 1 || p->action == 2))
+            || (rr && (msg[2] >> 1) == p->target && p->rr > 127 && p->action == 3))) {
+        p->injected++;
+        if (p->action != 1) return;
+        proxy_enqueue(p, msg, len);
+    }
+    proxy_enqueue(p, msg, len);
+}
+
+static int proxy_bit(frame_proxy_t *p, int bit)
+{
+    hdlc_rx_put_bit(p->rx, bit);
+    if (p->head != p->tail
+        && hdlc_tx_frame(p->tx, p->queue[p->head].bytes,
+                         p->queue[p->head].len) == 0)
+        p->head = (p->head + 1) % PROXY_QUEUE;
+    return hdlc_tx_get_bit(p->tx);
+}
+
+/* V.42 8.5.1/8.5.2: an I-frame duplicate must not be delivered
+   twice; the cumulative acknowledgement and go-back-N recovery must
+   remain valid, including across 127 -> 0. */
+static bool frame_proxy_case(int scenario, int window, bool compat)
+{
+    endpoint_t c, a;
+    frame_proxy_t ca = {.target=127, .action=scenario == 3 ? 0 : scenario};
+    frame_proxy_t ac = {.target=0, .action=scenario == 3 ? 3 : 0};
+    v42_state_t *caller = NULL, *answerer = NULL;
+    bool ok = false;
+    int tick = 0;
+    init_payload(&c, PAYLOAD_MAX, 0xC011CA11U);
+    init_payload(&a, scenario == 3 ? 0 : PAYLOAD_MAX, 0xA45E42E2U);
+    caller = v42_init(NULL, true, false, get_payload, put_payload, &c);
+    answerer = v42_init(NULL, false, false, get_payload, put_payload, &a);
+    ca.tx = hdlc_tx_init(NULL,false,1,false,NULL,NULL);
+    ac.tx = hdlc_tx_init(NULL,false,1,false,NULL,NULL);
+    ca.rx = hdlc_rx_init(NULL,false,false,1,proxy_rx,&ca);
+    ac.rx = hdlc_rx_init(NULL,false,false,1,proxy_rx,&ac);
+    if (!caller || !answerer || !ca.tx || !ac.tx || !ca.rx || !ac.rx)
+        goto done;
+    v42_set_status_callback(caller,status_changed,&c);
+    v42_set_status_callback(answerer,status_changed,&a);
+    v42_set_bit_rate(caller, 33600);
+    v42_set_bit_rate(answerer, 33600);
+    if (v42_set_link_parameters(caller,window,window,16,16)
+        || v42_set_link_parameters(answerer,window,window,16,16))
+        goto done;
+    v42_set_duplicate_rr_compat(answerer,compat);
+    v42_restart(caller);
+    v42_restart(answerer);
+    for (tick=0; tick<33600*20; tick++) {
+        v42_rx_bit(answerer,proxy_bit(&ca,v42_tx_bit(caller)));
+        v42_rx_bit(caller,proxy_bit(&ac,v42_tx_bit(answerer)));
+        if (c.disconnected || a.disconnected || c.link_error || a.link_error
+            || ca.bad || ac.bad) break;
+        if (a.rx_len == c.tx_len && c.rx_len == a.tx_len) {
+            ok = c.connected && a.connected && ca.injected+ac.injected == (scenario == 4 ? 3 : scenario != 0)
+              && !memcmp(c.tx,a.rx,PAYLOAD_MAX) && !memcmp(a.tx,c.rx,(size_t)a.tx_len)
+              && (!compat || (scenario != 1 && scenario != 4) || (ac.rej == 0 && ca.iframes == 256))
+              && (scenario != 2 || window == 1 || ac.rej > 0);
+            break;
+        }
+    }
+    printf("      proxy case=%d k=%d compat=%d I=%d/%d REJ=%d/%d RR=%d/%d faults=%d elapsed=%.3fs bytes=%d/%d proxy_error=%d\n",
+           scenario,window,compat,ca.iframes,ac.iframes,ca.rej,ac.rej,ca.rr,ac.rr,
+           ca.injected+ac.injected,tick/33600.0,a.rx_len,c.rx_len,ca.bad||ac.bad);
+done:
+    if (caller) v42_free(caller);
+    if (answerer) v42_free(answerer);
+    if (ca.tx) hdlc_tx_free(ca.tx);
+    if (ac.tx) hdlc_tx_free(ac.tx);
+    if (ca.rx) hdlc_rx_free(ca.rx);
+    if (ac.rx) hdlc_rx_free(ac.rx);
     return ok;
 }
 
@@ -1065,7 +1268,18 @@ int main(void)
           "V.42 sustained outage reaches explicit retry-exhaustion disconnect");
     CHECK(run_link_case(9600, 2048, 0, false, false, 3),
           "V.42 answerer detects a legacy command and carries exact data both ways");
-    CHECK(repeated_reject(), "V.42 renews REJ only on evidence of another pass across sequence wrap");
+    const char *proxy_cases[] = {"clean", "duplicate I", "lost I", "lost RR", "duplicate burst"};
+    for (int k = 1; k <= 15; k += 14) {
+        for (int scenario = 0; scenario < 5; scenario++) {
+            for (int compat = 0; compat < 2; compat++) {
+                snprintf(label,sizeof(label),"HDLC proxy %s k=%d compat=%d transfers exactly",proxy_cases[scenario],k,compat);
+                CHECK(frame_proxy_case(scenario,k,compat != 0),label);
+            }
+        }
+    }
+    CHECK(duplicate_rr_guards(), "V.42 duplicate RR does not mask fresh-link gaps, polls, busy or active REJ");
+    CHECK(repeated_reject(false), "V.42 renews REJ only on evidence of another pass across sequence wrap");
+    CHECK(repeated_reject(true), "V.42 compatibility mode retains repeated REJ for real forward gaps");
     CHECK(legacy_link(XID_SILENT), "V.42 silent peer uses default k and N401");
     CHECK(legacy_link(XID_BAD_FIRST), "V.42 malformed reply followed by valid agreement recovers");
     CHECK(legacy_link(XID_BAD_ONLY), "V.42 malformed replies cannot trigger silent fallback");

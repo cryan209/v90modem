@@ -1232,6 +1232,17 @@ static void receive_information_frame(v42_state_t *ss, const uint8_t *frame, int
            again. Compare offsets from V(R) across the 127 -> 0 wrap.
            Increasing offsets alone are still the original burst. */
         unsigned gap = ((frame[1] >> 1) - s->vr) & 0x7F;
+        /* Non-standard compatibility mode, deliberately opt-in (8.5.1).
+           Never bypass N(R) validation or local busy handling above.
+           Only recognise sequences actually accepted on this link, within
+           the recent receive window. Do not disturb an active REJ. */
+        if (ss->duplicate_rr_compat && !s->rejected
+            && ((s->vr - (frame[1] >> 1)) & 0x7F) <= s->recent_rx
+            && ((s->vr - (frame[1] >> 1)) & 0x7F) <= s->rx_window_size_k)
+        {
+            tx_supervisory_frame(s, s->rsp_addr, LAPM_S_RR, frame[2] & 1);
+            return;
+        }
         if (!s->rejected || (gap <= s->reject_gap && s->reject_gap < s->rx_window_size_k))
         {
             tx_supervisory_frame(s, s->rsp_addr, LAPM_S_REJ, (frame[2] & 0x1));
@@ -1256,6 +1267,8 @@ static void receive_information_frame(v42_state_t *ss, const uint8_t *frame, int
     ss->stats.octets_rx += len - 3;
     /* Increment vr */
     s->vr = (s->vr + 1) & 0x7F;
+    if (s->recent_rx < s->rx_window_size_k)
+        s->recent_rx++;
     tx_information_rr_rnr_response(ss, frame, len);
 }
 /*- End of function --------------------------------------------------------*/
@@ -1857,6 +1870,7 @@ static void reset_lapm(v42_state_t *ss)
     s->vs = 0;
     s->va = 0;
     s->vr = 0;
+    s->recent_rx = 0;
     /* Discard any info frames still queued for transmission */
     s->info_put = 0;
     s->info_acked = 0;
@@ -2282,6 +2296,12 @@ SPAN_DECLARE(int) v42_set_xid_optional_functions_octets(v42_state_t *s, int octe
         return -1;
     s->config.xid_optional_functions_octets = octets;
     return 0;
+}
+
+SPAN_DECLARE(void) v42_set_duplicate_rr_compat(v42_state_t *s, bool enabled)
+{
+    if (s)
+        s->duplicate_rr_compat = enabled;
 }
 
 SPAN_DECLARE(int) v42_set_link_parameters(v42_state_t *s, int tx_k, int rx_k,

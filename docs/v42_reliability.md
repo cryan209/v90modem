@@ -210,3 +210,51 @@ Fresh targeted test baseline on the audited source: `v42_link_test`
 `v22bis_s1_test` 38 listed delay/role cases passed. These are local
 software tests, not independent hardware qualification. No DSP or LAPM
 behaviour was changed in this audit.
+
+### Duplicate I-frame experiment (25 December 2026)
+
+The complete-HDLC-frame proxy in `v42_link_test.c` now connects two LAPM
+instances at 33,600 bit/s, N401=16, with exactly 256 unique I-frames per
+direction. Both control and disturbed tests use the same store-and-forward
+proxy; no physical PCM samples are modified. The proxy deliberately inserts
+one valid duplicate of N(S)=127 (or three spanning 126,127,0), loses that frame instead, or drops a
+cumulative RR N(R)=0 (one-way payload for the RR test). All delivered bytes
+are compared, not just counted.
+
+| k | Fault | Strict: caller I sent / answerer REJ | RR compatibility: I sent / REJ | Strict / compat simulated seconds |
+| ---: | --- | --- | --- | --- |
+| 1 | none | 256 / 0 | 256 / 0 | 4.399 / 4.399 |
+| 1 | duplicate I | 384 / 128 | 256 / 0 | 4.481 / 4.522 |
+| 1 | duplicate burst | 385 / 129 | 256 / 0 | 4.502 / 4.473 |
+| 1 | lost I | 257 / 0 | 257 / 0 | 5.508 / 5.508 |
+| 1 | lost RR | 256 / 0 | 256 / 0 | 5.392 / 5.392 |
+| 15 | none | 256 / 0 | 256 / 0 | 1.553 / 1.553 |
+| 15 | duplicate I | 384 / 13 | 256 / 0 | 2.233 / 1.559 |
+| 15 | duplicate burst | 386 / 15 | 256 / 0 | 2.306 / 1.571 |
+| 15 | lost I | 271 / 1 | 271 / 1 | 1.652 / 1.652 |
+| 15 | lost RR | 256 / 0 | 256 / 0 | 1.553 / 1.553 |
+
+A single duplicate created a cascade of 128 extra transmissions, not
+corruption. For k=15 the transfer completed about 30% sooner with the
+experiment; k=1 did not benefit in elapsed time. The experiment is strictly
+opt-in (`ME_V42_DUPLICATE_RR=1`, or
+`v42_set_duplicate_rr_compat()` on one LAPM instance before restart).
+Normal V.42 §8.5.1 behaviour remains the default. When enabled, RR with
+unchanged V(R) is sent only for a sequence known to be in the recent
+contiguously accepted receive window. It does not deliver the data again,
+change V(R), bypass the §8.5.2 N(R) check, override local busy or clear an
+active REJ. P/F is echoed. History is cleared at SABME/reset. This is
+not standards-conforming REJ handling and is not a general noisy-line
+optimization; it is for a confirmed duplicate-generating peer. In
+particular, a duplicated frame with a stale/invalid N(R) still initiates
+DISC. The guard test checks that case, fresh-link history, P/F, RNR, and
+an active REJ; the existing repeated-REJ test passes with either setting.
+
+Current local test results: 83 link checks; 111 stress cases each with
+the switch disabled and enabled; both data-stack and V.42bis suites
+and throughput tests pass in both modes. The simulated full V.90 engine
+pair with the switch enabled negotiated 56,000/31,200 bit/s on both G.711
+laws and transferred 32,768 exact bytes in each direction (51,807/28,998
+payload bit/s). This is an HDLC fault-injection result plus clean PHY
+regression, not proof that a currently attached physical modem emits
+duplicates or that a production call will see this speed gain.

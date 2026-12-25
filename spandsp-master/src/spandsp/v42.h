@@ -119,6 +119,12 @@ SPAN_DECLARE(int) v42_set_bit_rate(v42_state_t *s, int bit_rate);
     Call before v42_restart(). Returns -1 for invalid arguments. */
 SPAN_DECLARE(int) v42_set_xid_optional_functions_octets(v42_state_t *s, int octets);
 
+/*! Experimental interoperability option for peers that duplicate I frames.
+    Reply RR (unchanged V(R)) to already-received, recent-behind frames
+    rather than initiating REJ. Off by default; V.42 8.5.1 requires REJ
+    for any N(S) sequence error. Configure before v42_restart(). */
+SPAN_DECLARE(void) v42_set_duplicate_rr_compat(v42_state_t *s, bool enabled);
+
 /*! Set the LAP.M window sizes (k) and maximum information field lengths
     (N401, octets) this end offers in XID, per direction (V.250 +EWIND,
     +EFRAM).  Takes effect when the link is next established.

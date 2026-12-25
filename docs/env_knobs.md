@@ -32,6 +32,7 @@ or the makefile, `s` a script, `d` a current doc, `h` `docs/project_history.md`
 | `ME_DATA_FRAMING` | modem_engine.c | Force `v14` or `lapm`; normally `AT+ES` decides. |
 | `ME_DATA_COMPRESSION` | modem_engine.c | Force a compressor; normally `AT+DS`/`AT+DS44` decide. |
 | `ME_V42_T400_MS` | data_stack.c | V.42 T400 (9.1.1). |
+| `ME_V42_DUPLICATE_RR` | data_stack.c | Experimental, default off; 1 replies RR to recent received I-frame duplicates instead of strict REJ (V.42 8.5.1). Only enable for an isolated known affected peer. |
 | `ME_JB_MS` | sip_modem.c | Fixed RX jitter buffer depth in ms (default 200; 0 = pjmedia adaptive). |
 | `ME_V8` | modem_engine.c | 0 replaces V.8 with V.25 ANS. |
 | `ME_V8BIS` | modem_engine.c | 1 runs V.8bis before V.8. |

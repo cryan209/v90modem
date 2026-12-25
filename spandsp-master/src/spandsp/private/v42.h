@@ -106,6 +106,7 @@ typedef struct
     bool local_busy;
     bool far_busy;
     bool rejected;
+    uint8_t recent_rx;  /* Contiguously accepted frames, saturated at k */
     uint8_t reject_gap;  /* Last observed N(S) offset during REJ, zero if unknown */
     bool peer_ready_pending;
     /*! \brief An I frame was discarded in the own-receiver busy condition, so
@@ -192,6 +193,7 @@ struct v42_state_s
         directly to protocol establishment. */
     bool detect;
     bool confirm_peer_ready;
+    bool duplicate_rr_compat;
 
     /*! The bit rate, used to time events */
     int tx_bit_rate;

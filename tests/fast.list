@@ -151,6 +151,9 @@ sh -c 'python3 tools/k56flex_hsf_pair.py --max-upstream-rate 28800 --seconds 40 
 ./engine_pair_test --expect V22BIS --expect-connect 2400 --both-at 'AT+MS=V22B' --both-at 'AT+ES=4,4,6' --both-at 'AT%C1' --both-at 'AT&A3' --both-at 'AT+DR=1' --both-expect '+DR: MNP5|CONNECT 2400/ARQ/V22B/MNP/MNP5' --payload-printable X --payload-reps 16 --seconds 40
 ./engine_pair_test --expect V22BIS --expect-connect 2400 --both-at 'AT+MS=V22B' --both-at 'AT+ES=4,4,6' --call-at 'AT%C1' --answer-at 'AT%C0' --both-at 'AT&A3' --both-at 'AT+DR=1' --both-expect '+DR: NONE|CONNECT 2400/ARQ/V22B/MNP' --both-absent '/MNP/MNP5' --payload-printable X --payload-reps 16 --seconds 40
 ./v42_link_test
+# Opt-in duplicate-frame interoperability, V.42 8.5.1; real engine path on both laws.
+./engine_pair_test --both-env ME_V42_DUPLICATE_RR=1 --expect V90 --both-log "V.42 LAPM connected" --call-env ME_V90_ROLE=analogue --both-at ATS2=255 --payload-random-bytes 32768 --seconds 90
+./engine_pair_test --alaw --both-env ME_V42_DUPLICATE_RR=1 --expect V90 --both-log "V.42 LAPM connected" --call-env ME_V90_ROLE=analogue --both-at ATS2=255 --payload-random-bytes 32768 --seconds 90
 ./v42_throughput_test
 # docs/v42_reliability.md: LAPM/V.42bis/V.44 across impaired lines and a slow DTE.
 ./v42_stress_test
