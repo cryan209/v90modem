@@ -165,6 +165,9 @@ typedef struct
     int bad_fcs;                /*!< frames dropped for a bad FCS */
     int rej_rx;
     int rej_tx;
+    int srej_rx;                /*!< valid single-SREJ requests received */
+    int srej_tx;                /*!< single-SREJ requests sent */
+    int selective_retransmit;   /*!< frames actually replayed selectively */
     int t401;                   /*!< T401 expiries */
 } v42_stats_t;
 

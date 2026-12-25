@@ -20,7 +20,8 @@ Most of these were written for one investigation. The topic note in `docs/`
 | [`pty_dial.py`](pty_dial.py) | Dials a number through the modem's PTY and logs the result. |
 | [`rtp_path_check.py`](rtp_path_check.py) | Checks from a pcap that both legs of an RTP relay carry G.711 untouched. |
 | [`measure_timing_slips.py`](measure_timing_slips.py) | Counts whole-sample timing slips in a recorded G.711 tap. |
-| [`v42_stats_summary.py`](v42_stats_summary.py) | Summarises `V42_STATS` output (frames, bad FCS, REJ, T401) from a server log. |
+| [`dmodem_srej_soak.sh`](dmodem_srej_soak.sh) | Compares REJ and single-SREJ on impaired large transfers against vendor DSPs. |
+| [`v42_stats_summary.py`](v42_stats_summary.py) | Summarises `V42_STATS` output (frames, bad FCS, REJ/SREJ, T401) from a server log. |
 | [`mnp_frames.py`](mnp_frames.py) | Lists the MNP frames in a bit dump. |
 | [`env_knobs_inventory.py`](env_knobs_inventory.py) | Regenerates `docs/env_knobs.md`. |
 | [`tools_inventory.py`](tools_inventory.py) | Regenerates this file. |
@@ -334,6 +335,7 @@ The browser labs are indexed at [`web/index.html`](../web/index.html); `make lab
 | [`env_knobs_inventory.py`](env_knobs_inventory.py) | Regenerate docs/env_knobs.md: every environment variable the code reads. |
 | [`run_tests.py`](run_tests.py) | Run the test lists in parallel and report every failure, not just the first. |
 | [`test_summarize_modem_trace.py`](test_summarize_modem_trace.py) | Unit tests for `summarize_modem_trace.py`. |
+| [`test_v42_stats_summary.py`](test_v42_stats_summary.py) | Legacy and selective V.42 statistics parser regression. |
 | [`tools_inventory.py`](tools_inventory.py) | Regenerate tools/README.md: one line for every tool in tools/ and scripts/. |
 
 ## Subdirectories

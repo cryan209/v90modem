@@ -895,7 +895,8 @@ static void stats_report(v42_state_t *ss)
             "[V42STAT] %s rate=%d k=%d/%d n401=%d/%d | tx I=%d (%d retx) %.0f oct/s rx I=%d %.0f oct/s RR=%d"
             " | line: I %.0f%% ctrl %.0f%% idle-window %.0f%% idle-busy %.0f%% idle-nodata %.0f%% idle-other %.0f%%"
             " | ack rtt ms n=%d avg %.0f min %.0f max %.0f outstanding<=%d"
-            " | err badfcs=%d rej rx=%d tx=%d t401=%d\n",
+            " | err badfcs=%d rej rx=%d tx=%d t401=%d"
+            " | srej rx=%d tx=%d retx=%d\n",
             ss->calling_party  ?  "caller"  :  "answerer",
             ss->tx_bit_rate,
             ss->lapm.tx_window_size_k, ss->lapm.rx_window_size_k,
@@ -910,7 +911,8 @@ static void stats_report(v42_state_t *ss)
             (st->rtt_n)  ?  stats_ms(ss, st->rtt_min)  :  0.0,
             stats_ms(ss, st->rtt_max),
             st->outstanding_max,
-            st->bad_fcs, st->rej_rx, st->rej_tx, st->t401);
+            st->bad_fcs, st->rej_rx, st->rej_tx, st->t401,
+            st->srej_rx, st->srej_tx, st->selective_retransmit);
     st->last_report = st->tx_bits;
     st->bits_iframe = 0;
     st->bits_ctrl = 0;
@@ -927,6 +929,9 @@ static void stats_report(v42_state_t *ss)
     st->bad_fcs = 0;
     st->rej_rx = 0;
     st->rej_tx = 0;
+    st->srej_rx = 0;
+    st->srej_tx = 0;
+    st->selective_retransmit = 0;
     st->t401 = 0;
     st->rtt_n = 0;
     st->rtt_sum = 0;
@@ -1318,6 +1323,7 @@ static void receive_single_srej(v42_state_t *ss, const uint8_t *frame)
        outstanding poll still gates I-frame transmission in underflow. */
     if (frame[0] == s->cmd_addr)
         s->far_busy = false;
+    ss->stats.srej_rx++;
     s->srej_tx_pending[ns] = true;
 }
 
@@ -1900,6 +1906,7 @@ static void lapm_hdlc_underflow(void *user_data)
                         uint8_t request[3] = {s->rsp_addr, LAPM_FRAMETYPE_S | LAPM_S_SREJ, ns << 1};
                         s->srej_rx_state[ns] = 2;
                         st->bits_ctrl += 48;
+                        st->srej_tx++;
                         lapm_frame_log(ss, "tx", request, 3);
                         hdlc_tx_frame(&s->hdlc_tx, request, 3);
                         return;
@@ -1921,6 +1928,7 @@ static void lapm_hdlc_underflow(void *user_data)
                     st->sent_at[ns] = st->tx_bits;
                     st->iframes_tx++;
                     st->retransmit++;
+                    st->selective_retransmit++;
                     st->octets_tx += f->len - 3;
                     st->bits_iframe += 8*(f->len + 3);
                     if (!ss->bit_timer || ss->bit_timer_func != t401_expired)

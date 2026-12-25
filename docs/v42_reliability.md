@@ -617,3 +617,57 @@ LOG_DIR="$D" NETSIM="$PWD/netsim" V42_FRAME_LOG=2 V42_STATS=1 \
 timeout 180 ./interop_call ./half_ess "$BASE/half_v90modem" \
 'ATX3;AT+MS=V90;ATS2=255'
 ```
+
+### Extended independent-DSP soak (25 December)
+
+Five paired runs, each with 262,144 bytes in each direction (mixed
+compressible and incompressible binary data), gave the following results.
+The noise cases used a 25 ms burst of RMS 2500 from line time 12 s.
+The Intel case used a 40 ms interruption at the same line time, in both
+directions. All ten runs completed both payloads exactly.
+
+| Peer / bearer / fault | REJ disabled-selective tx/rx | SREJ enabled tx/rx |
+|---|---:|---:|
+| ESS PCMU, A→B noise | 16/2 | 3/1 |
+| ESS PCMA, B→A noise | 14/5 | 8/16 |
+| Agere PCMU, A→B noise | 0/0 | 0/5 |
+| Broadcom PCMU, B→A noise | 0/0 | 0/0 |
+| Intel PCMU, duplex interruption | 43/0 | 36/0 |
+
+Every enabled run agreed single-SREJ, and none emitted or received a normal
+REJ. Broadcom's run demonstrates agreement and payload integrity but not
+selective recovery. The nominal impairment schedules are identical within
+each pair; actual training times, line rates, and frame boundaries can
+differ. These counts are not a matched BER or throughput comparison.
+Total verified application data across the ten runs: 5 MiB.
+
+`tools/dmodem_srej_soak.sh NEW_OUTPUT_DIRECTORY [row_regex]` automates the
+paired tests against the independent D-Modem builds. It checks the exact
+number of bytes received in both directions, confirms XID agreement when
+enabled, and distinguishes negotiated-but-unused SREJ from actual recovery.
+Set `HALF_V90MODEM` to an isolated build; `BULK_BYTES` defaults to 262144.
+For example, select Intel by passing `'^intel-'`. No production server
+configuration is changed.
+
+`V42_STATS=1` now also reports `srej rx=… tx=… retx=…` for each complete
+reporting period. The last value counts **only** I-frames actually serialized
+in direct response to SREJ, excluding go-back-N and T401 recovery. Received
+request counts and actual retransmissions need not match: an intervening
+cumulative ACK or enquiry can supersede a pending request.
+`tools/v42_stats_summary.py` totals these counters across all reported
+periods, including periods with no I-frame traffic, and accepts old logs
+without selective counters.
+
+The published harness was then exercised with the instrumented build on
+both Intel PCMU and ESS PCMA (four more 256 KiB bidirectional transfers,
+all exact). Intel requested 41 SREJs on the wire (40 in complete reporting
+periods), with no REJ; ESS exchanged 14 transmitted and 20 received SREJs,
+with 9 actual selective I-frame retransmissions in the complete periods.
+The other received requests were not counted as selective retransmissions
+when superseded by normal ACK/timer recovery. The instrumented build
+passed the 195 link, 209 stack and 111 impairment checks, plus both
+statistics parser regressions. Aggregate payload across the initial
+matrix and these repetitions was 7 MiB, all exact.
+
+This remains opt-in pending physical hardware and still longer repeated
+impairment qualification.

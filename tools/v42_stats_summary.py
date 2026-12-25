@@ -20,15 +20,37 @@ PAT = re.compile(
     r"ack rtt ms n=(\d+) avg (\d+) min (\d+) max (\d+) outstanding<=(\d+)")
 
 
+RECOVERY = re.compile(r"\| err badfcs=(\d+) rej rx=(\d+) tx=(\d+) t401=(\d+)")
+SELECTIVE = re.compile(r"\| srej rx=(\d+) tx=(\d+) retx=(\d+)")
+
+
 def summarise(path):
     rows = []
+    recovery = []
+    selective = []
     with open(path, errors="replace") as f:
         for line in f:
             m = PAT.search(line)
             if m:
                 rows.append([m.group(1)] + [int(x) for x in m.groups()[1:]])
+                err = RECOVERY.search(line)
+                sel = SELECTIVE.search(line)
+                if err:
+                    recovery.append(tuple(map(int, err.groups())))
+                if sel:
+                    selective.append(tuple(map(int, sel.groups())))
     busy = [r for r in rows if r[8] > 0 or r[10] > 0]
     print(f"{path}: {len(rows)} periods, {len(busy)} carrying data")
+    # Recovery can occur in idle/timer-recovery periods. Count all complete
+    # reports, not only the trimmed throughput interval. Old logs lack SREJ
+    # counters and must not be interpreted as evidence of zero SREJ.
+    if recovery:
+        badfcs, rej_rx, rej_tx, t401 = map(sum, zip(*recovery))
+        print(f"  reported recovery: bad FCS={badfcs}, REJ rx/tx={rej_rx}/{rej_tx}, T401={t401}")
+    if selective:
+        srej_rx, srej_tx, retx = map(sum, zip(*selective))
+        print(f"  reported selective recovery: SREJ rx/tx={srej_rx}/{srej_tx}, "
+              f"selective retransmits={retx} ({len(selective)}/{len(rows)} periods)")
     if not busy:
         return
     # Steady state: drop the first and last carrying periods (ramp up/down).
@@ -51,5 +73,6 @@ def summarise(path):
           f" max {max(r[21] for r in steady)} ms, outstanding<= {max(r[22] for r in steady)}")
 
 
-for p in sys.argv[1:]:
-    summarise(p)
+if __name__ == "__main__":
+    for p in sys.argv[1:]:
+        summarise(p)

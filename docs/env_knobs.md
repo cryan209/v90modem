@@ -146,7 +146,7 @@ or the makefile, `s` a script, `d` a current doc, `h` `docs/project_history.md`
 | `ME_V34_RENEG_MIN_DATA_MS` | modem_engine.c | 500 | d | ms of our data before we open an 11.6 (0 = no hold). |
 | `ME_V34_RETRAIN_TRAINING_MS` | modem_engine.c |  | d | happened allow 120 s in all.  ME_V34_RETRAIN_TRAINING_MS=0 restores 60 s. |
 | `ME_V42_DUPLICATE_RR` | data_stack.c |  | td | Configure before restarting: no stale V.42bis XID may be queued. |
-| `ME_V42_SREJ` | data_stack.c |  | td | V.42 clause 10: opt-in single-frame selective retransmission. |
+| `ME_V42_SREJ` | data_stack.c |  | tsd | V.42 clause 10: opt-in single-frame selective retransmission. |
 | `ME_V8_NO_CI` | modem_engine.c |  | sdh |  |
 | `ME_V90A_PR4` | modem_engine.c | 1 | - | ME_V90A_PR4=0 leaves Phase 4 on the equaliser's own slicer. |
 | `ME_V90A_PR4_DEPTH` | modem_engine.c | V90A_PR4_DEPTH | d | Reject bad geometry rather than silently disabling detection. |

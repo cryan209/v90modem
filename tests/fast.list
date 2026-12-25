@@ -153,6 +153,7 @@ env ME_V42_SREJ=1 ./data_stack_test
 ./engine_pair_test --expect V22BIS --expect-connect 2400 --both-at 'AT+MS=V22B' --both-at 'AT+ES=4,4,6' --both-at 'AT%C1' --both-at 'AT&A3' --both-at 'AT+DR=1' --both-expect '+DR: MNP5|CONNECT 2400/ARQ/V22B/MNP/MNP5' --payload-printable X --payload-reps 16 --seconds 40
 ./engine_pair_test --expect V22BIS --expect-connect 2400 --both-at 'AT+MS=V22B' --both-at 'AT+ES=4,4,6' --call-at 'AT%C1' --answer-at 'AT%C0' --both-at 'AT&A3' --both-at 'AT+DR=1' --both-expect '+DR: NONE|CONNECT 2400/ARQ/V22B/MNP' --both-absent '/MNP/MNP5' --payload-printable X --payload-reps 16 --seconds 40
 ./v42_link_test
+python3 tools/test_v42_stats_summary.py
 # V.42 7.7/8.7: actual ATH with DTE and LAPM queues pending, both modem roles,
 # compression on/off, force hangup, and a deliberately bounded slow-line drain.
 python3 tools/test_lapm_orderly_release.py --mode v34 --classic-caller
