@@ -1049,10 +1049,12 @@ static int tx_information_frame(v42_state_t *ss)
     int info_put_next;
 
     s = &ss->lapm;
-    if (s->far_busy  ||  ((s->vs - s->va) & 0x7F) >= s->tx_window_size_k)
+    if (s->state != LAPM_DATA || s->far_busy)
         return false;
     if (s->info_get != s->info_put)
         return true;
+    if (((s->tx_high - s->va) & 0x7F) >= s->tx_window_size_k)
+        return false;
     if ((info_put_next = s->info_put + 1) >= V42_INFO_FRAMES)
         info_put_next = 0;
     if (info_put_next == s->info_get  ||  info_put_next == s->info_acked)
@@ -1100,7 +1102,7 @@ static int reject_info(lapm_state_t *s)
     /* Reject all non-acked frames */
     if (s->state != LAPM_DATA)
         return 0;
-    n = (s->vs - s->va) & 0x7F;
+    n = (s->tx_high - s->va) & 0x7F;
     s->vs = s->va;
     s->info_get = s->info_acked;
     return n;
@@ -1113,18 +1115,28 @@ static int ack_info(v42_state_t *ss, uint8_t nr)
     int n;
 
     s = &ss->lapm;
-    /* Check that NR is valid - i.e.  VA <= NR <= VS  &&  VS-VA <= k */
-    if (!((((nr - s->va) & 0x7F) + ((s->vs - nr) & 0x7F)) <= s->tx_window_size_k
-         &&
-         ((s->vs - s->va) & 0x7F) <= s->tx_window_size_k))
+    /* V.42 8.4.3.2 acknowledges frames already transmitted. REJ (8.4.4)
+       rewinds V(S) to the requested N(R), but an ACK for an original
+       transmission can already be in flight (e.g. after a duplicate
+       caused REJ and the original next frame then arrived). Keep the
+       original sent high-water until it is acknowledged. A frame merely
+       queued by iframe_get, but never passed to HDLC, is not ACKable.
+       This narrowly resolves the crossed REJ/ACK ambiguity in 8.5.2;
+       backward or genuinely future N(R) still initiates termination. */
+    unsigned advance = (nr - s->va) & 0x7F;
+    unsigned sent = (s->tx_high - s->va) & 0x7F;
+    unsigned cursor = (s->vs - s->va) & 0x7F;
+    unsigned queued = (s->info_put - s->info_acked + V42_INFO_FRAMES) % V42_INFO_FRAMES;
+    if (advance > sent || sent > s->tx_window_size_k
+        || cursor > sent || sent > queued)
     {
-        fprintf(stderr, "[V42] disconnect: invalid N(R)=%d with V(A)=%d V(S)=%d k=%d\n",
-                nr, s->va, s->vs, s->tx_window_size_k);
+        fprintf(stderr, "[V42] disconnect: invalid N(R)=%d with V(A)=%d V(S)=%d high=%d k=%d\n",
+                nr, s->va, s->vs, s->tx_high, s->tx_window_size_k);
         lapm_disconnect(ss);
         return -1;
     }
     n = 0;
-    while (s->va != nr  &&  s->info_acked != s->info_get)
+    while (s->va != nr)
     {
         if (ss->stats.enabled_bits)
         {
@@ -1142,11 +1154,20 @@ static int ack_info(v42_state_t *ss, uint8_t nr)
         s->va = (s->va + 1) & 0x7F;
         n++;
     }
-    if (n > 0  &&  s->retry_count == 0)
+    if (advance > cursor)
+    {
+        /* The ACK overtook the rewind cursor: skip only the frames
+           which were actually acknowledged, including across 127 -> 0. */
+        s->info_get = s->info_acked;
+        s->vs = nr;
+    }
+    /* 8.4.3.2 Notes 1 and 2: don't stop T401 while a poll is
+       outstanding or the peer is busy. A busy peer may still send
+       I-frames which cumulatively ACK our own last I-frame. */
+    if (n > 0  &&  s->retry_count == 0  &&  !s->far_busy)
     {
         t401_stop_t403_start(ss);
-        /* 8.4.8 */
-        if (((s->vs - s->va) & 0x7F))
+        if (s->tx_high != s->va)
             t401_start(ss);
     }
     return n;
@@ -1284,13 +1305,15 @@ static void rx_supervisory_cmd_frame(v42_state_t *ss, const uint8_t *frame, int 
     {
     case LAPM_S_RR:
         s->far_busy = false;
-        ack_info(ss, frame[2] >> 1);
+        if (ack_info(ss, frame[2] >> 1) < 0)
+            return;
         /* If p = 1 may be used for status checking? */
         tx_information_rr_rnr_response(ss, frame, len);
         break;
     case LAPM_S_RNR:
         s->far_busy = true;
-        ack_info(ss, frame[2] >> 1);
+        if (ack_info(ss, frame[2] >> 1) < 0)
+            return;
         /* V.42 8.4.6: on an RNR, "restart timer T401", and on its expiry
            poll the busy peer.  Without this an RNR that acknowledged
            everything outstanding left only T403 running, so a peer that
@@ -1305,7 +1328,8 @@ static void rx_supervisory_cmd_frame(v42_state_t *ss, const uint8_t *frame, int 
     case LAPM_S_REJ:
         ss->stats.rej_rx++;
         s->far_busy = false;
-        ack_info(ss, frame[2] >> 1);
+        if (ack_info(ss, frame[2] >> 1) < 0)
+            return;
         if (s->retry_count == 0)
         {
             t401_stop_t403_start(ss);
@@ -1334,7 +1358,8 @@ static void rx_supervisory_rsp_frame(v42_state_t *ss, const uint8_t *frame, int 
     {
     case LAPM_S_RR:
         s->far_busy = false;
-        ack_info(ss, frame[2] >> 1);
+        if (ack_info(ss, frame[2] >> 1) < 0)
+            return;
         if (s->retry_count  &&  (frame[2] & 0x1))
         {
             reject_info(s);
@@ -1343,7 +1368,8 @@ static void rx_supervisory_rsp_frame(v42_state_t *ss, const uint8_t *frame, int 
         break;
     case LAPM_S_RNR:
         s->far_busy = true;
-        ack_info(ss, frame[2] >> 1);
+        if (ack_info(ss, frame[2] >> 1) < 0)
+            return;
         if (s->retry_count  &&  (frame[2] & 0x1))
         {
             reject_info(s);
@@ -1355,7 +1381,8 @@ static void rx_supervisory_rsp_frame(v42_state_t *ss, const uint8_t *frame, int 
     case LAPM_S_REJ:
         ss->stats.rej_rx++;
         s->far_busy = false;
-        ack_info(ss, frame[2] >> 1);
+        if (ack_info(ss, frame[2] >> 1) < 0)
+            return;
         if (s->retry_count == 0  ||  (frame[2] & 0x1))
         {
             reject_info(s);
@@ -1631,10 +1658,10 @@ static void lapm_frame_log(const v42_state_t *ss, const char *dir, const uint8_t
         if (iframes < 0)
             iframes = (atoi(getenv("V42_FRAME_LOG")) >= 2);
         if (iframes)
-            fprintf(stderr, "[V42] t=%.3f %s I ns=%d nr=%d p=%d len=%d state=%d vs=%d vr=%d va=%d retry=%d\n",
+            fprintf(stderr, "[V42] t=%.3f %s I ns=%d nr=%d p=%d len=%d state=%d vs=%d vr=%d va=%d retry=%d high=%d\n",
                     stats_ms((v42_state_t *) ss, ss->stats.tx_bits)/1000.0, dir,
                     frame[1] >> 1, frame[2] >> 1, frame[2] & 1, len,
-                    ss->lapm.state, ss->lapm.vs, ss->lapm.vr, ss->lapm.va, ss->lapm.retry_count);
+                    ss->lapm.state, ss->lapm.vs, ss->lapm.vr, ss->lapm.va, ss->lapm.retry_count, ss->lapm.tx_high);
         return;
     }
     if ((frame[1] & 0x03) == LAPM_FRAMETYPE_S)
@@ -1664,11 +1691,11 @@ static void lapm_frame_log(const v42_state_t *ss, const char *dir, const uint8_t
         default: name = "?"; break;
         }
     }
-    fprintf(stderr, "[V42] t=%.3f %s %s %-5s addr=%02x %s ctrl=%02x ctrl2=%02x len=%d state=%d vs=%d vr=%d va=%d\n",
+    fprintf(stderr, "[V42] t=%.3f %s %s %-5s addr=%02x %s ctrl=%02x ctrl2=%02x len=%d state=%d vs=%d vr=%d va=%d high=%d\n",
             stats_ms((v42_state_t *) ss, ss->stats.tx_bits)/1000.0, dir, kind, name, frame[0],
             (frame[0] == ss->lapm.cmd_addr) ? "(our cmd/their rsp)" : "(their cmd/our rsp)",
             frame[1], (len > 2) ? frame[2] : 0, len,
-            ss->lapm.state, ss->lapm.vs, ss->lapm.vr, ss->lapm.va);
+            ss->lapm.state, ss->lapm.vs, ss->lapm.vr, ss->lapm.va, ss->lapm.tx_high);
 }
 /*- End of function --------------------------------------------------------*/
 
@@ -1742,13 +1769,13 @@ static void lapm_hdlc_underflow(void *user_data)
         st->iframes_tx++;
         st->octets_tx += f->len - 3;
         st->bits_iframe += 8*(f->len + 3);
-        if (((st->next_new - s->vs) & 0x7F) != 0  &&  ((st->next_new - s->vs) & 0x7F) < 64)
+        if (s->vs != s->tx_high)
             st->retransmit++;
         else
-            st->next_new = (s->vs + 1) & 0x7F;
+            s->tx_high = (s->vs + 1) & 0x7F;
         s->vs = (s->vs + 1) & 0x7F;
-        if (((s->vs - s->va) & 0x7F) > st->outstanding_max)
-            st->outstanding_max = (s->vs - s->va) & 0x7F;
+        if (((s->tx_high - s->va) & 0x7F) > st->outstanding_max)
+            st->outstanding_max = (s->tx_high - s->va) & 0x7F;
         /* V.42 8.4.1: transmitting an I-frame starts T401 if it is not
            already running -- and T403, the idle timer, is not T401.  This
            tested only for no timer at all, so an I-frame sent while T403 ran
@@ -1889,6 +1916,7 @@ static void reset_lapm(v42_state_t *ss)
     s->reject_gap = 0;
     s->peer_ready_pending = false;
     s->vs = 0;
+    s->tx_high = 0;
     s->va = 0;
     s->vr = 0;
     s->recent_rx = 0;
@@ -2277,7 +2305,7 @@ SPAN_DECLARE(void) v42_resume(v42_state_t *s, int bit_rate)
         if (s->bit_timer < 1)
             s->bit_timer = 1;
     }
-    if (l->state == LAPM_DATA  &&  !l->configuring  &&  l->retry_count == 0  &&  l->vs != l->va)
+    if (l->state == LAPM_DATA  &&  !l->configuring  &&  l->retry_count == 0  &&  l->tx_high != l->va)
     {
         /* An I-frame, or its acknowledgement, may have been the frame cut
            off.  Checkpoint now, exactly as T403 expiry does (V.42 8.4.8). */

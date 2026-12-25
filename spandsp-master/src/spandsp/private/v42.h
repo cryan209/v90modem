@@ -96,6 +96,7 @@ typedef struct
     uint8_t cmd_addr;
     uint8_t rsp_addr;
     uint8_t vs;
+    uint8_t tx_high;   /* Next previously unsent sequence; not rewound by REJ */
     uint8_t va;
     uint8_t vr;
     int state;
@@ -133,7 +134,6 @@ typedef struct
 typedef struct
 {
     int enabled_bits;           /*!< report period in seconds, 0 = off */
-    uint8_t next_new;           /*!< N(S) after the highest ever sent */
     uint64_t tx_bits;           /*!< every bit v42_tx_bit() has produced */
     uint64_t last_report;
     uint64_t sent_at[128];      /*!< tx_bits when I-frame N(S)=n started */

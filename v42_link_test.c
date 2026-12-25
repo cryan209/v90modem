@@ -717,6 +717,180 @@ done:
     return ok;
 }
 
+typedef struct {
+    int disc, poll, supervisory, info;
+    uint8_t last_ns;
+} ack_wire_t;
+
+static void capture_ack_wire(void *user, const uint8_t *p, int n, int ok)
+{
+    ack_wire_t *w = user;
+    if (!ok || n < 2) return;
+    if (n == 2 && p[1] == 0x53) w->disc++;
+    if (n == 3 && (p[1] & 3) == 1) {
+        w->supervisory++;
+        if (p[0] == 1 && (p[2] & 1)) w->poll++;
+    }
+    if (n >= 3 && !(p[1] & 1)) {
+        w->info++;
+        w->last_ns = p[1] >> 1;
+    }
+}
+
+static void pump_ack_wire(v42_state_t *rx, hdlc_tx_state_t *peer,
+                          hdlc_rx_state_t *wire, int ticks)
+{
+    for (int j=0; j<ticks; j++) {
+        v42_rx_bit(rx,hdlc_tx_get_bit(peer));
+        hdlc_rx_put_bit(wire,v42_tx_bit(rx));
+    }
+}
+
+/* 8.5.2/8.7.3: if a supervisory frame has an impossible cumulative
+   acknowledgement, its RR/RNR/REJ side effects must not overwrite the
+   new DISC retry timer or generate an unrelated supervisory response. */
+static bool invalid_supervisory_release(int command, int control)
+{
+    endpoint_t ep = {0};
+    ack_wire_t w = {0};
+    v42_state_t *rx = v42_init(NULL,false,false,get_payload,put_payload,&ep);
+    hdlc_tx_state_t *peer = hdlc_tx_init(NULL,false,1,false,NULL,NULL);
+    hdlc_rx_state_t *wire = hdlc_rx_init(NULL,false,false,1,capture_ack_wire,&w);
+    bool ok = false;
+    if (!rx || !peer || !wire) goto done;
+    v42_set_status_callback(rx,status_changed,&ep);
+    v42_set_bit_rate(rx,9600);
+    v42_set_n400(rx,1);
+    v42_restart(rx);
+    hdlc_tx_flags(peer,16);
+    const uint8_t sabme[] = {3,0x7f};
+    if (hdlc_tx_frame(peer,sabme,sizeof(sabme))) goto done;
+    pump_ack_wire(rx,peer,wire,384);
+    if (!ep.connected || !v42_tx_drained(rx)) goto done;
+    /* N(R)=1 when no I-frame has ever been sent. Command P=1 exercises
+       the response path, response F=0 the unsolicited ACK path. */
+    const uint8_t bad[] = {command ? 3 : 1, (uint8_t)control,
+                           (uint8_t)(2 + command)};
+    if (hdlc_tx_frame(peer,bad,sizeof(bad))) goto done;
+    pump_ack_wire(rx,peer,wire,9600*4);
+    ok = ep.disconnected && w.disc == 2 && w.supervisory == 0
+      && v42_get_release_result(rx) == V42_RELEASE_TIMEOUT;
+    if (!ok) fprintf(stderr,"invalid supervisory cmd=%d ctrl=%u DISC=%d S=%d disconnected=%d result=%d\n",
+                     command,control,w.disc,w.supervisory,ep.disconnected,
+                     v42_get_release_result(rx));
+done:
+    if (wire) hdlc_rx_free(wire);
+    if (peer) hdlc_tx_free(peer);
+    if (rx) v42_free(rx);
+    return ok;
+}
+
+/* The peer has received 8 full frames. A REJ for N(R)=1 can cross a
+   cumulative ACK for N(R)=8 (originally sent). N(R)=9 is not valid,
+   even if the DTE now has a ninth frame waiting in its queue. */
+static bool ack_overtakes_rewind(bool future)
+{
+    endpoint_t ep = {0};
+    ack_wire_t w = {0};
+    v42_state_t *rx = v42_init(NULL,false,false,get_payload,put_payload,&ep);
+    hdlc_tx_state_t *peer = hdlc_tx_init(NULL,false,1,false,NULL,NULL);
+    hdlc_rx_state_t *wire = hdlc_rx_init(NULL,false,false,1,capture_ack_wire,&w);
+    bool ok = false;
+    int ticks = 0;
+    if (!rx || !peer || !wire) goto done;
+    v42_set_status_callback(rx,status_changed,&ep);
+    v42_set_bit_rate(rx,9600);
+    v42_set_n400(rx,1);
+    v42_restart(rx);
+    hdlc_tx_flags(peer,16);
+    const uint8_t sabme[] = {3,0x7f};
+    if (hdlc_tx_frame(peer,sabme,sizeof(sabme))) goto done;
+    pump_ack_wire(rx,peer,wire,384);
+    if (!ep.connected) goto done;
+    ep.tx_len = 8*128;
+    for (; ticks<9600*2 && w.info<8; ticks++)
+        pump_ack_wire(rx,peer,wire,1);
+    if (w.info != 8 || w.last_ns != 7 || v42_tx_drained(rx)) goto done;
+    if (future) ep.tx_len += 128;
+    const uint8_t rej[] = {3,9,2};
+    if (hdlc_tx_frame(peer,rej,sizeof(rej))) goto done;
+    pump_ack_wire(rx,peer,wire,128);
+    const uint8_t rr[] = {3,1,(uint8_t)(future ? 18 : 16)};
+    if (hdlc_tx_frame(peer,rr,sizeof(rr))) goto done;
+    pump_ack_wire(rx,peer,wire,1500);
+    if (future) {
+        /* The future ACK cannot consume the queued DTE data or mask the
+           invalid-N(R) termination. */
+        ok = w.disc == 1 && ep.tx_pos == 8*128;
+    } else {
+        if (w.disc || !ep.connected || !v42_tx_drained(rx)) goto done;
+        ep.tx_len += 128;
+        pump_ack_wire(rx,peer,wire,1500);
+        if (w.last_ns != 8 || ep.tx_pos != 9*128) goto done;
+        const uint8_t rr9[] = {3,1,18};
+        if (hdlc_tx_frame(peer,rr9,sizeof(rr9))) goto done;
+        pump_ack_wire(rx,peer,wire,384);
+        ok = !w.disc && ep.connected && v42_tx_drained(rx);
+    }
+done:
+    if (!ok) fprintf(stderr,"rewind ACK future=%d info=%d last=%d DISC=%d queued source=%d/%d\n",
+                     future,w.info,w.last_ns,w.disc,ep.tx_pos,ep.tx_len);
+    if (wire) hdlc_rx_free(wire);
+    if (peer) hdlc_tx_free(peer);
+    if (rx) v42_free(rx);
+    return ok;
+}
+
+/* 8.4.3.2 Note 2: an RNR peer may still send I-frames. If such an
+   I-frame acknowledges our last outstanding frame, T401 must keep
+   running so we still poll the busy peer, not wait for the 10 s idle
+   timer. The peer's ready RR(F=1) releases the next I-frame. */
+static bool busy_piggyback_ack(void)
+{
+    endpoint_t ep = {0};
+    ack_wire_t w = {0};
+    v42_state_t *rx = v42_init(NULL,false,false,get_payload,put_payload,&ep);
+    hdlc_tx_state_t *peer = hdlc_tx_init(NULL,false,1,false,NULL,NULL);
+    hdlc_rx_state_t *wire = hdlc_rx_init(NULL,false,false,1,capture_ack_wire,&w);
+    bool ok = false;
+    if (!rx || !peer || !wire) goto done;
+    v42_set_status_callback(rx,status_changed,&ep);
+    v42_set_bit_rate(rx,9600);
+    v42_restart(rx);
+    hdlc_tx_flags(peer,16);
+    const uint8_t sabme[] = {3,0x7f};
+    if (hdlc_tx_frame(peer,sabme,sizeof(sabme))) goto done;
+    pump_ack_wire(rx,peer,wire,384);
+    if (!ep.connected) goto done;
+    ep.tx_len = 128;
+    pump_ack_wire(rx,peer,wire,1400);
+    if (w.info != 1 || w.last_ns != 0) goto done;
+    const uint8_t rnr[] = {3,5,0};
+    if (hdlc_tx_frame(peer,rnr,sizeof(rnr))) goto done;
+    pump_ack_wire(rx,peer,wire,384);
+    if (!v42_get_far_busy_status(rx)) goto done;
+    const uint8_t info[] = {3,0,2,0x42};
+    if (hdlc_tx_frame(peer,info,sizeof(info))) goto done;
+    pump_ack_wire(rx,peer,wire,384);
+    if (ep.rx_len != 1 || ep.rx[0] != 0x42 || !v42_tx_drained(rx)
+        || !v42_get_far_busy_status(rx)) goto done;
+    ep.tx_len = 256;
+    pump_ack_wire(rx,peer,wire,9600*2);
+    if (!w.poll || w.info != 1) goto done;
+    const uint8_t rr[] = {1,1,3};
+    if (hdlc_tx_frame(peer,rr,sizeof(rr))) goto done;
+    pump_ack_wire(rx,peer,wire,1600);
+    ok = w.info == 2 && w.last_ns == 1 && !v42_get_far_busy_status(rx)
+       && ep.connected && !ep.disconnected && !w.disc;
+done:
+    if (!ok) fprintf(stderr,"busy piggyback: poll=%d info=%d busy=%d rx=%d DISC=%d\n",
+                     w.poll,w.info,rx ? v42_get_far_busy_status(rx) : -1,ep.rx_len,w.disc);
+    if (wire) hdlc_rx_free(wire);
+    if (peer) hdlc_tx_free(peer);
+    if (rx) v42_free(rx);
+    return ok;
+}
+
 /* V.42 8.5.1: lose 126 on three successive passes, including a burst
    crossing sequence zero. Only a repeated or decreasing offset proves
    a new pass. No timer expires during the three bursts. */
@@ -920,11 +1094,13 @@ static int proxy_bit(frame_proxy_t *p, int bit)
 /* V.42 8.5.1/8.5.2: an I-frame duplicate must not be delivered
    twice; the cumulative acknowledgement and go-back-N recovery must
    remain valid, including across 127 -> 0. */
-static bool frame_proxy_case(int scenario, int window, bool compat)
+static bool frame_proxy_case(int scenario, int window, bool compat, int n401, int target)
 {
     endpoint_t c, a;
-    frame_proxy_t ca = {.target=127, .action=scenario == 3 ? 0 : scenario};
-    frame_proxy_t ac = {.target=0, .action=scenario == 3 ? 3 : 0};
+    frame_proxy_t ca = {.target=target, .action=scenario == 3 ? 0
+                         : scenario == 5 ? 1 : scenario == 6 ? 2 : scenario};
+    frame_proxy_t ac = {.target=scenario >= 5 ? target : 0,
+                         .action=scenario >= 5 ? 1 : scenario == 3 ? 3 : 0};
     v42_state_t *caller = NULL, *answerer = NULL;
     bool ok = false;
     int tick = 0;
@@ -942,8 +1118,8 @@ static bool frame_proxy_case(int scenario, int window, bool compat)
     v42_set_status_callback(answerer,status_changed,&a);
     v42_set_bit_rate(caller, 33600);
     v42_set_bit_rate(answerer, 33600);
-    if (v42_set_link_parameters(caller,window,window,16,16)
-        || v42_set_link_parameters(answerer,window,window,16,16))
+    if (v42_set_link_parameters(caller,window,window,n401,n401)
+        || v42_set_link_parameters(answerer,window,window,n401,n401))
         goto done;
     v42_set_duplicate_rr_compat(answerer,compat);
     v42_restart(caller);
@@ -954,9 +1130,9 @@ static bool frame_proxy_case(int scenario, int window, bool compat)
         if (c.disconnected || a.disconnected || c.link_error || a.link_error
             || ca.bad || ac.bad) break;
         if (a.rx_len == c.tx_len && c.rx_len == a.tx_len) {
-            ok = c.connected && a.connected && ca.injected+ac.injected == (scenario == 4 ? 3 : scenario != 0)
+            ok = c.connected && a.connected && ca.injected+ac.injected == (scenario >= 5 ? 2 : scenario == 4 ? 3 : scenario != 0)
               && !memcmp(c.tx,a.rx,PAYLOAD_MAX) && !memcmp(a.tx,c.rx,(size_t)a.tx_len)
-              && (!compat || (scenario != 1 && scenario != 4) || (ac.rej == 0 && ca.iframes == 256))
+              && (!compat || (scenario != 1 && scenario != 4) || (ac.rej == 0 && ca.iframes == PAYLOAD_MAX/n401))
               && (scenario != 2 || window == 1 || ac.rej > 0);
             break;
         }
@@ -1365,10 +1541,35 @@ int main(void)
         for (int scenario = 0; scenario < 5; scenario++) {
             for (int compat = 0; compat < 2; compat++) {
                 snprintf(label,sizeof(label),"HDLC proxy %s k=%d compat=%d transfers exactly",proxy_cases[scenario],k,compat);
-                CHECK(frame_proxy_case(scenario,k,compat != 0),label);
+                CHECK(frame_proxy_case(scenario,k,compat != 0,16,127),label);
             }
         }
     }
+    for (int n401=32; n401<=128; n401*=2)
+        for (int k=3; k<=15; k+=4)
+            for (int target=1; target<=15; target+=7) {
+                snprintf(label,sizeof(label),"late ACK duplicate proxy n401=%d k=%d target=%d",n401,k,target);
+                CHECK(frame_proxy_case(1,k,false,n401,target),label);
+            }
+    for (int k=3; k<=15; k+=4)
+        for (int target=125; target<=127; target++) {
+            snprintf(label,sizeof(label),"rewind across wrap n401=16 k=%d target=%d",k,target);
+            CHECK(frame_proxy_case(1,k,false,16,target),label);
+        }
+    for (int n401=32; n401<=128; n401*=2)
+        for (int k=3; k<=15; k+=6)
+            for (int scenario=5; scenario<=6; scenario++) {
+                snprintf(label,sizeof(label),"bidirectional frame faults scenario=%d n401=%d k=%d",scenario,n401,k);
+                CHECK(frame_proxy_case(scenario,k,false,n401,8),label);
+            }
+    CHECK(ack_overtakes_rewind(false), "late cumulative ACK advances rewind cursor, then newly queued I-frame");
+    CHECK(ack_overtakes_rewind(true), "future ACK during rewind still sends DISC without consuming unsent data");
+    for (int cmd=0; cmd<=1; cmd++)
+        for (int control=1; control<=9; control+=4) {
+            snprintf(label,sizeof(label),"invalid N(R) cmd=%d ctrl=%d retains DISC retry",cmd,control);
+            CHECK(invalid_supervisory_release(cmd,control),label);
+        }
+    CHECK(busy_piggyback_ack(), "busy peer's I-frame acknowledgement preserves T401 enquiry");
     CHECK(duplicate_rr_guards(), "V.42 duplicate RR does not mask fresh-link gaps, polls, busy or active REJ");
     CHECK(repeated_reject(false), "V.42 renews REJ only on evidence of another pass across sequence wrap");
     CHECK(repeated_reject(true), "V.42 compatibility mode retains repeated REJ for real forward gaps");

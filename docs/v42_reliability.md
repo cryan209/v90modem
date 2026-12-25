@@ -374,3 +374,75 @@ confirmed DISC/UA with those V.90 vendor peers; the full V.90 engine
 path confirmed UA with our separate simulated caller as above.
 Final regression: 88 link, 175 data-stack and 111 stress checks passed.
 No live ATA, Asterisk server, or physical modem configuration changed.
+
+### Crossed REJ and cumulative ACK, and supervisory timer fixes (25 December 2026)
+
+The earlier duplicate-frame audit uncovered a separate failure, independent
+of the opt-in duplicate-RR compatibility policy. The complete-frame
+HDLC proxy duplicated one valid I-frame while both real LAPM endpoints
+transferred 4,096 random bytes per direction. With default strict REJ
+handling, sweeping N401=32/64/128, k=3/7/11/15 and initial duplicate
+N(S)=1/8/15 resulted in **17 of 36 calls failing** (invalid N(R) and
+connection termination). Examples: N(R)=8, V(A)=V(S)=7 with k=3;
+N(R)=35, V(A)=V(S)=34 with k=11. These were cumulative acknowledgements
+for original transmissions, crossing a REJ followed by a rewind. They
+were not acknowledgements of frames the transmitter had never sent.
+
+V.42 8.4.4 and 8.4.8 rewind V(S) for retransmission; 8.4.3.2 defines
+cumulative acknowledgement of previously transmitted I-frames. The
+strict 8.5.2 range check had compared N(R) with the **rewound** V(S),
+discarding the distinction between the next retransmit cursor and the
+highest frame previously passed to HDLC. The fix keeps a separate
+high-water sequence across REJ and timer recovery. A cumulative ACK
+may advance the cursor only within that previously sent window; if it
+overtakes V(S), both the frame-ring cursor and V(S) advance together.
+The high-water is reset on LAPM re-establishment. Unsent/prefetched
+I-frames, backwards N(R), or an N(R) genuinely beyond the sent window
+remain invalid. This is narrowly scoped crossed-frame recovery, not a
+general relaxation of 8.5.2. The same high-water is used for window
+accounting, outstanding timer restarts, retransmit counts and hold
+resume. Wire logging now includes `high=` alongside V(S), V(A).
+
+Two other defaults fixed by wire-directed tests:
+
+* Invalid N(R) in an RR/RNR/REJ previously started DISC in ack_info()
+  but the supervisory handler kept running. Invalid REJ, for example,
+  replaced the DISC T401 with the idle T403, so release never retried;
+  command RR/RNR/REJ with P=1 could send an unrelated supervisory
+  response after DISC. Abort processing the frame on invalid N(R);
+  six command/response variants now send exactly two DISC frames
+  with N400=1, no unrelated responses, then report timeout.
+* V.42 8.4.3.2 Note 2: a busy peer can still transmit an I-frame
+  containing a valid cumulative acknowledgement. If that ACK covered
+  the final outstanding I-frame, our T401 was replaced by the 10-second
+  idle timer even though the far receiver was still busy. Preserve
+  T401 during this peer-busy condition; the test now sees a prompt poll
+  inside two seconds at 9,600 bit/s, then the peer's RR(F=1) allows
+  the second I-frame. Ordinary RNR timer handling is unchanged.
+
+Results using the same deterministic fault proxy, strict (default) REJ
+enabled and no change to audio/DSP:
+
+* All 36 original sweep cases now pass; 12 near-wrap duplicate cases
+  (N401=16, k=3/7/11/15, N(S)=125/126/127) and 18 simultaneous
+  bidirectional duplicate/lost-frame cases also pass.
+* A scripted peer emits REJ N(R)=1 and then RR N(R)=8 for eight
+  previously serialized frames; the sender continues at N(S)=8
+  for the next new frame. N(R)=9 before that next frame is serialized
+  still initiates DISC, without pulling the ninth source frame.
+* 163 link checks, 111 stress cases and 175 data-stack checks; stress
+  and data-stack suites passed with duplicate-RR compatibility both
+  disabled and enabled. Throughput and V.42bis suites passed in both
+  modes. Full V.90 engine pairs on both G.711 laws exchanged 32 KiB
+  exact each way at 56,000/31,200; previous orderly ATH tests still
+  drained 16 KiB exactly on V.90 answerer and classic V.34 caller.
+
+Independent D-Modem vendor-DSP software rig, isolated patched build:
+ten V.90/V.92 calls (Smart Link twice, ESS twice, HSF, PCTel, Agere,
+Broadcom, Intel, SM56) each delivered 7,340 bytes down and 7,780 up
+exact. Two further V.90 bulk calls with ESS and PCTel each transferred
+65,536 bytes in both directions exactly. Several calls observed REJ,
+but none of the vendor logs contained an ACK overtaking the rewind
+cursor; the crossing is demonstrated by the two-ended fault injection,
+not claimed as a vendor hardware reproduction. No production service
+or physical modem settings changed.
