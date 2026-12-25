@@ -3189,7 +3189,7 @@ binary `/opt/v90ras/sip_v90_modem.pre-7bdf58c2`. Built in
 passed when rerun.
 
 After the deploy: four calls at once with no `TX send late`; PPP dial-ins Intel
-54666, 40/40 echoes and pings. ESS 50666 failed PPP on 2 of the first 3 tries:
+54666, 40/40 echoes and pings. ESS 50666 failed PPP on 3 of 4 tries:
 
 - The ESS caller opens its second §9.6 rate renegotiation about 7 s into DATA,
   inside LCP. Data stops for 3-4 s and both ends repeat their ConfReq.
@@ -3199,4 +3199,24 @@ After the deploy: four calls at once with no `TX send late`; PPP dial-ins Intel
 - Not caused by this build: on test accounts the old and new binaries
   renegotiate at the same points (2 calls each), as did the ESS call at 11:00.
 
-Open: pppd 2.5.2 should survive an LCP restart after LCP opens.
+### pppd plugin for the LCP restart (tested 2026-12-25, not installed yet)
+
+With `multilink` set and a peer that declines MRRU, `mp_join_bundle()` in pppd
+2.5.2 makes a new unit each time LCP opens, even when the link already has one;
+without `multilink` the same restart works. `pppd_lcp_restart.c` is a plugin
+that clears `multilink` once such a link's LCP goes down. Bundled links are not
+touched.
+
+- `pppd_lcp_restart_test.py` on CT 117 (scratch PTY, run as root): stock pppd
+  exits on one repeated ConfReq; with the plugin it survives 1 and 4.
+- A two-link MLPPP bundle between local pppds still forms with it loaded.
+- ESS V.90 calls on test accounts, caller made to repeat its ConfReq just after
+  LCP opens: 3 of 3 pass with it (20/20 echoes and pings), 0 of 3 without.
+  With the caller unmodified the repeat missed the window: 3 of 3 pass each way.
+
+To install: build it (command in the source), copy it to
+`/opt/v90ras/v90ras-lcp-restart.so`, add `plugin /opt/v90ras/v90ras-lcp-restart.so`
+before `multilink` in `/etc/ppp/v90ras-options`, and restart `v90ras-ppp@0..9`
+with `/run/v90ras/busy` empty. pppd will not start if the plugin's version is
+not its own, so rebuild it with any ppp upgrade. `v90isdn-options` also sets
+`multilink`; not tested there.

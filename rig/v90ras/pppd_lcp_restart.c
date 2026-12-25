@@ -34,7 +34,7 @@ static void phase_changed(void *ctx, int phase)
 {
     (void) ctx;
     if (phase == PHASE_ESTABLISH && multilink && !mp_on() && ppp_ifunit() >= 0) {
-        notice("LCP restarted on a link without multilink: keeping its interface");
+        notice("LCP down on a link without multilink: it keeps its interface if LCP reopens");
         multilink = false;
     }
 }
