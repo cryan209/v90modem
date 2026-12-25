@@ -1219,6 +1219,7 @@ static int ack_info(v42_state_t *ss, uint8_t nr)
         lapm_disconnect(ss);
         return -1;
     }
+    s->peer_data_seen = true;
     n = 0;
     while (s->va != nr)
     {
@@ -1259,6 +1260,21 @@ static int ack_info(v42_state_t *ss, uint8_t nr)
 }
 /*- End of function --------------------------------------------------------*/
 
+/* V.42 8.4.9.2: a fatal protocol violation does not start the
+   orderly DISC procedure. Notify the control function to drop the bearer. */
+static void terminate_connected_link(v42_state_t *ss, const char *reason)
+{
+    if (ss->lapm.state != LAPM_DATA)
+        return;
+    ss->lapm.state = LAPM_IDLE;
+    ss->lapm.configuring = false;
+    reset_lapm(ss);
+    t401_stop(ss);
+    report_link_disconnected(ss, reason);
+}
+
+/* Distinct from peer_ready_pending (an optional DTE go-ahead poll).
+   This evidence must survive modulo-128 sequence wrap and live XID. */
 static int valid_data_state(v42_state_t *ss)
 {
     lapm_state_t *s;
@@ -1329,6 +1345,7 @@ static void receive_single_srej(v42_state_t *ss, const uint8_t *frame)
        outstanding poll still gates I-frame transmission in underflow. */
     if (frame[0] == s->cmd_addr)
         s->far_busy = false;
+    s->peer_data_seen = true;
     ss->stats.srej_rx++;
     s->srej_tx_pending[ns] = true;
 }
@@ -1575,6 +1592,21 @@ static int rx_unnumbered_cmd_frame(v42_state_t *ss, const uint8_t *frame, int le
     switch (frame[1] & 0xEC)
     {
     case LAPM_U_SABME:
+        /* 8.4.9.1: only an answering entity awaiting the peer's initial
+           acceptance may repeat UA after a lost UA. Once I/S proves
+           acceptance, SABME must terminate rather than silently reset
+           the sequence numbers and compression session. */
+        if (s->state == LAPM_DATA && (ss->calling_party || s->peer_data_seen))
+        {
+            terminate_connected_link(ss, "unexpected connected SABME (8.4.9.1)");
+            break;
+        }
+        if (s->state == LAPM_RELEASE)
+        {
+            /* 8.9.2: crossed SABME/DISC does not cancel our release. */
+            tx_unnumbered_frame(s, s->rsp_addr, LAPM_U_DM | (frame[1] & 0x10), NULL, 0);
+            break;
+        }
         /* Discard un-acked I frames. Reset vs, vr, and va. Clear exceptions */
         reset_lapm(ss);
         /* Going to connected state */
@@ -1602,6 +1634,12 @@ static int rx_unnumbered_cmd_frame(v42_state_t *ss, const uint8_t *frame, int le
         /* TODO: */
         break;
     case LAPM_U_DISC:
+        /* 8.9.2: a crossed DISC/SABME also receives DM. */
+        if (s->state == LAPM_ESTABLISH)
+        {
+            tx_unnumbered_frame(s, s->rsp_addr, LAPM_U_DM | (frame[1] & 0x10), NULL, 0);
+            break;
+        }
         /* Respond UA (or DM) */
         if (s->state == LAPM_IDLE)
         {
@@ -1772,7 +1810,7 @@ static int rx_unnumbered_rsp_frame(v42_state_t *ss, const uint8_t *frame, int le
         }
         break;
     default:
-        break;
+        return -1;
     }
     return 0;
 }
@@ -2038,8 +2076,14 @@ SPAN_DECLARE(void) lapm_receive(void *user_data, const uint8_t *frame, int len, 
         return;
     if ((frame[1] & LAPM_FRAMETYPE_MASK) != LAPM_FRAMETYPE_U  &&  len < 3)
         return;
-    if ((frame[1] & LAPM_FRAMETYPE_MASK) == LAPM_FRAMETYPE_S  &&  len != 3)
+    if ((frame[1] & LAPM_FRAMETYPE_MASK) == LAPM_FRAMETYPE_S
+        && ((frame[1] & 0xF0) || len != 3))
+    {
+        /* Table 8 and 8.5.5: a CRC-valid frame with undefined control
+           or incorrect S length is not an invalid-FCS/short frame. */
+        terminate_connected_link(ss, "undefined or wrong-length S frame (8.5.5)");
         return;
+    }
     lapm_frame_log(ss, "rx", frame, len);
 
     switch ((frame[1] & LAPM_FRAMETYPE_MASK))
@@ -2057,11 +2101,21 @@ SPAN_DECLARE(void) lapm_receive(void *user_data, const uint8_t *frame, int len, 
             rx_supervisory_rsp_frame(ss, frame, len);
         break;
     case LAPM_FRAMETYPE_U:
-        if (frame[0] == s->rsp_addr)
-            rx_unnumbered_cmd_frame(ss, frame, len);
-        else
-            rx_unnumbered_rsp_frame(ss, frame, len);
+    {
+        int control = frame[1] & 0xEC;
+        if (len != 2 && (control == LAPM_U_SABME || control == LAPM_U_DISC
+                         || control == LAPM_U_DM || control == LAPM_U_UA))
+        {
+            terminate_connected_link(ss, "wrong-length U frame (8.5.5)");
+            break;
+        }
+        int result = frame[0] == s->rsp_addr
+                   ? rx_unnumbered_cmd_frame(ss, frame, len)
+                   : rx_unnumbered_rsp_frame(ss, frame, len);
+        if (result < 0)
+            terminate_connected_link(ss, "undefined U control (8.5.5)");
         break;
+    }
     }
 }
 /*- End of function --------------------------------------------------------*/
@@ -2131,6 +2185,7 @@ static void reset_lapm(v42_state_t *ss)
     s->rejected = false;
     s->reject_gap = 0;
     s->peer_ready_pending = false;
+    s->peer_data_seen = false;
     s->vs = 0;
     s->tx_high = 0;
     s->va = 0;

@@ -633,7 +633,7 @@ static void capture_supervisory(void *user, const uint8_t *p, int n, int ok)
     }
 }
 
-typedef struct { int disc, ua; } release_wire_t;
+typedef struct { int disc, ua, dm; } release_wire_t;
 
 static void capture_release(void *user, const uint8_t *p, int n, int ok)
 {
@@ -641,6 +641,7 @@ static void capture_release(void *user, const uint8_t *p, int n, int ok)
     if (!ok || n != 2) return;
     if (p[1] == 0x53) w->disc++;
     if (p[1] == 0x73) w->ua++;
+    if (p[1] == 0x1f) w->dm++;
 }
 
 /* V.42 8.7.1-.3: while a DISC is outstanding, I and S frames and UA(F=0)
@@ -698,6 +699,23 @@ static bool release_wire_case(int scenario)
             goto done;
     }
     if (w.disc != 1) goto done;
+    if (scenario == 5) {
+        /* 8.9.2: DISC outstanding, crossed SABME receives DM, not UA.
+           Only peer DM(F=1) completes our own DISC. */
+        if (hdlc_tx_frame(peer,sabme,sizeof(sabme))) goto done;
+        for (int j=0; j<384; j++) {
+            v42_rx_bit(rx,hdlc_tx_get_bit(peer));
+            hdlc_rx_put_bit(wire,v42_tx_bit(rx));
+        }
+        if (ep.disconnected || w.dm != 1 || w.ua != 0 || w.disc != 1) goto done;
+        if (hdlc_tx_frame(peer,dm1,sizeof(dm1))) goto done;
+        for (int j=0; j<384; j++) {
+            v42_rx_bit(rx,hdlc_tx_get_bit(peer));
+            hdlc_rx_put_bit(wire,v42_tx_bit(rx));
+        }
+        ok = ep.disconnected && v42_get_release_result(rx) == V42_RELEASE_CONFIRMED;
+        goto done;
+    }
     if (scenario == 2) {
         for (int j=0; j<9600*5 && !ep.disconnected; j++) {
             v42_rx_bit(rx,hdlc_tx_get_bit(peer));
@@ -812,6 +830,113 @@ static bool establish_wire_case(int scenario)
 done:
     if (!ok) fprintf(stderr,"establish case=%d SABME=%d poll=%d connected=%d rx=%d error=%d\n",
                      scenario,w.sabme,w.caller_poll,ep.connected,ep.rx_len,ep.link_error);
+    if (wire) hdlc_rx_free(wire);
+    if (peer) hdlc_tx_free(peer);
+    if (rx) v42_free(rx);
+    return ok;
+}
+
+/* Independently serialize SABME and observe UA/termination. A duplicate
+   during initial answerer establishment is legal; after valid I/S it is
+   not, even after sequence numbers have wrapped to zero (8.4.9.1). */
+static bool connected_sabme_case(int scenario)
+{
+    endpoint_t ep = {0};
+    release_wire_t w = {0};
+    bool caller = scenario == 3;
+    v42_state_t *rx = v42_init(NULL,caller,false,get_payload,put_payload,&ep);
+    hdlc_tx_state_t *peer = hdlc_tx_init(NULL,false,1,false,NULL,NULL);
+    hdlc_rx_state_t *wire = hdlc_rx_init(NULL,false,false,1,capture_release,&w);
+    bool ok = false;
+    if (!rx || !peer || !wire) goto done;
+    v42_set_status_callback(rx,status_changed,&ep);
+    v42_set_bit_rate(rx,9600);
+    if (scenario == 4) v42_require_peer_confirmation(rx);
+    v42_restart(rx);
+    hdlc_tx_flags(peer,16);
+    const uint8_t sabme[] = {caller ? 1 : 3,0x7f};
+    const uint8_t xid[] = {3,0xaf,0x82};
+    const uint8_t ua[] = {3,0x73};
+    const uint8_t rr[] = {3,1,0};
+    const uint8_t final[] = {1,1,1};
+    if (caller) {
+        pump_ack_wire(rx,peer,wire,1024);
+        if (hdlc_tx_frame(peer,xid,sizeof(xid))) goto done;
+        pump_ack_wire(rx,peer,wire,384);
+        if (hdlc_tx_frame(peer,ua,sizeof(ua))) goto done;
+    } else if (hdlc_tx_frame(peer,sabme,sizeof(sabme))) goto done;
+    pump_ack_wire(rx,peer,wire,384);
+    if (!caller && w.ua != 1) goto done;
+    if (scenario == 0 || scenario == 4) {
+        /* The caller did not receive the first UA. */
+        if (hdlc_tx_frame(peer,sabme,sizeof(sabme))) goto done;
+        pump_ack_wire(rx,peer,wire,384);
+        if (w.ua != 2 || ep.disconnected) goto done;
+        if (scenario == 0) {
+            const uint8_t info[] = {3,0,0,'A'};
+            if (hdlc_tx_frame(peer,info,sizeof(info))) goto done;
+            pump_ack_wire(rx,peer,wire,384);
+            ok = ep.connected && ep.rx_len == 1 && ep.rx[0] == 'A';
+            goto done;
+        }
+        if (hdlc_tx_frame(peer,final,sizeof(final))) goto done;
+        pump_ack_wire(rx,peer,wire,384);
+    } else if (scenario == 1) {
+        if (hdlc_tx_frame(peer,rr,sizeof(rr))) goto done;
+        pump_ack_wire(rx,peer,wire,384);
+    } else if (scenario == 2) {
+        for (int n=0; n<128; n++) {
+            const uint8_t info[] = {3,(uint8_t)(n*2),0,(uint8_t)n};
+            if (hdlc_tx_frame(peer,info,sizeof(info))) goto done;
+            pump_ack_wire(rx,peer,wire,160);
+        }
+        if (ep.rx_len != 128) goto done;
+    }
+    if (!ep.connected) goto done;
+    int before = w.ua;
+    if (hdlc_tx_frame(peer,sabme,sizeof(sabme))) goto done;
+    pump_ack_wire(rx,peer,wire,384);
+    ok = ep.disconnected && !ep.connected && w.ua == before && w.disc == 0
+      && ep.rx_len == (scenario == 2 ? 128 : 0);
+done:
+    if (!ok) fprintf(stderr,"connected SABME case=%d UA=%d DISC=%d connected=%d disconnected=%d rx=%d\n",
+                     scenario,w.ua,w.disc,ep.connected,ep.disconnected,ep.rx_len);
+    if (wire) hdlc_rx_free(wire);
+    if (peer) hdlc_tx_free(peer);
+    if (rx) v42_free(rx);
+    return ok;
+}
+
+/* CRC-valid undefined S control must not alias to RR/RNR/REJ/SREJ.
+   An undefined frame before establishment is ignored (8.5.5). */
+static bool undefined_control_case(int command, int control, int len_override)
+{
+    endpoint_t ep = {0};
+    ack_wire_t w = {0};
+    v42_state_t *rx = v42_init(NULL,false,false,get_payload,put_payload,&ep);
+    hdlc_tx_state_t *peer = hdlc_tx_init(NULL,false,1,false,NULL,NULL);
+    hdlc_rx_state_t *wire = hdlc_rx_init(NULL,false,false,1,capture_ack_wire,&w);
+    bool ok = false;
+    if (!rx || !peer || !wire) goto done;
+    v42_set_status_callback(rx,status_changed,&ep);
+    v42_set_bit_rate(rx,9600);
+    v42_restart(rx);
+    hdlc_tx_flags(peer,16);
+    const uint8_t bad[] = {command ? 3 : 1,(uint8_t)control,(uint8_t)command,0};
+    const uint8_t sabme[] = {3,0x7f};
+    int len = len_override ? len_override : (control & 3) == 3 ? 2 : 3;
+    if (hdlc_tx_frame(peer,bad,len)) goto done;
+    pump_ack_wire(rx,peer,wire,384);
+    if (ep.connected || ep.disconnected || w.supervisory || w.disc) goto done;
+    if (hdlc_tx_frame(peer,sabme,sizeof(sabme))) goto done;
+    pump_ack_wire(rx,peer,wire,384);
+    if (!ep.connected) goto done;
+    if (hdlc_tx_frame(peer,bad,len)) goto done;
+    pump_ack_wire(rx,peer,wire,384);
+    ok = ep.disconnected && !ep.connected && !w.disc && !w.supervisory;
+done:
+    if (!ok) fprintf(stderr,"undefined cmd=%d ctrl=%02x disconnected=%d S=%d DISC=%d\n",
+                     command,control,ep.disconnected,w.supervisory,w.disc);
     if (wire) hdlc_rx_free(wire);
     if (peer) hdlc_tx_free(peer);
     if (rx) v42_free(rx);
@@ -1195,6 +1320,7 @@ static bool duplicate_rr_guards(void)
     hdlc_rx_state_t *wire = hdlc_rx_init(NULL,false,false,1,capture_supervisory,&reply);
     bool ok = false;
     if (!rx || !peer || !wire) goto done;
+    v42_set_status_callback(rx,status_changed,&ep);
     v42_set_bit_rate(rx,56000);
     v42_set_duplicate_rr_compat(rx,true);
     v42_restart(rx);
@@ -1240,17 +1366,27 @@ static bool duplicate_rr_guards(void)
     const uint8_t stale[] = {3,4,0,2};
     const uint8_t sabme[] = {3,0x7f};
     const uint8_t near_wrap[] = {3,254,0,127};
-    const uint8_t *frames[] = {rr,stale,sabme,near_wrap};
-    const int sizes[] = {3,4,2,4};
-    for (int i=0; i<4; i++) {
+    const uint8_t ua[] = {1,0x73}; /* finish prior DISC before new call */
+    const uint8_t *frames[] = {rr,stale,ua,sabme,near_wrap};
+    const int sizes[] = {3,4,2,2,4};
+    for (int i=0; i<5; i++) {
         reply.count = reply.disc = 0;
+        if (i == 3) {
+            if (!ep.disconnected) goto done;
+            v42_restart(rx);
+            hdlc_tx_flags(peer,16);
+            for (int j=0; j<384; j++) {
+                v42_rx_bit(rx,hdlc_tx_get_bit(peer));
+                hdlc_rx_put_bit(wire,v42_tx_bit(rx));
+            }
+        }
         if (hdlc_tx_frame(peer,frames[i],sizes[i])) goto done;
         for (int j=0; j<384; j++) {
             v42_rx_bit(rx,hdlc_tx_get_bit(peer));
             hdlc_rx_put_bit(wire,v42_tx_bit(rx));
         }
         if (i == 1 && (reply.disc != 1 || reply.count != 0)) goto done;
-        if (i == 3 && (reply.count != 1 || reply.control != 9 || reply.nr_f != 0))
+        if (i == 4 && (reply.count != 1 || reply.control != 9 || reply.nr_f != 0))
             goto done;
     }
     ok = ep.rx_len == 3;
@@ -1913,11 +2049,26 @@ int main(void)
     CHECK(establish_wire_case(1), "V.42 lost UA: supervisory frame completes establishment and stops T401");
     CHECK(establish_wire_case(2), "V.42 lost UA: I frame completes establishment and stops T401");
     CHECK(establish_wire_case(3), "V.42 SABME retry exhaustion stops after exactly N400 retransmissions");
+    for (int i=0; i<5; i++) {
+        snprintf(label,sizeof(label),"V.42 connected SABME case %d (8.4.9.1)",i);
+        CHECK(connected_sabme_case(i),label);
+    }
+    for (int cmd=0; cmd<=1; cmd++) {
+        for (int c=0x11; c<=0x1d; c+=4) {
+            snprintf(label,sizeof(label),"V.42 undefined S control %02x cmd=%d (8.5.5)",c,cmd);
+            CHECK(undefined_control_case(cmd,c,0),label);
+        }
+        CHECK(undefined_control_case(cmd,0x23,0),"V.42 undefined U control (8.5.5)");
+        CHECK(undefined_control_case(cmd,0x01,4),"V.42 wrong-length S frame (8.5.5)");
+        CHECK(undefined_control_case(cmd,cmd ? 0x7f : 0x73,3),
+              "V.42 wrong-length SABME/UA (8.5.5)");
+    }
     CHECK(release_wire_case(0), "V.42 DISC ignores I/S and UA(F=0), accepts UA(F=1)");
     CHECK(release_wire_case(1), "V.42 DISC accepts DM(F=1)");
     CHECK(release_wire_case(2), "V.42 DISC retry exhaustion is not confirmation");
     CHECK(release_wire_case(3), "V.42 peer DISC reports release only after UA closing flag");
     CHECK(release_wire_case(4), "V.42 simultaneous DISC still transmits UA before release");
+    CHECK(release_wire_case(5), "V.42 crossed DISC/SABME replies DM and preserves release (8.9.2)");
     CHECK(run_sustained_outage_case(2400),
           "V.42 sustained outage reaches explicit retry-exhaustion disconnect");
     CHECK(run_link_case(9600, 2048, 0, false, false, 3),

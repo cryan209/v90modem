@@ -823,3 +823,39 @@ and held until 55/65-second harness hangup, respectively. No early
 retrain, bad FCS or T401 expiry was logged. N400 exhaustion is qualified
 by the explicit independent-HDLC test, not by these successful physical
 calls. No production binary was replaced.
+
+### Connected SABME and undefined controls (25 December, 20:20 NZDT)
+
+V.42 8.4.9.1/.2 prohibits silently resetting an established error-corrected
+connection on SABME. The exception is a called entity whose original UA
+may have been lost. Previously the unnumbered-command receiver reset LAPM,
+discarded outstanding frames, and notified the DTE of a fresh connection
+even after valid I/S traffic. This could also reset compression dictionaries
+mid-stream. A durable per-link confirmation bit now records an accepted
+I/S frame (not the modulo-128 sequence number or optional DTE-ready poll).
+An unexpected connected SABME emits the disconnection indication immediately
+without a new UA or DISC. Initial answerer retries still get UA; the
+new wire tests verify ordinary and polled confirmation, an originator
+receiving SABME, and termination after a complete 128-frame sequence wrap.
+
+V.42 8.9.2 also requires DM on a crossed DISC/SABME, rather than cancelling
+release with a new connection. Compression recovery tests now negotiate
+a fresh physical session after C-ERROR; an inbound SABME cannot bypass
+the outstanding DISC. The duplicate-RR test likewise completes the old
+release and restarts before testing fresh sequence history.
+
+Table 8 and 8.5.5 distinguish malformed but FCS-valid control fields
+from invalid HDLC frames. Undefined S high bits formerly aliased to
+RR/RNR/REJ/SREJ; unknown U encodings were ignored. They now terminate an
+established connection, while being discarded outside it. Wrong-length
+S and SABME/DISC/UA/DM frames are also rejected without changing state
+before establishment. Bad FCS, short headers and invalid DLCI retain
+their original discard rules. This change does not revise all other
+frame-rejection procedures or implement extended FCS.
+
+The independent wire tests reproduced 14 failing cases before the fix.
+After the fix, 220 link, 213 data-stack (each with and without s-SREJ),
+and 111 stress checks passed (757 total). Full engine pairs on both G.711
+laws negotiated V.90 at 56,000/31,200 and exchanged 65,536 random bytes
+exactly in each direction with single-SREJ enabled (52.22/29.10 kbit/s
+application payload in simulation). No production binary replaced.

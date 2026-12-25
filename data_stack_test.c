@@ -603,19 +603,15 @@ static void test_lapm_data_stack_case(bool detect, int offer, int peer_offer,
             CHECK(!(offer & peer_offer & 2) || answerer.v42_tx_wire_bytes < 512,
                   "responder compression reduces application bytes on the wire");
         }
-        /* A peer may re-establish without XID. Feed its fresh transparent
-           compression stream through accepted I-frames, independently of our
-           old peer endpoint (which still has the previous sequence state). */
+        /* V.42 8.4.9.1: mid-call SABME must terminate rather than
+           reset compression state underneath queued application data. */
         const uint8_t sabme[] = {1, 0x7f};
         lapm_receive(caller.v42, sabme, sizeof(sabme), 1);
         caller_ep.rx_len = 0;
-        const uint8_t fresh[] = "fresh-session-after-SABME";
-        uint8_t iframe[3 + sizeof(fresh) - 1] = {1, 0, 0};
-        memcpy(iframe + 3, fresh, sizeof(fresh) - 1);
-        lapm_receive(caller.v42, iframe, sizeof(iframe), 1);
-        CHECK(caller_ep.rx_len == sizeof(fresh) - 1
-              && memcmp(caller_ep.rx, fresh, sizeof(fresh) - 1) == 0,
-              "V.42bis C-INIT on SABME without a new XID");
+        const uint8_t fresh[] = {1, 0, 0, 'O', 'K'};
+        lapm_receive(caller.v42, fresh, sizeof(fresh), 1);
+        CHECK(!ds_link_is_ready(&caller) && caller_ep.rx_len == 0,
+              "V.42bis connected SABME terminates without delivering new bytes");
         /* New LAPM establishment must initialize a fresh codec/dictionary. */
         caller_ep.tx_pos = answerer_ep.tx_pos = 0;
         caller_ep.rx_len = answerer_ep.rx_len = 0;
@@ -684,9 +680,23 @@ static void test_compression_error(void)
         const uint8_t fresh[] = {1, 0, 0, 'O', 'K'};
         lapm_receive(caller.v42, sabme, sizeof(sabme), 1);
         lapm_receive(caller.v42, fresh, sizeof(fresh), 1);
+        CHECK(caller.compression_failed && !ds_link_is_ready(&caller)
+              && caller_ep.rx_len == 0,
+              "V.42bis C-ERROR release cannot be cancelled by SABME");
+        /* New physical session: negotiate again before resetting codec. */
+        peer_ep.tx_len = peer_ep.tx_pos = 0;
+        caller_ep.rx_len = 0;
+        ds_reset(&caller);
+        v42_restart(peer);
+        for (int tick=0; tick<9600*5 && !ds_link_is_ready(&caller); tick++) {
+            v42_rx_bit(peer,ds_tx_get_bit(&caller));
+            ds_rx_put_bit(&caller,v42_tx_bit(peer));
+        }
+        lapm_receive(caller.v42, fresh, sizeof(fresh), 1);
         CHECK(!caller.compression_failed && ds_link_is_ready(&caller)
               && caller_ep.rx_len == 2 && !memcmp(caller_ep.rx, "OK", 2),
-              "V.42bis C-ERROR recovers only through fresh link C-INIT");
+              "V.42bis C-ERROR clears on fresh negotiated physical session");
+
     }
     if (initialized)
         ds_release(&caller);
@@ -775,21 +785,32 @@ static void test_v44_stack(int caller_direction, int answerer_direction,
               && memcmp(ce.rx,ae.tx,1024) == 0 && memcmp(ae.rx,ce.tx,1024) == 0,
               "V.44 C-INIT restarts dictionaries with a new LAPM session");
         if (cd & 2) {
-            /* V.44 7.15: code 63 exceeds the fresh dictionary's C1.
-               A peer SABME without another XID must restore C-INIT (7.5). */
+            /* Fresh negotiated dictionary, then invalid codeword. */
             const uint8_t sabme[] = {1,0x7f};
             const uint8_t invalid[] = {1,0,0,0x7f};
             const uint8_t fresh[] = {1,0,0,'O' << 1,'K' << 1};
-            ce.rx_len = 0;
-            lapm_receive(caller.v42,sabme,sizeof(sabme),1);
+            ce.tx_len = ae.tx_len = ce.tx_pos = ae.tx_pos = ce.rx_len = ae.rx_len = 0;
+            ds_reset(&caller); ds_reset(&answerer);
+            for (int tick=0; tick<19200*5 && !ds_link_is_ready(&caller); tick++) {
+                ds_rx_put_bit(&answerer,ds_tx_get_bit(&caller));
+                ds_rx_put_bit(&caller,ds_tx_get_bit(&answerer));
+            }
             lapm_receive(caller.v42,invalid,sizeof(invalid),1);
             CHECK(ce.failed && caller.compression_failed && !ds_link_is_ready(&caller)
                   && !ce.rx_len, "V.44 invalid codeword stops delivery");
             lapm_receive(caller.v42,sabme,sizeof(sabme),1);
             lapm_receive(caller.v42,fresh,sizeof(fresh),1);
+            CHECK(!ds_link_is_ready(&caller) && caller.compression_failed && !ce.rx_len,
+                  "V.44 C-ERROR release cannot be cancelled by SABME");
+            ds_reset(&caller); ds_reset(&answerer);
+            for (int tick=0; tick<19200*5 && !ds_link_is_ready(&caller); tick++) {
+                ds_rx_put_bit(&answerer,ds_tx_get_bit(&caller));
+                ds_rx_put_bit(&caller,ds_tx_get_bit(&answerer));
+            }
+            lapm_receive(caller.v42,fresh,sizeof(fresh),1);
             CHECK(ds_link_is_ready(&caller) && !caller.compression_failed
                   && ce.rx_len == 2 && !memcmp(ce.rx,"OK",2),
-                  "V.44 peer SABME recovers after C-ERROR without another XID");
+                  "V.44 C-ERROR clears on fresh negotiated physical session");
         }
     }
     if (ci) ds_release(&caller);

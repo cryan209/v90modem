@@ -116,6 +116,7 @@ typedef struct
     uint8_t recent_rx;  /* Contiguously accepted frames, saturated at k */
     uint8_t reject_gap;  /* Last observed N(S) offset during REJ, zero if unknown */
     bool peer_ready_pending;
+    bool peer_data_seen; /* Valid I/S confirms initial SABME was accepted (8.4.9.1). */
     /*! \brief An I frame was discarded in the own-receiver busy condition, so
                its clearance must be an REJ rather than an RR (V.42 8.4.7). */
     bool busy_discarded;
