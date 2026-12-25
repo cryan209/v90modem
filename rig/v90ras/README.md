@@ -2925,7 +2925,30 @@ netflow was quieter in the last two rounds (6-8% against 22-36%). So the
 weight makes waits rarer, not shorter: it is kept, but it is a mitigation. The
 sender's two-tick lead does not cover a thread that is not scheduled at its due
 instant. What would remove the overlap is cores that CT 131 and CT 133 do not
-use; Proxmox currently assigns all three from `cores:` alone.
+use.
+
+**Cores separated (12:53, weight still 400).** `lxc.cgroup2.cpuset.cpus` set in
+the three configs and applied live, no restart: CT 117 on 1-3,8 (as before),
+CT 131 on 4,6, CT 133 on 5,7,9-10. CT 117 has to be pinned too: pvestatd
+rebalances every container without that key and could move it back beside the
+others. Originals are in vmhost `/root/lxc-conf-backup-20261225`; to undo, delete
+the line and pvestatd resumes balancing. LibreNMS still polls on schedule (its
+slowest polls about 8 s) and netflow's services stayed healthy.
+
+| Round (4 calls) | Late sends | Waits > 5 ms | Longest wait |
+|---|---|---|---|
+| 13:00 | 0 | 72 | 19.4 ms |
+| 13:05 | 0 | 2 | 7.5 ms |
+| 13:10 | 0 | 3 | 9.7 ms |
+| 13:15 | 0 | 0 | 5.0 ms |
+
+The five-minute rounds are back to the quiet level. The 13:00 round is a
+different neighbour: Frigate (CT 134, cores 2, 5, 9, 11) went from about half a
+core to 3-4 cores on the hour and held core 2 at 90-100% for at least the 5 s
+from 13:00:03. Core 2 is CT 117's as well. The waits there fell mostly on the
+decoder workers, not the sender. The 54.8 ms packet of 11:00:02 was also just
+after an hour, so Frigate is as good a suspect for it as LibreNMS; neither is
+proven. Frigate has not been moved.
 
 ## TopRouter ISDN stack out of timers (2026-12-21 11:31)
 
