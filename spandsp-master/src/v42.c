@@ -993,7 +993,9 @@ static void t401_expired(v42_state_t *ss)
     span_log(&ss->logging, SPAN_LOG_FLOW, "T.401 expired\n");
     ss->stats.t401++;
     s = &ss->lapm;
-    if (((s->configuring || s->state == LAPM_RELEASE)
+    /* V.42 8.3.2.2: after N400 SABME retransmissions, the next
+       unanswered expiry is the failure, not another retransmission. */
+    if (((s->configuring || s->state == LAPM_RELEASE || s->state == LAPM_ESTABLISH)
          && s->retry_count >= ss->config.n400)
         || s->retry_count > ss->config.n400)
     {
@@ -1268,8 +1270,12 @@ static int valid_data_state(v42_state_t *ss)
     case LAPM_IDLE:
         break;
     case LAPM_ESTABLISH:
+        /* V.42 8.3.2.1: an I/S frame can substitute for a lost UA.
+           Complete the ENTIRE establishment, including the transition
+           from SABME acknowledgement T401 to the idle timer T403. */
         reset_lapm(ss);
         s->state = LAPM_DATA;
+        t401_stop_t403_start(ss);
         report_rx_status_change(ss, SIG_STATUS_LINK_CONNECTED);
         return 1;
     case LAPM_DATA:
@@ -1683,6 +1689,10 @@ static int rx_unnumbered_rsp_frame(v42_state_t *ss, const uint8_t *frame, int le
         switch (s->state)
         {
         case LAPM_ESTABLISH:
+            /* V.42 8.3.2.1/8.3.2.2: our SABME has P=1; only
+               UA(F=1) confirms it. Leave T401 running on UA(F=0). */
+            if (!(frame[1] & 0x10))
+                break;
             s->state = LAPM_DATA;
             reset_lapm(ss);
             /* §8.3.2.1 completes LAPM establishment at UA. On an

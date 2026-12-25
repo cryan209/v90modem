@@ -789,3 +789,37 @@ There was no injected fault in this control; the cause of the naturally
 missing inbound frame is not established. A transparent data test with
 a dedicated authenticated account is required for stronger application
 payload qualification.
+
+### SABME establishment and lost-UA recovery (25 December, 18:28 NZDT)
+
+Three legacy originator edge cases were reproduced with CRC-valid frames
+on an independent HDLC peer, before the fix:
+
+* V.42 8.3.2.1/.2: UA(F=0) incorrectly completed a locally originated
+  SABME(P=1). It now leaves T401 active; a valid UA(F=1) completes the
+  procedure after an observed SABME retry.
+* Section 8.3.2.1 permits an I or S frame to stand in for a lost UA.
+  Both cases previously entered data with the old SABME T401 still
+  armed, causing an unsolicited recovery poll after roughly 1.4 s at
+  9600 bit/s. They now stop T401 and start the ten-second T403 idle
+  timer, matching ordinary UA completion. The I-frame test preserves
+  its first payload byte and the tests also observe the later T403 poll
+  to rule out merely disabling the timer.
+* Section 8.3.2.2 requires failure after N400 unanswered SABME
+  retransmissions. For N400=2 the old path emitted three retries;
+  the fixed path emits exactly two and reports disconnection.
+
+Four new wire tests failed against their respective pre-fix code and now
+pass. Final build: 199 link checks, 209 data-stack checks in each of
+normal and single-SREJ modes, and 111 stress checks (728 total). Two
+complete simulated V.90 calls, PCMU and PCMA, negotiated 56,000/31,200
+and transferred 32,768 random bytes exactly per direction with SREJ
+enabled. Independent isolated Linux build containing the UA validation
+and timer-transition fixes also completed two simultaneous real
+RasFinder calls: port 6311 V.34 33,600 and port 6313 V.90 50,666/31,200.
+Both returned the known login banner without credentials, received
+UA(F=1) on the first SABME (337/300 ms local bit-clock intervals),
+and held until 55/65-second harness hangup, respectively. No early
+retrain, bad FCS or T401 expiry was logged. N400 exhaustion is qualified
+by the explicit independent-HDLC test, not by these successful physical
+calls. No production binary was replaced.

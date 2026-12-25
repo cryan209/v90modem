@@ -721,7 +721,7 @@ done:
 }
 
 typedef struct {
-    int disc, poll, supervisory, info;
+    int disc, poll, supervisory, info, sabme, caller_poll;
     uint8_t last_ns;
     int last_info_len;
     xid_wire_t xid;
@@ -732,11 +732,13 @@ static void capture_ack_wire(void *user, const uint8_t *p, int n, int ok)
     ack_wire_t *w = user;
     if (!ok || n < 2) return;
     if (n == 2 && p[1] == 0x53) w->disc++;
+    if (n == 2 && p[1] == 0x7f) w->sabme++;
     if (n >= 3 && (p[1]&0xef)==0xaf && p[2]==0x82)
         capture_v44_xid(&w->xid,p,n,ok);
     if (n == 3 && (p[1] & 3) == 1) {
         w->supervisory++;
         if (p[0] == 1 && (p[2] & 1)) w->poll++;
+        if (p[0] == 3 && (p[2] & 1)) w->caller_poll++;
     }
     if (n >= 3 && !(p[1] & 1)) {
         w->info++;
@@ -752,6 +754,68 @@ static void pump_ack_wire(v42_state_t *rx, hdlc_tx_state_t *peer,
         v42_rx_bit(rx,hdlc_tx_get_bit(peer));
         hdlc_rx_put_bit(wire,v42_tx_bit(rx));
     }
+}
+
+/* V.42 8.3.2.1: the SABME originator must ignore UA(F=0), but an
+   I/S frame may stand in for a lost UA. In all successful cases T401
+   stops and the idle T403 begins; no early recovery poll is due. */
+static bool establish_wire_case(int scenario)
+{
+    endpoint_t ep = {0};
+    ack_wire_t w = {0};
+    v42_state_t *rx = v42_init(NULL,true,false,get_payload,put_payload,&ep);
+    hdlc_tx_state_t *peer = hdlc_tx_init(NULL,false,1,false,NULL,NULL);
+    hdlc_rx_state_t *wire = hdlc_rx_init(NULL,false,false,1,capture_ack_wire,&w);
+    bool ok = false;
+    if (!rx || !peer || !wire) goto done;
+    v42_set_status_callback(rx,status_changed,&ep);
+    v42_set_bit_rate(rx,9600);
+    v42_set_n400(rx,2);
+    v42_restart(rx);
+    hdlc_tx_flags(peer,16);
+    pump_ack_wire(rx,peer,wire,1024);
+    const uint8_t xid[] = {3,0xaf,0x82};
+    const uint8_t ua0[] = {3,0x63};
+    const uint8_t ua1[] = {3,0x73};
+    const uint8_t rr[] = {3,1,0};
+    const uint8_t info[] = {1,0,0,0x42};
+    if (hdlc_tx_frame(peer,xid,sizeof(xid))) goto done;
+    pump_ack_wire(rx,peer,wire,384);
+    if (ep.connected || w.sabme != 1 || !ep.xid_negotiated) goto done;
+    if (scenario == 0 || scenario == 3) {
+        if (hdlc_tx_frame(peer,ua0,sizeof(ua0))) goto done;
+        pump_ack_wire(rx,peer,wire,9600*2);
+        if (ep.connected || ep.disconnected || w.sabme != 2 || w.caller_poll) goto done;
+        if (scenario == 3) {
+            /* N400=2: two SABME retransmissions, then failure without
+               waiting for a third retransmission. */
+            pump_ack_wire(rx,peer,wire,9600*3);
+            ok = !ep.connected && ep.disconnected && w.sabme == 3 && !w.caller_poll;
+            goto done;
+        }
+        if (hdlc_tx_frame(peer,ua1,sizeof(ua1))) goto done;
+    } else if (scenario == 1) {
+        if (hdlc_tx_frame(peer,rr,sizeof(rr))) goto done;
+    } else {
+        if (hdlc_tx_frame(peer,info,sizeof(info))) goto done;
+    }
+    pump_ack_wire(rx,peer,wire,9600*2);
+    ok = ep.connected && !ep.disconnected && !ep.link_error && !w.caller_poll
+      && w.sabme == (scenario == 0 ? 2 : 1)
+      && ep.rx_len == (scenario == 2 ? 1 : 0)
+      && (scenario != 2 || ep.rx[0] == 0x42);
+    /* T403 is ten seconds, not a permanently disabled timer. */
+    if (ok) {
+        pump_ack_wire(rx,peer,wire,9600*9);
+        ok = ep.connected && !ep.disconnected && w.caller_poll == 1;
+    }
+done:
+    if (!ok) fprintf(stderr,"establish case=%d SABME=%d poll=%d connected=%d rx=%d error=%d\n",
+                     scenario,w.sabme,w.caller_poll,ep.connected,ep.rx_len,ep.link_error);
+    if (wire) hdlc_rx_free(wire);
+    if (peer) hdlc_tx_free(peer);
+    if (rx) v42_free(rx);
+    return ok;
 }
 
 /* Read response N401/k in transmitter-relative order (Table 11). */
@@ -1785,6 +1849,10 @@ int main(void)
           "V.42 RNR/RR backpressure pauses and resumes byte-exact transfer");
     CHECK(run_link_case(9600, 1024, 0, false, true, 0),
           "V.42 DISC/UA release disconnects both endpoints cleanly");
+    CHECK(establish_wire_case(0), "V.42 SABME ignores UA(F=0), retries, accepts UA(F=1)");
+    CHECK(establish_wire_case(1), "V.42 lost UA: supervisory frame completes establishment and stops T401");
+    CHECK(establish_wire_case(2), "V.42 lost UA: I frame completes establishment and stops T401");
+    CHECK(establish_wire_case(3), "V.42 SABME retry exhaustion stops after exactly N400 retransmissions");
     CHECK(release_wire_case(0), "V.42 DISC ignores I/S and UA(F=0), accepts UA(F=1)");
     CHECK(release_wire_case(1), "V.42 DISC accepts DM(F=1)");
     CHECK(release_wire_case(2), "V.42 DISC retry exhaustion is not confirmation");
