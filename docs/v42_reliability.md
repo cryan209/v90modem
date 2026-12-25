@@ -258,3 +258,30 @@ laws and transferred 32,768 exact bytes in each direction (51,807/28,998
 payload bit/s). This is an HDLC fault-injection result plus clean PHY
 regression, not proof that a currently attached physical modem emits
 duplicates or that a production call will see this speed gain.
+
+Independent vendor-DSP qualification: D-Modem's real-time-paced software
+peer rig (isolated build based on 9eb687f2 with the duplicate-RR change)
+ran Smart Link V.90 mu-law, Smart Link V.92 A-law, PCTel V.90, and ESS
+V.90 mu-law with both settings, plus two further alternating ESS pairs.
+All 12 calls passed 7,340 down / 7,780 up exact with LAPM. ESS connected
+at 49,333 bit/s in all six calls. Counts from received I-frame N(S) and
+receiver V(R) at the wire-log event:
+
+| ESS arm | rx I frames | recent-behind (1..15) | forward gap (1..15) | REJ sent |
+| --- | ---: | ---: | ---: | ---: |
+| strict 1 | 95 | 15 | 0 | 4 |
+| compat 1 | 77 | 0 | 0 | 0 |
+| compat 2 | 81 | 0 | 1 | 1 |
+| strict 2 | 79 | 8 | 0 | 2 |
+| strict 3 | 81 | 15 | 3 | 4 |
+| compat 3 | 79 | 3 | 0 | 0 |
+
+In compat 3 the independent ESS modem retransmitted N(S)=9,10,11 while
+V(R)=12 and N(R)=4 was valid. The response to each was RR N(R)=12
+with no REJ; the peer and local end still transferred their exact
+payloads. Compat 2 retained REJ on a distinct forward gap. The
+strict/compat difference in duplicate counts is not a controlled
+throughput result (realtime peer timing and errors varied between
+calls), but confirms that the interoperability path is actually
+exercised by a vendor peer, not just synthetic frame injection.
+No hardware, live SIP server, ATA or system configuration was modified.
