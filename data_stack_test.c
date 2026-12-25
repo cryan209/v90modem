@@ -312,6 +312,66 @@ static void lapm_event(void *ctx, ds_link_event_t event)
         ep->failed = true;
 }
 
+/* V.42 7.7 and 8.7.1: drain compressor and acknowledged frame queue
+   before L-RELEASE. Start a DISC only after the external source is empty
+   and ds_lapm_tx_drained() reports true, not simply after pull() has run. */
+static void test_orderly_drain(int compression)
+{
+    data_stack_t caller = {0}, answerer = {0};
+    lapm_endpoint_t ce = {0}, ae = {0};
+    bool initialized = false, peer_initialized = false, waiting_for_ack = false;
+    bool release_started = false, ok = false;
+    ce.tx_len = (int)sizeof(ce.tx);
+    uint32_t seed = 0x10203040;
+    for (int i=0; i<ce.tx_len; i++) {
+        seed = seed*1664525U + 1013904223U;
+        ce.tx[i] = i < ce.tx_len/2 ? (uint8_t)(seed >> 24) : (uint8_t)("MODEM"[i%5]);
+    }
+    if (compression == 44) {
+        initialized = ds_init_v44(&caller,true,false,9600,NULL,
+                                   lapm_pull,&ce,lapm_push,&ce,lapm_event,&ce) == 0;
+        peer_initialized = ds_init_v44(&answerer,false,false,9600,NULL,
+                                       lapm_pull,&ae,lapm_push,&ae,lapm_event,&ae) == 0;
+    } else {
+        initialized = ds_init_v42_ex(&caller,true,false,9600,compression,1024,32,
+                                     lapm_pull,&ce,lapm_push,&ce,lapm_event,&ce) == 0;
+        peer_initialized = ds_init_v42_ex(&answerer,false,false,9600,compression,1024,32,
+                                           lapm_pull,&ae,lapm_push,&ae,lapm_event,&ae) == 0;
+    }
+    if (initialized && peer_initialized) {
+        for (int tick=0; tick<9600*15; tick++) {
+            int bit = ds_tx_get_bit(&caller);
+            if (caller.link_ready && !release_started && tick%12001 == 0)
+                bit ^= 1;
+            ds_rx_put_bit(&answerer,bit);
+            ds_rx_put_bit(&caller,ds_tx_get_bit(&answerer));
+            if (!release_started && caller.link_ready && ce.tx_pos == ce.tx_len) {
+                if (!ds_lapm_tx_drained(&caller))
+                    waiting_for_ack = true;
+                else {
+                    if (ae.rx_len != ce.tx_len || memcmp(ae.rx,ce.tx,ce.tx_len))
+                        break;
+                    release_started = true;
+                    ds_stop_link(&caller);
+                }
+            }
+            if (release_started && !caller.link_ready && !answerer.link_ready) {
+                ok = waiting_for_ack && !ce.failed && !ae.failed
+                  && ae.rx_len == ce.tx_len && !memcmp(ae.rx,ce.tx,ce.tx_len)
+                  && v42_get_release_result(caller.v42) == V42_RELEASE_CONFIRMED
+                  && v42_get_release_result(answerer.v42) == V42_RELEASE_REMOTE;
+                break;
+            }
+        }
+    }
+    const char *label = compression == 44 ? "V.44" : compression == 3 ? "V.42bis" : "plain LAPM";
+    char desc[120];
+    snprintf(desc,sizeof(desc),"%s orderly drain waits for final ACK and preserves payload before DISC",label);
+    CHECK(ok,desc);
+    if (initialized) ds_release(&caller);
+    if (peer_initialized) ds_release(&answerer);
+}
+
 static void test_lapm_data_stack_case(bool detect, int offer, int peer_offer,
                                       bool repeated, bool corrupt, int dictionary, const char *label)
 {
@@ -1287,6 +1347,9 @@ int main(void)
     test_raw_roundtrip();
     test_packed_byte_helpers();
     test_v14_v90_style_reservoir();
+    test_orderly_drain(0);
+    test_orderly_drain(3);
+    test_orderly_drain(44);
     test_lapm_data_stack_case(true, 3, 3, false, false, 512,
           "data stack LAPM detection negotiates and transfers byte-exact payloads");
     test_lapm_data_stack_case(false, 3, 3, false, false, 512,

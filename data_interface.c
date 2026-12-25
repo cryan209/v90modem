@@ -382,7 +382,7 @@ static void diagnostic_reset(bool power_on)
 static void dte_payload(const uint8_t *buf,int n)
 {
     pthread_mutex_lock(&test_mtx);
-    if(connected) {
+    if(connected && !local_hangup) {
         if(diagnostics.local_loop) {
             if(!diagnostics.type)ring_write(&local_loop_ring,buf,n);
         } else ring_write(&upstream_ring,buf,n);
@@ -2374,13 +2374,25 @@ void di_on_ring(void)
 
 int di_read_data(uint8_t *buf, int max_len)
 {
-    if (!data_port_active())
+    /* ATH in command mode must not strand bytes already accepted while
+       online. No new payload is admitted after the hangup request. */
+    if (!data_port_active() && !(connected && local_hangup))
         return 0;
     pthread_mutex_lock(&test_mtx);
     int n=diagnostics.local_loop?0:ring_read(&upstream_ring,buf,max_len);
     if(n>0)link_now.to_line+=(uint64_t)n;
     pthread_mutex_unlock(&test_mtx);
     return n;
+}
+
+int di_queued_data(void)
+{
+    return RING_SIZE - 1 - ring_space(&upstream_ring);
+}
+
+bool di_local_hangup_requested(void)
+{
+    return local_hangup != 0;
 }
 
 int di_write_data(const uint8_t *buf, int len)

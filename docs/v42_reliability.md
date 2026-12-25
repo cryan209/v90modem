@@ -201,7 +201,7 @@ change is justified by the external report alone.
 
 A second candidate is graceful release: verify final queued bytes, DISC/UA
 and PHY cleardown ordering; bound the wait and preserve the force-hangup
-path. V.42 §8.4.9 is the relevant link procedure, separate from V.34 §11.7
+path. V.42 §§7.7 and 8.7 are the relevant orderly-release procedures (8.4.9 is abnormal termination), separate from V.34 §11.7
 and V.92 §9.11 cleardown.
 
 Fresh targeted test baseline on the audited source: `v42_link_test`
@@ -285,3 +285,92 @@ throughput result (realtime peer timing and errors varied between
 calls), but confirms that the interoperability path is actually
 exercised by a vendor peer, not just synthetic frame injection.
 No hardware, live SIP server, ATA or system configuration was modified.
+
+### Orderly LAPM release on ATH (25 December 2026)
+
+V.42 §§7.7, 8.7.1–8.7.3 and 8.8 distinguish orderly link release,
+which discards requests still outstanding at L-RELEASE, from abnormal
+termination (§8.4.9). Drain **before** requesting DISC. Local ATH is
+initially opt-in via `ME_LAPM_ORDERLY_RELEASE=1` on established LAPM
+calls only; normal PHY-only V.34/V.90/V.92 cleardown remains the default.
+A physical disconnect is allowed after receiving UA/DM(F=1) under
+§7.7, so the opted-in release does not attempt a new PHY exchange
+after successful LAPM release.
+
+- Stop admitting new DTE payload on ATH, but keep pumping accepted
+  octets previously in the PTY-reader ring, including when the caller
+  has entered command mode using +++. The engine's own ring,
+  compressor output/flush state, and **all** outstanding/rewound LAPM
+  I-frames must be drained before DISC. V(S)=V(A) alone is insufficient
+  after a go-back-N rewind; check acknowledged versus queued pointers.
+- DISC(P=1) ignores I/S frames and UA(F=0), accepts UA/DM(F=1),
+  retransmits N400 times on T401, and distinguishes retry exhaustion
+  from confirmation. No queued I-frame requests survive L-RELEASE.
+- A received DISC must transmit the complete UA including its HDLC
+  closing flag before notifying the control function. The engine then
+  allows 250 ms of PHY/media tail before bearer release. This responder
+  correction is not opt-in.
+- A second ATH, physical loss/recovery request, or other hard link
+  failure supersedes an orderly release. A drain that cannot finish
+  in 15 seconds explicitly times out without pretending all bytes
+  were acknowledged. An independent 10-second bearer guard bounds
+  the DISC wait even if the bit-clocked T401/N400 sequence cannot
+  run to completion (e.g. no media). A peer is allowed to drop its
+  physical carrier under §7.7; absence of a decoded UA is **not**
+  counted as confirmation. Do not initiate retraining in response
+  to a V.90 upstream carrier loss when already releasing the call.
+
+Deterministic HDLC tests cover UA/DM, invalid F=0, ignored data/control
+frames, exact N400 retry expiry, and peer/simultaneous DISC closing
+flag delivery. Data-stack tests drain 2,048 exact octets with plain
+LAPM, V.42bis and V.44, with a periodic bit-error injection hook and an observed
+period where the source was empty but the final ACK had not arrived.
+
+Full modem tests use separate command and data PTYs (and a classic
+single-PTY +++/ATH caller) and actual modulator/demodulator paths over
+G.711. The sender submits 16,384 deterministic random octets, and
+receives ATH before the queue can drain. At ATH the classic V.34
+caller still has 4,096 DTE-ring and 11,904 engine-ring bytes; digital
+V.90 answerer 4,096 and 11,776 respectively. Exact receiver data,
+DISC followed by UA, caller OK and receiver NO CARRIER are all
+checked. Measured results (simulated media clock, through receiver
+NO CARRIER):
+
+| Initiator/mode/law | Compression | Received bytes | Time after ATH |
+| --- | --- | ---: | ---: |
+| V.34 caller, classic PTY, mu-law | V.42bis | 16,384/16,384 | 4.52 s |
+| V.90 analogue caller, A-law | V.44 | 16,384/16,384 | 4.84 s |
+| V.90 analogue caller, mu-law | none | 16,384/16,384 | 4.94 s |
+| V.90 digital answerer, mu-law | V.42bis | 16,384/16,384 | 2.82 s |
+| V.90 digital answerer, A-law | V.44 | 16,384/16,384 | 2.82 s |
+| V.34 caller, empty queue | V.42bis | 0/0 | 0.34 s |
+
+A second ATH interrupts the drain (no DISC confirmation); deliberately
+queueing 16 KiB at V.22bis 2400 bit/s gives a clean exact 4,208-byte
+prefix before the 15-second drain guard expires; no claim of exact
+full transfer in this forced-loss case. Existing default V.34 PHY
+MP/MP' cleardown still passes. The new cases are included in fast.list
+and are reproducible with `tools/test_lapm_orderly_release.py`.
+
+Independent vendor-DSP rig: with the release change on an isolated
+software build, our V.34 originator sent DISC to the ESS peer,
+received UA(F=1), reported confirmation and redialled without restarting
+the modem process; the second call transferred 7,340/7,780 exact.
+Smart Link V.34 also redialled and transferred exact data, but dropped
+carrier without a decoded UA; its test driver issued ATH on both sides.
+A Smart Link V.90 two-call attempt stopped at the peer's ATH (its
+command did not respond). Not a repeatability pass in that direction.
+
+Using an isolated D-Modem test driver that sends ATH **only** to our
+digital V.90 modem after verified payload, ESS at 49,333 and Smart Link
+at 56,000 both transferred 7,340/7,780 exact, accepted ATH, and our modem transmitted DISC, after which the analogue carrier stopped
+decoding before a UA could be confirmed. The initial runs exposed
+an unnecessary upstream renegotiation after DISC during that loss,
+addressed by the release-specific carrier-loss guard. A fresh ESS V.90
+run of the final code again transferred both exact payloads and
+logged carrier-loss release 81 ms after DISC was queued, without a
+renegotiation or false confirmation. No claim of
+confirmed DISC/UA with those V.90 vendor peers; the full V.90 engine
+path confirmed UA with our separate simulated caller as above.
+Final regression: 88 link, 175 data-stack and 111 stress checks passed.
+No live ATA, Asterisk server, or physical modem configuration changed.

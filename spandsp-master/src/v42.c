@@ -912,7 +912,8 @@ static void t401_expired(v42_state_t *ss)
     span_log(&ss->logging, SPAN_LOG_FLOW, "T.401 expired\n");
     ss->stats.t401++;
     s = &ss->lapm;
-    if ((s->configuring && s->retry_count >= ss->config.n400)
+    if (((s->configuring || s->state == LAPM_RELEASE)
+         && s->retry_count >= ss->config.n400)
         || s->retry_count > ss->config.n400)
     {
         s->retry_count = 0;
@@ -943,6 +944,8 @@ static void t401_expired(v42_state_t *ss)
         {
         case LAPM_ESTABLISH:
         case LAPM_RELEASE:
+            if (s->state == LAPM_RELEASE)
+                ss->release_result = V42_RELEASE_TIMEOUT;
             s->state = LAPM_IDLE;
             report_rx_status_change(ss, SIG_STATUS_LINK_DISCONNECTED);
             break;
@@ -1168,9 +1171,7 @@ static int valid_data_state(v42_state_t *ss)
     case LAPM_DATA:
         return 1;
     case LAPM_RELEASE:
-        reset_lapm(ss);
-        s->state = LAPM_IDLE;
-        report_rx_status_change(ss, SIG_STATUS_LINK_DISCONNECTED);
+        /* V.42 8.7.1: ignore all I/S frames while awaiting UA/DM. */
         break;
     case LAPM_SIGNAL:
     case LAPM_SETPARM:
@@ -1419,8 +1420,9 @@ static int rx_unnumbered_cmd_frame(v42_state_t *ss, const uint8_t *frame, int le
             reset_lapm(ss);
             tx_unnumbered_frame(s, s->rsp_addr, LAPM_U_UA | (frame[1] & 0x10), NULL, 0);
             t401_stop(ss);
-            /* TODO: notify CF */
-            report_link_disconnected(ss, "peer sent DISC (8.5.4)");
+            /* V.42 8.7.2: do not let the control function remove the
+               bearer while UA is still queued or being serialized. */
+            ss->release_ua_stage = 1;
         }
         break;
     case LAPM_U_XID:
@@ -1454,17 +1456,20 @@ static int rx_unnumbered_rsp_frame(v42_state_t *ss, const uint8_t *frame, int le
                connected without establishing anything: the control function
                went online over a LAPM entity still in the disconnected state,
                which discarded every I frame it was then given. */
-            if (!(frame[1] & 0x10)  &&  !s->configuring)
+            if (!(frame[1] & 0x10)  &&  !s->configuring
+                && !ss->release_ua_stage && !ss->release_ua_tail_bits)
                 lapm_connect(ss);
             break;
         case LAPM_ESTABLISH:
         case LAPM_RELEASE:
             if ((frame[1] & 0x10))
             {
+                bool releasing = s->state == LAPM_RELEASE;
                 s->state = LAPM_IDLE;
                 reset_lapm(ss);
                 t401_stop(ss);
-                /* TODO: notify CF */
+                if (releasing)
+                    ss->release_result = V42_RELEASE_CONFIRMED;
                 report_link_disconnected(ss, "peer DM answering our SABME/DISC");
             }
             break;
@@ -1504,10 +1509,14 @@ static int rx_unnumbered_rsp_frame(v42_state_t *ss, const uint8_t *frame, int le
             }
             break;
         case LAPM_RELEASE:
+            /* V.42 8.7.2: only F=1 completes our DISC. */
+            if (!(frame[1] & 0x10))
+                break;
             s->state = LAPM_IDLE;
             reset_lapm(ss);
             t401_stop(ss);
-            report_rx_status_change(ss, SIG_STATUS_LINK_DISCONNECTED);
+            ss->release_result = V42_RELEASE_CONFIRMED;
+            report_link_disconnected(ss, "UA confirms DISC (8.7.2)");
             break;
         default:
             /* Unsolicited UA */
@@ -1673,6 +1682,13 @@ static void lapm_hdlc_underflow(void *user_data)
     ss = (v42_state_t *) user_data;
     s = &ss->lapm;
     st = &ss->stats;
+    if (ss->release_ua_stage == 2)
+    {
+        /* HDLC underflow occurs as the final FCS octet is packed, before
+           all closing flag bits leave hdlc_tx_get_bit. Allow three octets. */
+        ss->release_ua_stage = 0;
+        ss->release_ua_tail_bits = 24;
+    }
     if (s->ctrl_get != s->ctrl_put)
     {
         /* Send control frame */
@@ -1680,6 +1696,9 @@ static void lapm_hdlc_underflow(void *user_data)
         if (++s->ctrl_get >= V42_CTRL_FRAMES)
             s->ctrl_get = 0;
         lapm_frame_log(ss, "tx", f->buf, f->len);
+        if (ss->release_ua_stage == 1 && f->len == 2
+            && (f->buf[1] & 0xEC) == LAPM_U_UA)
+            ss->release_ua_stage = 2;
         /* Opening flag + frame + FCS, ignoring bit stuffing */
         st->bits_ctrl += 8*(f->len + 3);
         if (f->len == 3  &&  (f->buf[1] & 0x0F) == (LAPM_FRAMETYPE_S | LAPM_S_RR))
@@ -1861,6 +1880,8 @@ static void reset_lapm(v42_state_t *ss)
 
     s = &ss->lapm;
     /* Reset the LAP.M state */
+    ss->release_result = V42_RELEASE_NONE;
+    ss->release_ua_stage = ss->release_ua_tail_bits = 0;
     s->local_busy = false;
     s->far_busy = false;
     s->busy_discarded = false;
@@ -1904,11 +1925,30 @@ static void reset_lapm(v42_state_t *ss)
 }
 /*- End of function --------------------------------------------------------*/
 
+SPAN_DECLARE(v42_release_result_t) v42_get_release_result(const v42_state_t *s)
+{
+    return s ? s->release_result : V42_RELEASE_NONE;
+}
+
+SPAN_DECLARE(bool) v42_tx_drained(const v42_state_t *s)
+{
+    return s && s->lapm.state == LAPM_DATA
+           && s->lapm.info_acked == s->lapm.info_put;
+}
+
 SPAN_DECLARE(void) v42_stop(v42_state_t *ss)
 {
     lapm_state_t *s;
 
     s = &ss->lapm;
+    if (s->state == LAPM_RELEASE)
+        return;
+    /* 8.7.1: DISC supersedes queued controls and I-frame requests.
+       A frame already being serialized completes before DISC. */
+    s->configuring = false;
+    s->ctrl_get = s->ctrl_put;
+    s->info_get = s->info_put = s->info_acked;
+    ss->release_result = V42_RELEASE_NONE;
     ss->bit_timer = 0;
     s->packer_process = NULL;
     lapm_disconnect(ss);
@@ -2192,6 +2232,11 @@ SPAN_DECLARE(int) v42_tx_bit(void *user_data)
     else
         bit = hdlc_tx_get_bit(&s->lapm.hdlc_tx);
     /*endif*/
+    if (s->release_ua_tail_bits && --s->release_ua_tail_bits == 0)
+    {
+        s->release_result = V42_RELEASE_REMOTE;
+        report_link_disconnected(s, "peer DISC answered with UA (8.7.2)");
+    }
     return bit;
 }
 /*- End of function --------------------------------------------------------*/
@@ -2436,6 +2481,8 @@ SPAN_DECLARE(void) v42_require_peer_confirmation(v42_state_t *s)
 
 SPAN_DECLARE(void) v42_restart(v42_state_t *s)
 {
+    s->release_result = V42_RELEASE_NONE;
+    s->release_ua_stage = s->release_ua_tail_bits = 0;
     s->lapm.xid_optional_functions_octets = s->config.xid_optional_functions_octets
                                            ? s->config.xid_optional_functions_octets : 3;
     memset(&s->negotiated, 0, sizeof(s->negotiated));

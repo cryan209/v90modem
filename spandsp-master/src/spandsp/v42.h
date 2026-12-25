@@ -87,6 +87,21 @@ SPAN_DECLARE(void) lapm_receive(void *user_data, const uint8_t *frame, int len, 
 
 SPAN_DECLARE(void) v42_start(v42_state_t *s);
 
+/* V.42 7.7/8.7: distinguish orderly release from link failure.
+   A remote release is reported only after the UA and closing flag have
+   been supplied to the physical transmitter. */
+typedef enum {
+    V42_RELEASE_NONE = 0,
+    V42_RELEASE_CONFIRMED,
+    V42_RELEASE_TIMEOUT,
+    V42_RELEASE_REMOTE
+} v42_release_result_t;
+
+SPAN_DECLARE(v42_release_result_t) v42_get_release_result(const v42_state_t *s);
+/* True only when all LAPM I-frames (including rewind/retry queues) are
+   acknowledged. The control function must separately drain its source. */
+SPAN_DECLARE(bool) v42_tx_drained(const v42_state_t *s);
+
 SPAN_DECLARE(void) v42_stop(v42_state_t *s);
 
 /*! Set the busy status of the local end of a V.42 context.

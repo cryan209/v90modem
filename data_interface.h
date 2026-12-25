@@ -196,6 +196,9 @@ int di_carrier_loss_delay(void);
  * V.250 +TLDL local DTE loop owns the payload route).
  */
 int di_read_data(uint8_t *buf, int max_len);
+/* Accepted payload still buffered at the DTE, including after +++/ATH. */
+int di_queued_data(void);
+bool di_local_hangup_requested(void);
 
 /*
  * Write received payload bytes (modem → application). Non-blocking.

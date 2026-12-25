@@ -768,6 +768,15 @@ bool ds_link_is_ready(const data_stack_t *s)
                  || s->link_ready);
 }
 
+bool ds_lapm_tx_drained(const data_stack_t *s)
+{
+    return s && s->framing == DS_FRAMING_V42 && s->link_ready
+        && !s->suspended && !s->compression_failed
+        && !s->compressed_tx_unflushed
+        && s->compressed_tx_pos == s->compressed_tx_len
+        && v42_tx_drained(s->v42);
+}
+
 void ds_stop_link(data_stack_t *s)
 {
     if (s && s->v42)

@@ -57,7 +57,7 @@ static uint8_t source[4096];
 static size_t source_len, source_pos;
 
 int peer_setup(int argc,char **argv) {
- const char *pty="/tmp/x2-loop-pty";
+ const char *pty="/tmp/x2-loop-pty", *data_pty=NULL;
  const char *linear_tx_env=getenv("ENGINE_PEER_LINEAR_TX");
  linear_tx=linear_tx_env && !strcmp(linear_tx_env,"1");
  const char *linear_rx_env=getenv("ENGINE_PEER_LINEAR_RX");
@@ -67,6 +67,7 @@ int peer_setup(int argc,char **argv) {
   else if(!strcmp(argv[i],"--interactive"))interactive=1;
   else if(!strcmp(argv[i],"--alaw"))law=ME_LAW_ALAW;
   else if(!strcmp(argv[i],"--linear"))linear=1;
+  else if(!strcmp(argv[i],"--data-pty") && i+1<argc)data_pty=argv[++i];
   else if(!strcmp(argv[i],"--tx-file") && i+1<argc)source_path=argv[++i];
   else if(!strcmp(argv[i],"--tx-at") && i+1<argc){
    char *end; const char *value=argv[++i]; source_at=strtoul(value,&end,10);
@@ -86,7 +87,7 @@ int peer_setup(int argc,char **argv) {
  me_set_verbose(!(quiet && atoi(quiet)!=0)); me_init();
  if(interactive) di_set_callbacks(interactive_dial,interactive_answer,hangup,NULL);
  else di_set_callbacks(dial,control,hangup,NULL);
- if(di_open(pty)<0)return 2;
+ if((data_pty ? di_open_split(pty,data_pty) : di_open(pty))<0)return 2;
  me_set_law(law);
  return 0;
 }

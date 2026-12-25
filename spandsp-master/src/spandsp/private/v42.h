@@ -194,6 +194,9 @@ struct v42_state_s
     bool detect;
     bool confirm_peer_ready;
     bool duplicate_rr_compat;
+    v42_release_result_t release_result;
+    unsigned release_ua_stage;  /* 1 queued, 2 transmitting */
+    unsigned release_ua_tail_bits;
 
     /*! The bit rate, used to time events */
     int tx_bit_rate;

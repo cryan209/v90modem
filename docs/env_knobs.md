@@ -145,6 +145,7 @@ or the makefile, `s` a script, `d` a current doc, `h` `docs/project_history.md`
 | `ME_V34_RENEG_MIN_DATA_MS` | modem_engine.c | 500 | d | ms of our data before we open an 11.6 (0 = no hold). |
 | `ME_V34_RETRAIN_TRAINING_MS` | modem_engine.c |  | d | happened allow 120 s in all.  ME_V34_RETRAIN_TRAINING_MS=0 restores 60 s. |
 | `ME_V42_DUPLICATE_RR` | data_stack.c |  | td | Configure before restarting: no stale V.42bis XID may be queued. |
+| `ME_LAPM_ORDERLY_RELEASE` | modem_engine.c | Experimental, default off; 1 drains accepted DTE bytes and outstanding LAPM frames before DISC/UA on ATH (V.42 7.7/8.7). Keeps 15 s drain and 10 s release guards and force-hangup. |
 | `ME_V8_NO_CI` | modem_engine.c |  | sdh |  |
 | `ME_V90A_PR4` | modem_engine.c | 1 | - | ME_V90A_PR4=0 leaves Phase 4 on the equaliser's own slicer. |
 | `ME_V90A_PR4_DEPTH` | modem_engine.c | V90A_PR4_DEPTH | d | Reject bad geometry rather than silently disabling detection. |

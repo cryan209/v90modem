@@ -226,6 +226,9 @@ void ds_set_fallback_buffered(data_stack_t *s, bool enable);
 void ds_compression_state(const data_stack_t *s, int *scheme, bool *tx, bool *rx);
 
 bool ds_link_is_ready(const data_stack_t *s);
+/* All compressed output and queued LAPM frames have been acknowledged;
+   the caller must check its own DTE input queues separately. */
+bool ds_lapm_tx_drained(const data_stack_t *s);
 void ds_stop_link(data_stack_t *s);
 
 /* V.92 9.10.3 (Amd.2): suspend error correction for modem-on-hold and

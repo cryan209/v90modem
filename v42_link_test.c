@@ -630,6 +630,93 @@ static void capture_supervisory(void *user, const uint8_t *p, int n, int ok)
     }
 }
 
+typedef struct { int disc, ua; } release_wire_t;
+
+static void capture_release(void *user, const uint8_t *p, int n, int ok)
+{
+    release_wire_t *w = user;
+    if (!ok || n != 2) return;
+    if (p[1] == 0x53) w->disc++;
+    if (p[1] == 0x73) w->ua++;
+}
+
+/* V.42 8.7.1-.3: while a DISC is outstanding, I and S frames and UA(F=0)
+   cannot terminate it. Only UA/DM(F=1) or retry exhaustion completes the
+   procedure. For peer DISC, preserve the bearer until UA is serialized. */
+static bool release_wire_case(int scenario)
+{
+    endpoint_t ep = {0};
+    release_wire_t w = {0};
+    v42_state_t *rx = v42_init(NULL,false,false,get_payload,put_payload,&ep);
+    hdlc_tx_state_t *peer = hdlc_tx_init(NULL,false,1,false,NULL,NULL);
+    hdlc_rx_state_t *wire = hdlc_rx_init(NULL,false,false,1,capture_release,&w);
+    bool ok = false;
+    if (!rx || !peer || !wire) goto done;
+    v42_set_status_callback(rx,status_changed,&ep);
+    v42_set_bit_rate(rx,9600);
+    v42_set_n400(rx,1);
+    v42_restart(rx);
+    hdlc_tx_flags(peer,16);
+    const uint8_t sabme[] = {3,0x7f};
+    const uint8_t disc[] = {3,0x53};
+    const uint8_t info[] = {3,0,0,0x42};
+    const uint8_t rr[] = {3,1,1};
+    const uint8_t ua0[] = {1,0x63};
+    const uint8_t ua1[] = {1,0x73};
+    const uint8_t dm1[] = {1,0x1f};
+    if (hdlc_tx_frame(peer,sabme,sizeof(sabme))) goto done;
+    for (int j=0; j<384; j++) {
+        v42_rx_bit(rx,hdlc_tx_get_bit(peer));
+        hdlc_rx_put_bit(wire,v42_tx_bit(rx));
+    }
+    if (!ep.connected || w.ua != 1 || !v42_tx_drained(rx)) goto done;
+    w.ua = 0;
+    if (scenario == 3 || scenario == 4) {
+        if (scenario == 4) v42_stop(rx); /* simultaneous DISC */
+        if (hdlc_tx_frame(peer,disc,sizeof(disc))) goto done;
+        for (int j=0; j<384; j++) {
+            v42_rx_bit(rx,hdlc_tx_get_bit(peer));
+            hdlc_rx_put_bit(wire,v42_tx_bit(rx));
+            if (ep.disconnected && w.ua != 1) goto done;
+        }
+        ok = ep.disconnected && w.ua == 1 && v42_get_release_result(rx) == V42_RELEASE_REMOTE;
+        goto done;
+    }
+    v42_stop(rx);
+    const uint8_t *frames[] = {info,rr,ua0};
+    const int len[] = {4,3,2};
+    for (int i=0; i<3; i++) {
+        if (hdlc_tx_frame(peer,frames[i],len[i])) goto done;
+        for (int j=0; j<384; j++) {
+            v42_rx_bit(rx,hdlc_tx_get_bit(peer));
+            hdlc_rx_put_bit(wire,v42_tx_bit(rx));
+        }
+        if (ep.disconnected || ep.rx_len || v42_get_release_result(rx) != V42_RELEASE_NONE)
+            goto done;
+    }
+    if (w.disc != 1) goto done;
+    if (scenario == 2) {
+        for (int j=0; j<9600*5 && !ep.disconnected; j++) {
+            v42_rx_bit(rx,hdlc_tx_get_bit(peer));
+            hdlc_rx_put_bit(wire,v42_tx_bit(rx));
+        }
+        ok = ep.disconnected && w.disc == 2
+          && v42_get_release_result(rx) == V42_RELEASE_TIMEOUT;
+    } else {
+        if (hdlc_tx_frame(peer,scenario == 0 ? ua1 : dm1,2)) goto done;
+        for (int j=0; j<384; j++) {
+            v42_rx_bit(rx,hdlc_tx_get_bit(peer));
+            hdlc_rx_put_bit(wire,v42_tx_bit(rx));
+        }
+        ok = ep.disconnected && v42_get_release_result(rx) == V42_RELEASE_CONFIRMED;
+    }
+done:
+    if (wire) hdlc_rx_free(wire);
+    if (peer) hdlc_tx_free(peer);
+    if (rx) v42_free(rx);
+    return ok;
+}
+
 /* V.42 8.5.1: lose 126 on three successive passes, including a burst
    crossing sequence zero. Only a repeated or decreasing offset proves
    a new pass. No timer expires during the three bursts. */
@@ -1264,6 +1351,11 @@ int main(void)
           "V.42 RNR/RR backpressure pauses and resumes byte-exact transfer");
     CHECK(run_link_case(9600, 1024, 0, false, true, 0),
           "V.42 DISC/UA release disconnects both endpoints cleanly");
+    CHECK(release_wire_case(0), "V.42 DISC ignores I/S and UA(F=0), accepts UA(F=1)");
+    CHECK(release_wire_case(1), "V.42 DISC accepts DM(F=1)");
+    CHECK(release_wire_case(2), "V.42 DISC retry exhaustion is not confirmation");
+    CHECK(release_wire_case(3), "V.42 peer DISC reports release only after UA closing flag");
+    CHECK(release_wire_case(4), "V.42 simultaneous DISC still transmits UA before release");
     CHECK(run_sustained_outage_case(2400),
           "V.42 sustained outage reaches explicit retry-exhaustion disconnect");
     CHECK(run_link_case(9600, 2048, 0, false, false, 3),
