@@ -263,8 +263,27 @@ sample at which MP learns the rate, cannot change. At 3200 baud the ring holds
 four windows by then and three are fitted ahead.
 
 That callback on CT 117, live test calls: 11.4 ms (ESS) and 15.9 ms (Intel) before,
-at most 5.3 ms now. The longest callback left is a single one inside `v34_rx()` in
-DATA, 6-19 ms in both builds; not yet traced to a function.
+at most 5.3 ms now. The next longest were in B1 acquisition, below.
+
+### B1 acquisition at the start of DATA
+
+Traced by timing `v90_t3_try_acquire()` step by step. Three changes, none of which alters
+a result:
+
+- Accepting a good window finished the 32000-symbol constellation power measurement
+  on the spot (about 20000 symbols left) for a saved copy that nothing reads once
+  the window commits. It now carries on in the background.
+- `v90_t3_fit_solve()`, eight times a pass, summed half the normal matrix; it sums the
+  quarter that `v90_t3_normal_add()` needs. The solver's inner loop is vectorisable.
+- The coarse scan scores eight positions side by side
+  (`v90_t3_coarse_score_block()`), each position's sums in the original order.
+
+Longest DATA callback on CT 117, live test calls, before and now: Intel 15.1 and 7.6
+-> 8.7 and 4.2 ms; Broadcom 5.6 -> 3.8 ms. ESS is unchanged at 16 ms: after its own
+9.6 renegotiations no reset template fits, and one step then runs the end of the
+power measurement, the carried-scrambler search and the 4-point training together
+(`v90_t3_blind_acquire()`; the MT9234 takes it too). Splitting that step moves the
+sample at which B1 is accepted, so it needs its own acquisition test.
 
 `--sync` replays run the Ja scan inline, so their `max_us` is that scan and not a
 live stall. Use `ME_SLOW_CALLBACK_US` with `VPCM_ME_VERBOSE=1` on a real call.

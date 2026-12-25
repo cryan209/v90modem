@@ -13125,6 +13125,8 @@ static bool v90_t3_solve(double *a, double *b, double *x, int n)
         }
         for (j = 0;  j < n;  j++)
         {
+            const double *restrict from = &a[i*n];
+            double *restrict to = &a[j*n];
             double f;
             if (j == i)
                 continue;
@@ -13132,7 +13134,7 @@ static bool v90_t3_solve(double *a, double *b, double *x, int n)
             if (f == 0.0)
                 continue;
             for (k = i;  k < n;  k++)
-                a[j*n + k] -= f*a[i*n + k];
+                to[k] -= f*from[k];
             b[j] -= f*b[i];
         }
     }
@@ -13701,6 +13703,103 @@ static void v90_t3_coarse_scores(v34_rx_state_t *s, int64_t first,
                        /(input_power*target_power));
 }
 
+/* Score V34_V90_T3_COARSE_BLOCK trial positions, a symbol apart, in both
+   spectral orientations.  xr/xi are the samples at the first position and
+   every symbol after it.  This is the same correlation as
+   v90_t3_coarse_scores(), and each position's sums run over the symbols in
+   the same order: the positions go side by side, not the symbols, so the
+   compiler can vectorise it with no change to a result. */
+#define V34_V90_T3_COARSE_BLOCK 8
+
+static void v90_t3_coarse_score_block(const v34_rx_state_t *s,
+                                      const float *xr, const float *xi,
+                                      double target_power,
+                                      float score[V34_V90_T3_COARSE_BLOCK][2])
+{
+    double cross_re[2][V34_V90_T3_COARSE_BLOCK] = {{0.0}};
+    double cross_im[2][V34_V90_T3_COARSE_BLOCK] = {{0.0}};
+    double input_power[V34_V90_T3_COARSE_BLOCK] = {0.0};
+
+    for (int n = 0;  n < s->v90_t3_b1_symbols;  n++)
+    {
+        const float yr = s->v90_t3_b1[n].re;
+        const float yi = s->v90_t3_b1[n].im;
+
+        for (int j = 0;  j < V34_V90_T3_COARSE_BLOCK;  j++)
+        {
+            const float a = xr[n + j];
+            const float b = xi[n + j];
+
+            cross_re[0][j] += yr*a + yi*b;
+            cross_im[0][j] += yi*a - yr*b;
+            cross_re[1][j] += yr*a - yi*b;
+            cross_im[1][j] += yi*a + yr*b;
+            input_power[j] += a*a + b*b;
+        }
+        /*endfor*/
+    }
+    /*endfor*/
+    for (int j = 0;  j < V34_V90_T3_COARSE_BLOCK;  j++)
+    {
+        for (int c = 0;  c < 2;  c++)
+        {
+            score[j][c] = (input_power[j] < 1e-12  ||  target_power < 1e-12)
+                        ? 0.0f
+                        : (float) ((cross_re[c][j]*cross_re[c][j] + cross_im[c][j]*cross_im[c][j])
+                                   /(input_power[j]*target_power));
+        }
+        /*endfor*/
+    }
+    /*endfor*/
+}
+/*- End of function --------------------------------------------------------*/
+
+/* Normal equations of a complex least-squares fit written on the real
+   unknowns (re, -im), (im, re) per tap: every 2x2 block is [rr ri; -ri rr]
+   and the whole is symmetric, so only rr and ri for b >= a are summed.  The
+   terms, and their order, are those of the full matrix. */
+static void v90_t3_normal_add(double *rr, double *ri, const double *xr, const double *xi, int n)
+{
+    for (int a = 0;  a < n;  a++)
+    {
+        const double ar = xr[a];
+        const double ai = xi[a];
+        double *row_rr = &rr[a*n];
+        double *row_ri = &ri[a*n];
+
+        for (int b = a;  b < n;  b++)
+        {
+            row_rr[b] += ar*xr[b] + ai*xi[b];
+            row_ri[b] += ai*xr[b] - ar*xi[b];
+        }
+        /*endfor*/
+    }
+    /*endfor*/
+}
+/*- End of function --------------------------------------------------------*/
+
+static void v90_t3_normal_expand(double *matrix, const double *rr, const double *ri, int n)
+{
+    const int N = 2*n;
+
+    for (int a = 0;  a < n;  a++)
+    {
+        for (int b = a;  b < n;  b++)
+        {
+            double p = rr[a*n + b];
+            double q = ri[a*n + b];
+
+            matrix[2*a*N + 2*b] = matrix[2*b*N + 2*a] = p;
+            matrix[(2*a + 1)*N + 2*b + 1] = matrix[(2*b + 1)*N + 2*a + 1] = p;
+            matrix[2*a*N + 2*b + 1] = matrix[(2*b + 1)*N + 2*a] = q;
+            matrix[(2*a + 1)*N + 2*b] = matrix[2*b*N + 2*a + 1] = -q;
+        }
+        /*endfor*/
+    }
+    /*endfor*/
+}
+/*- End of function --------------------------------------------------------*/
+
 /* Least squares from the T/3 samples at `first` onto the loaded B1
    template, leaving out the positions in `skip` (NULL: none).  resid[] gets
    every position's squared error under the solution, skipped ones included;
@@ -13714,6 +13813,8 @@ static bool v90_t3_fit_solve(v34_rx_state_t *s, int64_t first, bool conjugate,
     enum { NMAX = 2*V34_V90_T3_FSE_TAPS_MAX };
     const int N = 2*V90_T3_FSE_N(s);
     double *matrix;     /* 54 kB at 41 taps: not for a media thread's stack */
+    double *rr;
+    double *ri;
     double rhs[NMAX];
     int train = s->v90_t3_b1_symbols;
     int pre = V90_T3_FSE_N(s)/2;
@@ -13722,16 +13823,17 @@ static bool v90_t3_fit_solve(v34_rx_state_t *s, int64_t first, bool conjugate,
     double power = 0.0;
     int n;
     int row;
-    int column;
 
-    if ((matrix = (double *) calloc(N*N, sizeof(double))) == NULL)
+    if ((matrix = (double *) calloc(N*N + 2*(N/2)*(N/2), sizeof(double))) == NULL)
         return false;
     /*endif*/
+    rr = matrix + N*N;
+    ri = rr + (N/2)*(N/2);
     memset(rhs, 0, sizeof(rhs));
     for (n = 0;  n < train;  n++)
     {
-        double fr[NMAX];
-        double fi[NMAX];
+        double xr[V34_V90_T3_FSE_TAPS_MAX];
+        double xi[V34_V90_T3_FSE_TAPS_MAX];
 
         if (skip  &&  skip[n])
             continue;
@@ -13741,28 +13843,18 @@ static bool v90_t3_fit_solve(v34_rx_state_t *s, int64_t first, bool conjugate,
             complexf_t x = v90_t3_raw_get(s, first + 3*n - pre + tap);
             if (conjugate)
                 x.im = -x.im;
-            fr[2*tap] = x.re;
-            fr[2*tap + 1] = -x.im;
-            fi[2*tap] = x.im;
-            fi[2*tap + 1] = x.re;
+            xr[tap] = x.re;
+            xi[tap] = x.im;
+            rhs[2*tap] += xr[tap]*s->v90_t3_b1[n].re
+                        + xi[tap]*s->v90_t3_b1[n].im;
+            rhs[2*tap + 1] += xr[tap]*s->v90_t3_b1[n].im
+                            - xi[tap]*s->v90_t3_b1[n].re;
         }
-        for (row = 0;  row < N;  row++)
-        {
-            rhs[row] += fr[row]*s->v90_t3_b1[n].re
-                      + fi[row]*s->v90_t3_b1[n].im;
-            /* Each product is symmetric; accumulate it once, preserving
-               the per-entry sample order of the full normal equations. */
-            for (column = row;  column < N;  column++)
-                matrix[row*N + column] += fr[row]*fr[column]
-                                        + fi[row]*fi[column];
-        }
+        v90_t3_normal_add(rr, ri, xr, xi, N/2);
     }
+    v90_t3_normal_expand(matrix, rr, ri, N/2);
     for (row = 0;  row < N;  row++)
-    {
-        for (column = 0; column < row; column++)
-            matrix[row*N + column] = matrix[column*N + row];
         trace += matrix[row*N + row];
-    }
     for (row = 0;  row < N;  row++)
         matrix[row*N + row] += trace*1e-6;
     if (!v90_t3_solve(matrix, rhs, solution, N))
@@ -15292,6 +15384,11 @@ static float v90_t3_acquire_pass(v34_rx_state_t *s,
     float best_match = 0.0f;
     int pre = V90_T3_FSE_N(s)/2;
     double target_power = 0.0;
+    int positions;
+    int samples;
+    float *xr;
+    float *xi;
+    float block_score[V34_V90_T3_COARSE_BLOCK][2] = {{0.0f}};
 
     /* V.34 10.1.3.1: this B1 template is fixed for the entire scan.
        Preserve the scalar scorer's product and accumulation order, but
@@ -15308,13 +15405,34 @@ static float v90_t3_acquire_pass(v34_rx_state_t *s,
        complex MACs -- hundreds of milliseconds of stall, which the far end
        sees as a discontinuity and answers with a retrain.  Step a symbol at
        a time first and refine only around what that finds. */
-    for (int64_t f = search_start;  f <= search_end;  f += 3)
+    positions = (search_end >= search_start)  ?  (int) ((search_end - search_start)/3) + 1  :  0;
+    /* One sample a symbol from the first position on, whole blocks. */
+    samples = positions + V34_V90_T3_COARSE_BLOCK + s->v90_t3_b1_symbols;
+    if ((xr = (float *) malloc(2*samples*sizeof(*xr))) == NULL)
     {
-        float orientation_score[2];
-        v90_t3_coarse_scores(s, f, target_power, orientation_score);
+        *coarse_out = 0.0f;
+        return 0.0f;
+    }
+    /*endif*/
+    xi = xr + samples;
+    for (int i = 0;  i < samples;  i++)
+    {
+        complexf_t x = v90_t3_matched_get(s, search_start + 3*(int64_t) i);
+
+        xr[i] = x.re;
+        xi[i] = x.im;
+    }
+    /*endfor*/
+    for (int p = 0;  p < positions;  p++)
+    {
+        int64_t f = search_start + 3*(int64_t) p;
+
+        if (p%V34_V90_T3_COARSE_BLOCK == 0)
+            v90_t3_coarse_score_block(s, &xr[p], &xi[p], target_power, block_score);
+        /*endif*/
         for (int c = 0;  c < 2;  c++)
         {
-            float q = orientation_score[c];
+            float q = block_score[p%V34_V90_T3_COARSE_BLOCK][c];
             for (int k = 0;  k < KEEP;  k++)
             {
                 if (q > score[k])
@@ -15333,6 +15451,7 @@ static float v90_t3_acquire_pass(v34_rx_state_t *s,
             }
         }
     }
+    free(xr);
     /* A fast retry window that holds nothing resembling B1 (random alignment
        scores 5-8 %, a real B1 83-100 %) is not worth eight least-squares
        fits: with a look every 125 ms the fits would otherwise run on every
@@ -15476,52 +15595,6 @@ static float v90_t3_4point_err(complexf_t y)
     float ei = y.im - ((y.im >= 0.0f) ? 0.70710678f : -0.70710678f);
 
     return er*er + ei*ei;
-}
-/*- End of function --------------------------------------------------------*/
-
-/* Normal equations of a complex least-squares fit written on the real
-   unknowns (re, -im), (im, re) per tap: every 2x2 block is [rr ri; -ri rr]
-   and the whole is symmetric, so only rr and ri for b >= a are summed.  The
-   terms, and their order, are those of the full matrix. */
-static void v90_t3_normal_add(double *rr, double *ri, const double *xr, const double *xi, int n)
-{
-    for (int a = 0;  a < n;  a++)
-    {
-        const double ar = xr[a];
-        const double ai = xi[a];
-        double *row_rr = &rr[a*n];
-        double *row_ri = &ri[a*n];
-
-        for (int b = a;  b < n;  b++)
-        {
-            row_rr[b] += ar*xr[b] + ai*xi[b];
-            row_ri[b] += ai*xr[b] - ar*xi[b];
-        }
-        /*endfor*/
-    }
-    /*endfor*/
-}
-/*- End of function --------------------------------------------------------*/
-
-static void v90_t3_normal_expand(double *matrix, const double *rr, const double *ri, int n)
-{
-    const int N = 2*n;
-
-    for (int a = 0;  a < n;  a++)
-    {
-        for (int b = a;  b < n;  b++)
-        {
-            double p = rr[a*n + b];
-            double q = ri[a*n + b];
-
-            matrix[2*a*N + 2*b] = matrix[2*b*N + 2*a] = p;
-            matrix[(2*a + 1)*N + 2*b + 1] = matrix[(2*b + 1)*N + 2*a + 1] = p;
-            matrix[2*a*N + 2*b + 1] = matrix[(2*b + 1)*N + 2*a] = q;
-            matrix[(2*a + 1)*N + 2*b] = matrix[2*b*N + 2*a + 1] = -q;
-        }
-        /*endfor*/
-    }
-    /*endfor*/
 }
 /*- End of function --------------------------------------------------------*/
 
@@ -17198,11 +17271,18 @@ search:
                 s->v90_t3_acq_best_expanded = best_expanded;
                 memcpy(s->v90_t3_acq_best_b1, s->v90_t3_b1, sizeof(s->v90_t3_b1));
                 s->v90_t3_acq_best_b1_symbols = s->v90_t3_b1_symbols;
-                v90_t3_cma_bg_finish(s);
-                s->v90_t3_acq_best_cma_p2 = s->v90_t3_cma_p2;
-                s->v90_t3_acq_best_cma_p4 = s->v90_t3_cma_p4;
-                s->v90_t3_acq_best_cma_n = s->v90_t3_cma_n;
-                s->v90_t3_acq_best_cma_r2 = s->v90_t3_cma_r2;
+                /* A good window commits below: nothing goes back to this one
+                   (v90_t3_start() forgets it), so its constellation power
+                   can go on running behind DATA instead of ending here. */
+                if (!good)
+                {
+                    v90_t3_cma_bg_finish(s);
+                    s->v90_t3_acq_best_cma_p2 = s->v90_t3_cma_p2;
+                    s->v90_t3_acq_best_cma_p4 = s->v90_t3_cma_p4;
+                    s->v90_t3_acq_best_cma_n = s->v90_t3_cma_n;
+                    s->v90_t3_acq_best_cma_r2 = s->v90_t3_cma_r2;
+                }
+                /*endif*/
                 s->v90_t3_acq_best_conjugate = best_conjugate;
                 s->v90_t3_acq_best_first = best_first;
                 s->v90_t3_acq_best_valid = true;
