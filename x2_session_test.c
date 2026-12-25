@@ -401,6 +401,37 @@ static void reneg_from_index6_test(void)
     for(unsigned i=0;i<16;++i){w0|=bits[18+i]<<i;w1|=bits[35+i]<<i;}
     assert(w0==(0x5000u|(6u<<2)|(13u<<6)) && w1==0x003f);
 }
+/* The record fills whole frames of B+MD bits at every MD a peer can ask for,
+ * and a frame of ones follows it at once when E is in. Courier 7.2.1 asks for
+ * MD=3 and takes nothing else as the end of the record. */
+static void reneg_record_length_test(void)
+{
+    static const unsigned lengths[]={95,100,105,88,92,96,100};
+    for(unsigned md=0;md<=6;++md) {
+        x2_session_t s;x2_pcm_config_t six,one;uint8_t out[54+6*40];
+        assert(!x2_short_profile(6,md,&six) && !x2_short_profile(1,md,&one));
+        assert(x2_record_length(&one)==lengths[md]);
+        x2_session_init(&s);
+        s.stage=X2_PAYLOAD;s.data_config=six;s.selected_index=6;s.upstream_rate_n=13;
+        s.downstream_rate_mask=x2_short_record_mask(0,44000);
+        assert(!x2_pcm_tx_init(&s.training_mapper,&six,18,ones_bit,NULL));
+        x2_session_upstream_s_bar(&s);
+        assert(x2_session_tx(&s,out,54+6)==54+6);
+        s.mp_rx.e_detected=1;   /* during the first record: it is finished */
+        assert(x2_session_tx(&s,out+60,sizeof(out)-60)==sizeof(out)-60);
+        x2_pcm_state_t st={0};x2_scrambler_t d;x2_scrambler_init(&d,18,0);
+        unsigned k=19+md,n=0,frames=lengths[md]/k;
+        uint8_t bits[200];
+        for(unsigned f=0;f<=frames;++f) {
+            uint64_t b;assert(!x2_pcm_decode(&one,&st,out+54+6*f,&b));
+            for(unsigned i=0;i<k;++i)bits[n++]=(uint8_t)x2_descramble_bit(&d,(b>>i)&1);
+        }
+        for(unsigned i=0;i<17;++i)assert(bits[i]==1);
+        assert(!bits[17]);
+        for(unsigned i=85;i<lengths[md];++i)assert(!bits[i]);
+        for(unsigned i=lengths[md];i<n;++i)assert(bits[i]==1);
+    }
+}
 /* A rate change the Courier never completes is bounded (docs/x2_implementation.md,
  * "Bounding an unanswered rate change", 19 October 2026). 1.57 s after its S
  * the Courier falls back to V.90 9.5.2.1's retrain: 70 ms of silence, then
@@ -479,6 +510,6 @@ static void reneg_bound_test(void)
 }
 int main(int argc,char **argv)
 {
-    codec_test();info_recovery_test();phase2_test();training_test();s_bar_test();record_test();source_activation_test();reneg_from_index6_test();reneg_bound_test();upstream_e_test(argc>1?argv[1]:NULL);if(argc>1)capture_test(argv[1]);
-    puts("x2 session: INFO codecs, marker semantics, received gates, 105 I-modem frames, recorded MP/E, payload activation, renegotiation from index 6 and its Tone A/deadline bounds passed");return 0;
+    codec_test();info_recovery_test();phase2_test();training_test();s_bar_test();record_test();source_activation_test();reneg_from_index6_test();reneg_record_length_test();reneg_bound_test();upstream_e_test(argc>1?argv[1]:NULL);if(argc>1)capture_test(argv[1]);
+    puts("x2 session: INFO codecs, marker semantics, received gates, 105 I-modem frames, recorded MP/E, payload activation, renegotiation from index 6, its record length at every MD and its Tone A/deadline bounds passed");return 0;
 }

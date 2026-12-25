@@ -1109,8 +1109,10 @@ three-word records (training banks, B=19, MD=5) carries the record. Our own
 server's 54-octet RECORD_ALIGN word also sets the phase directly. Both
 record fields are ceilings: the downstream index is the highest the record's
 PCM mask allows under its index field and our N1. After our E the server
-finishes the record, sends one frame of ones on a record boundary (96-bit
-records start on frame boundaries) and switches to the data banks on the next
+finishes the record, sends one frame of ones on a record boundary (records
+start on frame boundaries: `x2_record_length()`, 85 bits filled to a multiple
+of B+MD, so 96 at MD=5 and 88 at the MD=3 Courier 7.2.0/7.2.1 ask for; until
+26 December 2026 always 96, which those two never took) and switches to the data banks on the next
 frame, keeping parity and scrambler history; from there every frame goes to
 the data stack.
 
