@@ -3216,7 +3216,9 @@ touched.
 
 To install: build it (command in the source), copy it to
 `/opt/v90ras/v90ras-lcp-restart.so`, add `plugin /opt/v90ras/v90ras-lcp-restart.so`
-before `multilink` in `/etc/ppp/v90ras-options`, and restart `v90ras-ppp@0..9`
-with `/run/v90ras/busy` empty. pppd will not start if the plugin's version is
+before `multilink` in `/etc/ppp/v90ras-options`, and restart `v90ras-ppp@0..8`
+with `/run/v90ras/busy` empty. Line 9 is the RADIUS lab line: its own options file
+has no `multilink`, so it is not affected. Tried 16:15: lines 0-8 loaded it, but the
+install script expected all ten and put the old options back. pppd will not start if the plugin's version is
 not its own, so rebuild it with any ppp upgrade. `v90isdn-options` also sets
 `multilink`; not tested there.
