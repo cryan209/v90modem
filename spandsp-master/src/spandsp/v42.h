@@ -70,6 +70,7 @@ typedef struct
     int rx_window_size_k;
     int xid_optional_functions_octets;
     bool single_srej;
+    bool extended_fcs; /* XID agreement, actual width selected by SABME. */
     int compression_p0;
     /* V.42bis P0 is relative to the original compression negotiation,
        not to the initiator of any later link-layer XID. */
@@ -148,6 +149,9 @@ SPAN_DECLARE(void) v42_set_duplicate_rr_compat(v42_state_t *s, bool enabled);
 
 /*! Experimental V.42 clause 10 single-SREJ offer. Before restart only. */
 SPAN_DECLARE(void) v42_set_single_srej(v42_state_t *s, bool enabled);
+
+/*! Opt-in V.42 8.10.2/10 extended FCS offer. Before restart only. */
+SPAN_DECLARE(void) v42_set_extended_fcs(v42_state_t *s, bool enabled);
 
 /*! Set the LAP.M window sizes (k) and maximum information field lengths
     (N401, octets) this end offers in XID, per direction (V.250 +EWIND,

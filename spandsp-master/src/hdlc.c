@@ -162,13 +162,18 @@ static void rx_flag_or_abort(hdlc_rx_state_t *s)
             {
                 if (s->num_bits == 7  &&  s->len >= (size_t) s->crc_bytes  &&  s->len <= s->max_frame_len)
                 {
-                    if ((s->crc_bytes == 2  &&  crc_itu16_check(s->buffer, s->len))
-                        ||
-                        (s->crc_bytes != 2  &&  crc_itu32_check(s->buffer, s->len)))
+                    int width = 0;
+                    if ((s->crc_bytes == 2 || s->dual_crc) && crc_itu16_check(s->buffer, s->len))
+                        width = 2;
+                    else if ((s->crc_bytes == 4 || s->dual_crc)
+                             && s->len >= 4 && crc_itu32_check(s->buffer, s->len))
+                        width = 4;
+                    if (width)
                     {
+                        s->frame_crc_bytes = width;
                         s->rx_frames++;
-                        s->rx_bytes += s->len - s->crc_bytes;
-                        s->len -= s->crc_bytes;
+                        s->rx_bytes += s->len - width;
+                        s->len -= width;
                         if (s->frame_handler)
                             s->frame_handler(s->frame_user_data, s->buffer, s->len, true);
                     }

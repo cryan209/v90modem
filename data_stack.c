@@ -278,6 +278,8 @@ static void ds_v42_status(void *user_data, int status)
             ds_compression_error(s);
             return;
         }
+        if (p.extended_fcs)
+            fprintf(stderr, "[V42] XID agreed extended FCS (V.42 8.10.2)\n");
         if (p.single_srej)
             fprintf(stderr, "[V42] XID agreed single-SREJ (V.42 clause 10)\n");
         if (p.v44_valid && p.v44.directions)
@@ -478,6 +480,8 @@ int ds_init_v42_ex(data_stack_t *s,
         /* V.42 clause 10: opt-in single-frame selective retransmission. */
         const char *srej = getenv("ME_V42_SREJ");
         v42_set_single_srej(s->v42, srej && strcmp(srej, "1") == 0);
+        const char *fcs32 = getenv("ME_V42_FCS32");
+        v42_set_extended_fcs(s->v42, fcs32 && strcmp(fcs32, "1") == 0);
     }
     if (v42_set_compression(s->v42, p0, p1, p2) != 0
         || v42_set_bit_rate(s->v42, line_bit_rate) != 0) {
@@ -523,6 +527,8 @@ int ds_init_v44(data_stack_t *s, bool calling_party, bool detect, int line_bit_r
         /* V.42 clause 10: opt-in single-frame selective retransmission. */
         const char *srej = getenv("ME_V42_SREJ");
         v42_set_single_srej(s->v42, srej && strcmp(srej, "1") == 0);
+        const char *fcs32 = getenv("ME_V42_FCS32");
+        v42_set_extended_fcs(s->v42, fcs32 && strcmp(fcs32, "1") == 0);
     }
     if (v42_set_v44(s->v42, parameters ? parameters : &defaults) != 0
         || v42_set_bit_rate(s->v42, line_bit_rate) != 0)

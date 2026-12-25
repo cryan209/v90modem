@@ -388,7 +388,8 @@ static void test_live_xid_dictionary(int compression, int p0, bool reverse,
         || memcmp(ce.rx,ae.tx,1024) || memcmp(ae.rx,ce.tx,1024)
         || v42_get_negotiated_parameters(target->v42,&before)) goto done;
     if (before.single_srej) xid[8] |= 4;
-    wire = hdlc_rx_init(NULL,false,false,1,capture_live_xid,&captured);
+    if (before.extended_fcs) xid[10] |= 1;
+    wire = hdlc_rx_init(NULL,before.extended_fcs,false,1,capture_live_xid,&captured);
     if (!wire) goto done;
     if (pending) {
         ce.tx_len=ae.tx_len=2048;
@@ -406,7 +407,7 @@ static void test_live_xid_dictionary(int compression, int p0, bool reverse,
         /* Both payload queues are drained. Introduce a complete HDLC XID
            with CRC and flags in the otherwise idle bit direction, and
            observe the response independently on the real HDLC path. */
-        injector = hdlc_tx_init(NULL,false,1,false,NULL,NULL);
+        injector = hdlc_tx_init(NULL,before.extended_fcs,1,false,NULL,NULL);
         if (!injector) goto done;
         hdlc_tx_flags(injector,16);
         if (hdlc_tx_frame(injector,xid,len)) goto done;
@@ -420,6 +421,7 @@ static void test_live_xid_dictionary(int compression, int p0, bool reverse,
     }
     if (v42_get_negotiated_parameters(target->v42,&after)) goto done;
     bool same = before.single_srej == after.single_srej
+         && before.extended_fcs == after.extended_fcs
          && before.compression_p0 == after.compression_p0
          && before.v42bis_initiator_local == after.v42bis_initiator_local
          && before.compression_p1 == after.compression_p1
@@ -558,7 +560,10 @@ static void test_lapm_data_stack_case(bool detect, int offer, int peer_offer,
     if (caller_initialized && answerer_initialized) {
         for (int tick = 0; tick < 9600 * 10; tick++) {
             int bit = ds_tx_get_bit(&caller);
-            if (corrupt && caller.link_ready && tick % 1703 == 0)
+            /* Finite burst of recurring faults; an unbounded fixed-period
+               fault can phase-lock to T401 and destroy every retry. Retain
+               the first loss and multiple retries, then demand exact recovery. */
+            if (corrupt && caller.link_ready && tick < 9600*3 && tick % 1703 == 0)
                 bit ^= 1;
             ds_rx_put_bit(&answerer, bit);
             ds_rx_put_bit(&caller, ds_tx_get_bit(&answerer));

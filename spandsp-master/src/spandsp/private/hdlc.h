@@ -33,6 +33,8 @@ struct hdlc_rx_state_s
 {
     /*! 2 for CRC-16, 4 for CRC-32 */
     int crc_bytes;
+    bool dual_crc; /* Receive-only, temporarily accept either FCS width. */
+    int frame_crc_bytes; /* Width actually validated for the current callback. */
     /*! \brief Maximum permitted frame length. */
     size_t max_frame_len;
     /*! \brief The callback routine called to process each good received frame. */

@@ -445,6 +445,7 @@ static int receive_xid(v42_state_t *ss, const uint8_t *frame, int len)
     int peer_options_octets = 0;
     bool unrequested_options = false;
     bool peer_srej = false;
+    bool peer_fcs = false;
     bool response = len > 0 && frame[0] == ss->lapm.cmd_addr;
     v42_v44_parameters_t peer_v44 = {0};
 
@@ -511,13 +512,16 @@ static int receive_xid(v42_state_t *ss, const uint8_t *frame, int len)
                         return -1;
                     peer_options_octets = param_len;
                     /* Table 11a numbers bits in transmission order. We
-                       offer s-SREJ (3) only by explicit opt-in. TEST (14),
-                       extended FCS (17) and m-SREJ (24) remain unsupported.
+                       offer s-SREJ (3) and extended FCS (17) only by
+                       explicit opt-in. TEST (14) and m-SREJ (24) remain
+                       unsupported.
                        Mandatory encoding bits are ignored per Note 1. */
                     peer_srej = (buf[0] & 0x04) != 0;
+                    peer_fcs = (buf[2] & 0x01) != 0;
                     unrequested_options = (peer_srej && !ss->srej_offer)
+                                          || (peer_fcs && !ss->extended_fcs_offer)
                                           || (buf[1] & 0x20)
-                                          || (buf[2] & 0x81);
+                                          || (buf[2] & 0x80);
                     break;
                 /* Table 11 Note 2: "transmit" and "receive" are each from the
                    point of view of the entity sending this XID (PI 7 from the
@@ -656,11 +660,17 @@ static int receive_xid(v42_state_t *ss, const uint8_t *frame, int len)
     {
         /* Do not change recovery procedure while frames may be outstanding.
            A peer cannot silently withdraw an agreed procedure mid-link. */
-        if (s->srej_enabled != (peer_srej && ss->srej_offer))
+        if (s->srej_enabled != (peer_srej && ss->srej_offer)
+            || ss->negotiated.extended_fcs != (peer_fcs && ss->extended_fcs_offer))
             return -1;
         return update_live_xid(ss,&config,response);
     }
     ss->negotiated.single_srej = peer_srej && ss->srej_offer;
+    ss->negotiated.extended_fcs = peer_fcs && ss->extended_fcs_offer;
+    /* 8.10.2: called DCE checks both widths after agreement, but XID
+       responses remain 16 bit until SABME selects the actual width. */
+    if (!ss->calling_party && !response && s->state == LAPM_IDLE)
+        s->hdlc_rx.dual_crc = ss->negotiated.extended_fcs;
     ss->negotiated.v44_valid = v44_present && ss->config.v44_enabled;
     memset(&ss->negotiated.v44, 0, sizeof(ss->negotiated.v44));
     if (ss->negotiated.v44_valid)
@@ -741,7 +751,9 @@ static void transmit_xid(v42_state_t *ss, uint8_t addr)
                        : addr == s->rsp_addr ? ss->negotiated.single_srej
                        : ss->srej_offer) ? 0x04 : 0);
     *buf++ = 0x89;
-    *buf++ = 0x00;
+    *buf++ = (s->state == LAPM_DATA || addr == s->rsp_addr)
+             ? (ss->negotiated.extended_fcs ? 1 : 0)
+             : (ss->extended_fcs_offer ? 1 : 0);
     if (s->xid_optional_functions_octets == 4)
         *buf++ = 0x00;
 
@@ -959,8 +971,8 @@ static int t401_bits(v42_state_t *s)
              ? s->config.v42_tx_n401 : s->config.v42_rx_n401;
     if (n401 <= 0)
         n401 = V42_DEFAULT_N_401;
-    /* Address, control x2, FCS x2, flag; ~1/8 for bit stuffing */
-    return ms_to_bits(s, T_401) + 3*(n401 + 6)*9;
+    /* Address, control x2, FCS (2 or 4), flag; ~1/8 bit stuffing. */
+    return ms_to_bits(s, T_401) + 3*(n401 + 4 + s->lapm.fcs_bytes)*9;
 }
 /*- End of function --------------------------------------------------------*/
 
@@ -1918,6 +1930,13 @@ static void lapm_hdlc_underflow(void *user_data)
     ss = (v42_state_t *) user_data;
     s = &ss->lapm;
     st = &ss->stats;
+    if (s->hdlc_tx.crc_bytes != s->fcs_bytes)
+    {
+        /* Underflow runs only at a frame boundary; never change CRC
+           width or seed while an XID is still being serialized. */
+        s->hdlc_tx.crc_bytes = s->fcs_bytes;
+        s->hdlc_tx.crc = s->fcs_bytes == 4 ? 0xFFFFFFFF : 0xFFFF;
+    }
     if (ss->release_ua_stage == 2)
     {
         /* HDLC underflow occurs as the final FCS octet is packed, before
@@ -1936,7 +1955,7 @@ static void lapm_hdlc_underflow(void *user_data)
             && (f->buf[1] & 0xEC) == LAPM_U_UA)
             ss->release_ua_stage = 2;
         /* Opening flag + frame + FCS, ignoring bit stuffing */
-        st->bits_ctrl += 8*(f->len + 3);
+        st->bits_ctrl += 8*(f->len + 1 + s->fcs_bytes);
         if (f->len == 3  &&  (f->buf[1] & 0x0F) == (LAPM_FRAMETYPE_S | LAPM_S_RR))
             st->rr_tx++;
     }
@@ -1953,7 +1972,7 @@ static void lapm_hdlc_underflow(void *user_data)
                     {
                         uint8_t request[3] = {s->rsp_addr, LAPM_FRAMETYPE_S | LAPM_S_SREJ, ns << 1};
                         s->srej_rx_state[ns] = 2;
-                        st->bits_ctrl += 48;
+                        st->bits_ctrl += 8*(4 + s->fcs_bytes);
                         st->srej_tx++;
                         lapm_frame_log(ss, "tx", request, 3);
                         hdlc_tx_frame(&s->hdlc_tx, request, 3);
@@ -1978,7 +1997,7 @@ static void lapm_hdlc_underflow(void *user_data)
                     st->retransmit++;
                     st->selective_retransmit++;
                     st->octets_tx += f->len - 3;
-                    st->bits_iframe += 8*(f->len + 3);
+                    st->bits_iframe += 8*(f->len + 1 + s->fcs_bytes);
                     if (!ss->bit_timer || ss->bit_timer_func != t401_expired)
                         t401_start(ss);
                     lapm_frame_log(ss, "tx", f->buf, f->len);
@@ -2022,7 +2041,7 @@ static void lapm_hdlc_underflow(void *user_data)
         st->sent_at[s->vs] = st->tx_bits;
         st->iframes_tx++;
         st->octets_tx += f->len - 3;
-        st->bits_iframe += 8*(f->len + 3);
+        st->bits_iframe += 8*(f->len + 1 + s->fcs_bytes);
         if (s->vs != s->tx_high)
             st->retransmit++;
         else
@@ -2084,6 +2103,21 @@ SPAN_DECLARE(void) lapm_receive(void *user_data, const uint8_t *frame, int len, 
         terminate_connected_link(ss, "undefined or wrong-length S frame (8.5.5)");
         return;
     }
+    if (s->hdlc_rx.dual_crc)
+    {
+        /* Before selection, the only legal 32-bit establishment frame
+           is SABME. Other XIDs still use the original 16-bit width. */
+        if (len == 2 && frame[0] == s->rsp_addr
+            && (frame[1] & 0xEC) == LAPM_U_SABME
+            && (frame[1] & LAPM_FRAMETYPE_MASK) == LAPM_FRAMETYPE_U)
+        {
+            s->fcs_bytes = s->hdlc_rx.frame_crc_bytes == 4 ? 4 : 2;
+            s->hdlc_rx.crc_bytes = s->fcs_bytes;
+            s->hdlc_rx.dual_crc = false;
+        }
+        else if (s->hdlc_rx.frame_crc_bytes == 4)
+            return;
+    }
     lapm_frame_log(ss, "rx", frame, len);
 
     switch ((frame[1] & LAPM_FRAMETYPE_MASK))
@@ -2132,6 +2166,11 @@ static int lapm_connect(v42_state_t *ss)
     //transmit_xid(s, s->cmd_addr);
 
     reset_lapm(ss);
+    /* 8.10.2: XID itself used 16-bit FCS. The originator selects
+       the negotiated extended width on its SABME and expects UA in it. */
+    s->fcs_bytes = ss->negotiated.valid && ss->negotiated.extended_fcs ? 4 : 2;
+    s->hdlc_rx.crc_bytes = s->fcs_bytes;
+    s->hdlc_rx.dual_crc = false;
     /* Connect */
     s->state = LAPM_ESTABLISH;
     tx_unnumbered_frame(s, s->cmd_addr, LAPM_U_SABME | LAPM_U_PF, NULL, 0);
@@ -2786,6 +2825,11 @@ SPAN_DECLARE(void) v42_set_single_srej(v42_state_t *s, bool enabled)
     if (s) s->srej_offer = enabled;
 }
 
+SPAN_DECLARE(void) v42_set_extended_fcs(v42_state_t *s, bool enabled)
+{
+    if (s) s->extended_fcs_offer = enabled;
+}
+
 SPAN_DECLARE(bool) v42_get_far_busy_status(v42_state_t *s)
 {
     return s->lapm.far_busy;
@@ -2819,6 +2863,7 @@ SPAN_DECLARE(void) v42_restart(v42_state_t *s)
     memset(&s->negotiated, 0, sizeof(s->negotiated));
     s->suspended = false;
     s->suspended_timer_active = false;
+    s->lapm.fcs_bytes = 2;
     hdlc_tx_init(&s->lapm.hdlc_tx, false, 1, true, lapm_hdlc_underflow, s);
     hdlc_rx_init(&s->lapm.hdlc_rx, false, false, 1, lapm_receive, s);
 
@@ -2881,6 +2926,7 @@ SPAN_DECLARE(v42_state_t *) v42_init(v42_state_t *ss,
     s->iframe_put_user_data = user_data;
 
     s->state = (ss->detect)  ?  LAPM_DETECT  :  LAPM_IDLE;
+    s->fcs_bytes = 2;
     s->local_busy = false;
     s->far_busy = false;
 

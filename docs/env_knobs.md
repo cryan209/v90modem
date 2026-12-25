@@ -148,6 +148,7 @@ or the makefile, `s` a script, `d` a current doc, `h` `docs/project_history.md`
 | `ME_V42_DUPLICATE_RR` | data_stack.c |  | td | Configure before restarting: no stale V.42bis XID may be queued. |
 | `ME_V42_RESTORE_POLL` | data_stack.c |  | d | ME_V42_RESTORE_POLL: 0 leaves frames lost in a renegotiation or retrain to T401 (V.42 8.4.8). |
 | `ME_V42_SREJ` | data_stack.c |  | tsd | V.42 clause 10: opt-in single-frame selective retransmission. |
+| `ME_V42_FCS32` | data_stack.c |  | tsd | Experimental V.42 8.10.2 extended 32-bit FCS offer; falls back to 16-bit on peer refusal. Keep off by default. |
 | `ME_V8_NO_CI` | modem_engine.c |  | sdh |  |
 | `ME_V90A_PR4` | modem_engine.c | 1 | - | ME_V90A_PR4=0 leaves Phase 4 on the equaliser's own slicer. |
 | `ME_V90A_PR4_DEPTH` | modem_engine.c | V90A_PR4_DEPTH | d | Reject bad geometry rather than silently disabling detection. |

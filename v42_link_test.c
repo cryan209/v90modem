@@ -943,6 +943,131 @@ done:
     return ok;
 }
 
+/* Independent CRC16/CRC32 wire decoders; the implementation must not
+   merely agree to its own private state. 8.10.2: XID16, SABME chooses width,
+   UA and all I/S/release frames use the selected width. */
+typedef struct { int xid, offer, sabme, ua, rr, info, disc; } fcs_wire_t;
+
+static void capture_fcs_wire(void *user, const uint8_t *p, int n, int ok)
+{
+    fcs_wire_t *w = user;
+    if (!ok || n < 2) return;
+    if (n >= 11 && p[1] == 0xaf && p[2] == 0x82 && p[6] == 3 && p[7] >= 3) {
+        w->xid++;
+        if (p[10] & 1) w->offer++;
+    } else if (n == 2 && p[1] == 0x7f) w->sabme++;
+    else if (n == 2 && p[1] == 0x73) w->ua++;
+    else if (n == 3 && p[1] == 1) w->rr++;
+    else if (n >= 3 && !(p[1] & 1)) w->info++;
+    else if (n == 2 && p[1] == 0x53) w->disc++;
+}
+
+static void pump_fcs_wire(v42_state_t *rx, hdlc_tx_state_t *peer,
+                          hdlc_rx_state_t *w16, hdlc_rx_state_t *w32, int ticks)
+{
+    for (int j=0; j<ticks; j++) {
+        v42_rx_bit(rx,hdlc_tx_get_bit(peer));
+        int bit = v42_tx_bit(rx);
+        hdlc_rx_put_bit(w16,bit);
+        hdlc_rx_put_bit(w32,bit);
+    }
+}
+
+static bool fcs_wire_case(bool caller, bool local_offer, bool peer_offer, bool select32)
+{
+    endpoint_t ep = {0};
+    fcs_wire_t w16 = {0}, w32 = {0};
+    v42_state_t *rx = v42_init(NULL,caller,false,get_payload,put_payload,&ep);
+    hdlc_tx_state_t *p16 = hdlc_tx_init(NULL,false,1,false,NULL,NULL);
+    hdlc_tx_state_t *p32 = hdlc_tx_init(NULL,true,1,false,NULL,NULL);
+    hdlc_rx_state_t *d16 = hdlc_rx_init(NULL,false,false,1,capture_fcs_wire,&w16);
+    hdlc_rx_state_t *d32 = hdlc_rx_init(NULL,true,false,1,capture_fcs_wire,&w32);
+    bool ok = false;
+    if (!rx || !p16 || !p32 || !d16 || !d32) goto done;
+    v42_set_status_callback(rx,status_changed,&ep);
+    v42_set_extended_fcs(rx,local_offer);
+    v42_set_bit_rate(rx,9600);
+    v42_restart(rx);
+    hdlc_tx_flags(p16,16);
+    hdlc_tx_flags(p32,16);
+    pump_fcs_wire(rx,p16,d16,d32,1024);
+    uint8_t xid[] = {3,0xaf,0x82,0x80,0,5,3,3,0x8a,0x89,peer_offer ? 1 : 0};
+    if (hdlc_tx_frame(p16,xid,sizeof(xid))) goto done;
+    pump_fcs_wire(rx,p16,d16,d32,1024);
+    if (!ep.xid_negotiated || w32.xid || w16.xid != 1
+        || w16.offer != (caller ? local_offer : local_offer && peer_offer)) goto done;
+    v42_negotiated_parameters_t params;
+    if (v42_get_negotiated_parameters(rx,&params) || params.extended_fcs != (local_offer && peer_offer)) goto done;
+    hdlc_tx_state_t *selected = select32 ? p32 : p16;
+    hdlc_tx_state_t *other = select32 ? p16 : p32;
+    fcs_wire_t *right = select32 ? &w32 : &w16;
+    fcs_wire_t *wrong = select32 ? &w16 : &w32;
+    const uint8_t sabme[] = {3,0x7f};
+    const uint8_t ua[] = {3,0x73};
+    if (caller) {
+        if (right->sabme != 1 || wrong->sabme) goto done;
+        /* Deliberately lose the first UA, observe a retry using the same
+           chosen FCS without falling back to 16 after T401. */
+        pump_fcs_wire(rx,selected,d16,d32,9600*2);
+        if (right->sabme != 2 || wrong->sabme || ep.connected) goto done;
+        if (hdlc_tx_frame(selected,ua,sizeof(ua))) goto done;
+    } else {
+        /* Repeated 16-bit XID before SABME must still get 16-bit reply. */
+        if (hdlc_tx_frame(p16,xid,sizeof(xid))) goto done;
+        pump_fcs_wire(rx,p16,d16,d32,1024);
+        if (w16.xid != 2 || w32.xid) goto done;
+        if (hdlc_tx_frame(selected,sabme,sizeof(sabme))) goto done;
+        pump_fcs_wire(rx,selected,d16,d32,512);
+        if (right->ua != 1 || wrong->ua) goto done;
+        if (hdlc_tx_frame(selected,sabme,sizeof(sabme))) goto done;
+    }
+    pump_fcs_wire(rx,selected,d16,d32,512);
+    if (!ep.connected || (!caller && right->ua != 2)) goto done;
+    const uint8_t data[] = {caller ? 1 : 3,0,0,'A','B','C'};
+    hdlc_tx_flags(other,16);
+    pump_fcs_wire(rx,other,d16,d32,256);
+    if (hdlc_tx_frame(other,data,sizeof(data))) goto done;
+    pump_fcs_wire(rx,other,d16,d32,384);
+    if (ep.rx_len || !ep.connected) goto done;
+    /* These are independent serializers; give the receiver flags after
+       switching between their possibly different stuffed-bit phases. */
+    hdlc_tx_flags(selected,16);
+    pump_fcs_wire(rx,selected,d16,d32,256);
+    if (hdlc_tx_frame(selected,data,sizeof(data))) goto done;
+    pump_fcs_wire(rx,selected,d16,d32,384);
+    if (ep.rx_len != 3 || memcmp(ep.rx,"ABC",3) || right->rr != 1 || wrong->rr) goto done;
+    ep.tx_len=3; memcpy(ep.tx,"XYZ",3);
+    pump_fcs_wire(rx,selected,d16,d32,384);
+    if (right->info != 1 || wrong->info) goto done;
+    v42_stop(rx);
+    pump_fcs_wire(rx,selected,d16,d32,384);
+    if (right->disc != 1 || wrong->disc) goto done;
+    const uint8_t release_ua[] = {caller ? 3 : 1,0x73};
+    if (hdlc_tx_frame(selected,release_ua,sizeof(release_ua))) goto done;
+    pump_fcs_wire(rx,selected,d16,d32,384);
+    if (!ep.disconnected || v42_get_release_result(rx) != V42_RELEASE_CONFIRMED) goto done;
+    /* Same object, new physical link: XID must again start with FCS16. */
+    int xid_before = w16.xid;
+    v42_restart(rx);
+    hdlc_tx_flags(p16,16);
+    pump_fcs_wire(rx,p16,d16,d32,1024);
+    if (!caller) {
+        if (hdlc_tx_frame(p16,xid,sizeof(xid))) goto done;
+        pump_fcs_wire(rx,p16,d16,d32,1024);
+    }
+    ok = w16.xid == xid_before+1 && !w32.xid;
+done:
+    if (!ok) fprintf(stderr,"FCS caller=%d local=%d peer=%d 32=%d XID=%d/%d offers=%d/%d SABME=%d/%d UA=%d/%d I=%d/%d RR=%d/%d DISC=%d/%d rx=%d connected=%d\n",
+                     caller,local_offer,peer_offer,select32,w16.xid,w32.xid,w16.offer,w32.offer,
+                     w16.sabme,w32.sabme,w16.ua,w32.ua,w16.info,w32.info,w16.rr,w32.rr,w16.disc,w32.disc,ep.rx_len,ep.connected);
+    if (d16) hdlc_rx_free(d16);
+    if (d32) hdlc_rx_free(d32);
+    if (p16) hdlc_tx_free(p16);
+    if (p32) hdlc_tx_free(p32);
+    if (rx) v42_free(rx);
+    return ok;
+}
+
 /* Read response N401/k in transmitter-relative order (Table 11). */
 static bool live_xid_response_limits(const xid_wire_t *w,int tx_n,int rx_n,int tx_k,int rx_k)
 {
@@ -2063,6 +2188,11 @@ int main(void)
         CHECK(undefined_control_case(cmd,cmd ? 0x7f : 0x73,3),
               "V.42 wrong-length SABME/UA (8.5.5)");
     }
+    CHECK(fcs_wire_case(true,true,true,true),"V.42 caller XID16 selects SABME32 and UA32");
+    CHECK(fcs_wire_case(true,true,false,false),"V.42 caller uses FCS16 if peer declines");
+    CHECK(fcs_wire_case(false,true,true,true),"V.42 called dual-FCS accepts SABME32");
+    CHECK(fcs_wire_case(false,true,true,false),"V.42 called dual-FCS accepts SABME16");
+    CHECK(fcs_wire_case(false,false,true,false),"V.42 called declines extended FCS by default");
     CHECK(release_wire_case(0), "V.42 DISC ignores I/S and UA(F=0), accepts UA(F=1)");
     CHECK(release_wire_case(1), "V.42 DISC accepts DM(F=1)");
     CHECK(release_wire_case(2), "V.42 DISC retry exhaustion is not confirmation");

@@ -859,3 +859,60 @@ and 111 stress checks passed (757 total). Full engine pairs on both G.711
 laws negotiated V.90 at 56,000/31,200 and exchanged 65,536 random bytes
 exactly in each direction with single-SREJ enabled (52.22/29.10 kbit/s
 application payload in simulation). No production binary replaced.
+
+
+The isolated Linux snapshot of the connected-SABME/control fixes completed
+10 independent vendor calls with 262,144 byte-exact random payload bytes
+per direction per call (5 MiB aggregate), matched ordinary REJ and
+single-SREJ runs: ESS on both laws, Agere, Broadcom and Intel, including
+the same timed noise/drop impairments as the preceding soak. Physical
+calls to 6311 and 6313 returned the expected login banner at V.34 33,600
+and V.90 50,666 bit/s respectively; both ran for approximately 93.6 s
+of SIP media and ended by harness hangup. No hardware configuration changed.
+
+### Experimental extended FCS (25 December, 20:28 NZDT)
+
+V.42 8.10.2 and Table 11a bit 17 specify the optional 32-bit frame check.
+It is now available with `ME_V42_FCS32=1` (default remains disabled).
+Initial XID always uses 16-bit FCS. The called DCE temporarily checks both
+FCS widths on a single destuffed frame after mutual agreement, selects
+the actual width from SABME, and responds UA using that width. The originator
+uses 32-bit SABME when the peer agrees; a refusal retains 16-bit mode.
+The transmit checksum width/seed is changed only at a frame boundary.
+Subsequent I/S/U frames, including DISC/UA and live XID, retain the selected
+width. Fresh physical restart returns to 16-bit XID; no changes to audio
+sample accounting or modem DSP constants.
+
+Five independent-HDLC cases verify both caller selections, called DCE
+selection of either width, refusal by default, repeated 16-bit XID before
+SABME, lost-UA retry in the selected width, wrong-width frames discarded
+after selection, payload and acknowledgement, DISC/UA and same-object
+restart. The live XID compression tests now serialize the negotiated width
+and explicitly keep the agreed bit 17. A compressed retry fixture uses
+a finite three-second periodic impairment: the former infinite periodic
+1703-bit fault aligned with T401 at the new frame width and destroyed
+every retry. The new fixture still destroys the first I-frame and retries
+then requires exact recovery when the line clears.
+
+225 link checks and 213 data-stack checks in each of four configurations
+(default, SREJ alone, FCS32 alone, and both) pass. Two actual full software
+engine pairs with extended FCS + SREJ on A-law and mu-law negotiated
+V.90 56,000/31,200, transferred 65,536 random bytes in each direction
+exactly, and delivered 51.40/28.68 kbit/s of application payload in
+simulation. Ordinary 16-bit and 32-bit-only stress suites pass their
+111 cases. The combined 32-bit + SREJ suite has one remaining timing
+failure: `slow-2400-bursts` seed 2 had a 15.13 s application stall versus
+its 12 s limit, but zero wrong bytes, overruns, disconnects or codec
+errors (5.2/5.1 kbit/s DTE average). Repeated gaps in selective recovery
+under heavy recurring bursts are an outstanding performance issue.
+The original bound remains unchanged; this mode is experimental.
+
+With the FCS32 option enabled locally, 10 more independent vendor calls
+(5 MiB aggregate, same 256 KiB each way and timed impairments) passed.
+ESS, Agere, Broadcom and Intel did not agree to extended FCS, so these
+are interoperability/fallback tests, not external 32-bit qualification.
+The real RasFinder similarly declined bit 17; both 50-second harness
+calls connected as V.34 33,600 and V.90 49,333 downstream and returned
+their login banner. The actual extended-width qualification is currently
+the independent HDLC wire peer and full software engine pair, not a
+hardware claim. No gateway or production changes.
