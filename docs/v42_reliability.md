@@ -916,3 +916,59 @@ calls connected as V.34 33,600 and V.90 49,333 downstream and returned
 their login banner. The actual extended-width qualification is currently
 the independent HDLC wire peer and full software engine pair, not a
 hardware claim. No gateway or production changes.
+
+### Localizing the 2400-bit/s combined-mode stall (25 December, 20:58 NZDT)
+
+Reproduced seed 2 at identical source data, 20-ms one-way delay and
+random 32-bit noise bursts (mean 2 s between bursts). No threshold change.
+
+| FCS | Recovery | Longest application gap |
+|---|---|---:|
+| 16 | REJ | 4.74 s |
+| 16 | single-SREJ | 7.42 s |
+| 32 | REJ | 3.71 s |
+| 32 | single-SREJ | 15.13 s |
+
+The original failing case is not a frozen transmit scheduler or a
+fixed-period T401 phase lock. The caller's last delivery was at 68.52 s.
+Answerer I-frame N(S)=19 (128 information octets) first began at 68.498 s.
+Later frames were received, but V(R) remained 19. The caller sent its
+SREJ at 69.478 s; the answerer received it at 69.528 s and started the
+requested selective retransmit at 69.588 s. The following measured
+answerer-to-caller random bursts each overlap the corresponding on-wire
+serialization interval (roughly 0.46 s for this frame at 2400 bit/s):
+
+| I(19) transmit start | Noise burst start |
+|---:|---:|
+| 68.498 s | 68.776 s |
+| 69.588 s | 69.994 s |
+| 71.438 s | 71.691 s |
+| 74.341 s | 74.755 s |
+| 77.545 s | 77.736 s |
+| 80.378 s | 80.671 s |
+
+The next replay began at 83.171 s and a valid I(19) arrived at
+83.655 s, releasing the accumulated receive gap. The trace shows
+successful SREJ request and service, then T401 poll/final recovery
+and repeated loss of the same missing frame. The failure is the
+combination of repeated actual impairment and the delay until the
+next recovery opportunity; it is not unresponsive control handling.
+
+A scratch diagnostic shifted the first random burst in each direction
+by the same offset, retaining the seed, subsequent RNG-derived
+intervals, burst width, data source and original 12 s bound. The
+combined option's longest stalls for 0/50/100/200/400/800/1600 ms
+offsets were 15.13/5.60/15.25/7.28/6.33/9.47/6.86 s. Two of seven
+failed the latency bound; neither failure showed wrong data or link
+loss. At +100 ms the final gap-filling frame was N(S)=54 at 107.513 s
+rather than N(S)=19. This makes the risk broader than one anomalous
+seed phase, while confirming burst timing is materially involved.
+
+The next improvement candidate is the optional V.42 8.5.1 renewed
+reject condition when valid subsequent I-frames give evidence the
+requested retransmission was attempted and still not received. Avoid
+blind periodic SREJ repetition, which the same clause disallows.
+Validate duplicate/stale SREJ, sequence wrap, missing request,
+simultaneous losses and far/local busy behavior against independent
+HDLC traces before enabling any new handling. Keep the existing
+threshold and default unchanged.
