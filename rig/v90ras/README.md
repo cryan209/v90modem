@@ -3178,3 +3178,25 @@ Remedy candidates, each a physical or live change:
 3. Give card 1331 a TE port facing a Cisco NT port. The Cisco's BRI0/0/x are
    network side and idle, so this needs re-cabling, not a router config
    change.
+
+## Deployed 7bdf58c2 (2026-12-25 15:24)
+
+Halves the CPU of V.90 Phase 4 with unchanged output (docs/performance.md) and
+carries the V.42 duplicate-RR option, off by default. md5 `57f93441…`; previous
+binary `/opt/v90ras/sip_v90_modem.pre-7bdf58c2`. Built in
+`/root/cpopt-441113e6`. v90ras and v90isdn restarted idle; v90isdn not call-tested.
+`make test`: 940 passed, 2 x2-client emulator tests failed under load and
+passed when rerun.
+
+After the deploy: four calls at once with no `TX send late`; PPP dial-ins Intel
+54666, 40/40 echoes and pings. ESS 50666 failed PPP on 2 of the first 3 tries:
+
+- The ESS caller opens its second §9.6 rate renegotiation about 7 s into DATA,
+  inside LCP. Data stops for 3-4 s and both ends repeat their ConfReq.
+- The caller's repeat reaches pppd just after LCP has opened. pppd restarts LCP
+  and exits: `in make_ppp_unit, already had /dev/ppp open?`, `Couldn't attach to
+  PPP unit 0: Invalid argument`. The modem delivered every frame intact.
+- Not caused by this build: on test accounts the old and new binaries
+  renegotiate at the same points (2 calls each), as did the ESS call at 11:00.
+
+Open: pppd 2.5.2 should survive an LCP restart after LCP opens.
