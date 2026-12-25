@@ -1871,6 +1871,10 @@ typedef struct
     /*! Whether the 4-point-trained acquisition (no B1 template) has been
         tried on this call. */
     bool v90_t3_blind_tried;
+    /*! The last B1 acquired in this call was not 10.1.3.1's reset one: this
+        peer carries its scrambler on into B1.  Kept across v90_t3_start(),
+        so the next 9.6 renegotiation looks for that B1 first. */
+    bool v90_t3_peer_carries_b1;
     /* v34_begin_b1_search_after_mp_ack(): a B1 that the 4-point MP'/E
        training has placed is final; the templates are not tried. */
     bool v90_t3_4point_final;

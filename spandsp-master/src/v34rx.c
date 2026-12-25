@@ -16725,8 +16725,17 @@ static void v90_t3_try_acquire(v34_rx_state_t *s)
     v90_t3_cma_abandon(s);
     s->v90_t3_srch_prelude = prelude;
     s->v90_t3_srch_cheap = prelude  ||  s->v90_t3_fast_end >= 0;
+    /* The early windows try the templates alone, except for a peer whose last
+       B1 in this call carried its scrambler on: no template fits its next one
+       either, and three early windows of six templates each put the ESS's
+       upstream back 1.5 s after every 9.6 renegotiation (2026-12-25).  An
+       early window commits only a B1 fitted from that carried state, never
+       the unvalidated placement: see the end of stage 3 below.
+       ME_V90_T3_NO_EARLY_CARRIED=1 restores the old order. */
     s->v90_t3_srch_blind_stage =
-        (!prelude  &&  !s->v90_t3_blind_tried  &&  !s->x2_mode
+        ((!prelude  ||  (s->v90_t3_peer_carries_b1
+                         &&  !V34_DIAG_GETENV("ME_V90_T3_NO_EARLY_CARRIED")))
+         &&  !s->v90_t3_blind_tried  &&  !s->x2_mode
          &&  !V34_DIAG_GETENV("ME_V90_T3_NO_BLIND"))  ?  0  :  2;
     s->v90_t3_srch_step_at = s->v90_t3_raw_count;
     s->v90_t3_srch_start = search_start;
@@ -16798,7 +16807,8 @@ search:
             if (s->v90_t3_srch_blind_stage == 2)
             {
                 /* Not yet ended is not tried: the next window runs it again. */
-                s->v90_t3_blind_tried = s->v90_t3_srch_blind_first != V90_T3_BLIND_OPEN_END;
+                s->v90_t3_blind_tried = !s->v90_t3_srch_prelude
+                                        &&  s->v90_t3_srch_blind_first != V90_T3_BLIND_OPEN_END;
                 s->v90_t3_srch_blind_first = -1;
                 (void) v90_t3_cma_continue(s, V34_V90_T3_CMA_MEASURE_SYMBOLS);
             }
@@ -16817,6 +16827,16 @@ search:
         }
         /*endif*/
         s->v90_t3_srch_blind_stage = 2;
+        if (s->v90_t3_srch_prelude)
+        {
+            /* An early look: only the carried B1 counts, and the classic
+               window still gets its full turn. */
+            s->v90_t3_blind_tried = false;
+            if (s->v90_t3_srch_match < 0.95f)
+                s->v90_t3_srch_blind_first = -1;
+            /*endif*/
+        }
+        /*endif*/
         if ((s->v90_t3_4point_final  &&  s->v90_t3_srch_blind_first >= 0)
             ||  s->v90_t3_srch_match >= 0.95f)
         {
@@ -17383,6 +17403,13 @@ commit:
         s->v90_t3_b1_skipped = 0;
     }
     /*endif*/
+    if (s->v90_t3_srch_prelude  &&  (s->v90_t3_b1_seed & 0x800000))
+        V34_RX_LOG(s->logging, SPAN_LOG_WARNING,
+                 "Rx - V.90 T/3 carried-scrambler B1 taken in an early window, "
+                 "%.0f ms after E\n",
+                 1000.0*(s->v90_t3_raw_count - s->v90_t3_e_anchor)/v90_t3_rate_hz(s));
+    /*endif*/
+    s->v90_t3_peer_carries_b1 = blind  ||  (s->v90_t3_b1_seed & 0x800000) != 0;
     /* V.34 10.1.3.1: only a validated B1 selects the receive hypothesis.
        A failed window's strongest noise fit must not replace the prepared
        trellis or the measured scrambler used by subsequent attempts. */

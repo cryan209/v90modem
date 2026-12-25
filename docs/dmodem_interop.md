@@ -1034,11 +1034,22 @@ Each change costs far more than its 1.4 s from S to E, for two reasons of ours:
    V.92 renegotiation paths now call it. `v42_link_test`: data back after 27 ms
    instead of 578. Live, one Broadcom pair saved about 1 s; Intel recovers by REJ
    anyway (0 retransmissions instead of 10-11, same throughput).
-2. The ESS sees no gain from that yet (250 and 248 KB), because its answer waits for
+2. That alone gave the ESS nothing (250 and 248 KB), because its answer waited for
    our upstream receiver. After a renegotiation the ESS carries its scrambler on
-   into B1, so the early 125 ms windows, which try only 10.1.3.1's reset
-   templates, all fail; the carried-scrambler search runs only in the window
-   500 ms past E. B1 was acquired about 1.5 s after data resumed. OPEN.
+   into B1, so 10.1.3.1's reset templates cannot fit, yet each early 125 ms window
+   worked through all six, 60 ms apart; the carried-scrambler search ran only in
+   the window 500 ms past E, and B1 was taken 1490 ms after E. Once a call's last
+   B1 was a carried one (`v90_t3_peer_carries_b1`), the early windows now try that
+   search first, and commit only a 95 % fit that passes the usual out-of-sample
+   check: 409 ms. The first renegotiation, which teaches it, still takes the old time.
+   `ME_V90_T3_NO_EARLY_CARRIED=1` reverts.
+
+Both fixes, live bulk transfer as above, same build otherwise, accounts swapped: 377
+and 345 KB, against 249 and 260 KB with fix 1 alone; T401 expiries 0 and 0 against
+13 and 13; no bad FCS, retrain or late packet. Two calls of 60 lines each way were
+exact. Output is identical on 674 other recordings on the Mac and 37 on CT 117, none
+known to reach the new path; `reference-data/ess-v90-reneg` covers it. The rest of
+the gap to 551 KB is the ESS's own renegotiations, ~1.4 s each.
 
 The ESS's Ja descriptor is N=197 LSP=72 LTP=72, read before Jd is sent, so a
 ceiling for this modem alone is possible. Not done: 49333 is what suits this
