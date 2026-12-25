@@ -9675,9 +9675,10 @@ static void v90_reset_upstream_data_arming(void)
  * T/3 equalizer on the newest 600 symbols, and read its decision error. */
 /* False means this attempt was restarted: the RX caller must stop using its
  * old Phase-4 state. No measurement is not permission to offer the ceiling. */
-static bool v90_upstream_measure_locked(void)
+static bool v90_upstream_measure_locked(int len)
 {
     float snr;
+    int elapsed;
 
     if (g_v90_up_snr_done || !g_v34 || !g_v90 || g_v92_active)
         return true;
@@ -9695,8 +9696,15 @@ static bool v90_upstream_measure_locked(void)
         return true;
     }
     /* 300 ms: 960 symbols at 3200 baud, room for 600 and the filter edges. */
-    if (g_v34_rx_samples - g_v90_up_snr_start < 2400)
+    elapsed = (int) (g_v34_rx_samples - g_v90_up_snr_start);
+    if (elapsed < 2400) {
+        /* Fit the windows that are already whole now, one per block, rather
+         * than all five in the block that sets the MP rate. */
+        if (len > 0)
+            v34_v90_upstream_4point_prepare(g_v34, 600,
+                                            (2400 - elapsed + len - 1)/len*len);
         return true;
+    }
     g_v90_up_snr_done = true;
     snr = v34_v90_upstream_4point_snr(g_v34, 600);
     {
@@ -20229,7 +20237,7 @@ skip_8k_codewords:
                     me_v90_report_deferred_connect();
                     me_rx_accounting_check();
                     if (g_mod == ME_MOD_V90 && g_state == ME_TRAINING
-                        && !v90_upstream_measure_locked()) {
+                        && !v90_upstream_measure_locked(len)) {
                         pthread_mutex_unlock(&g_state_mtx);
                         return;
                     }

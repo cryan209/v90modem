@@ -415,6 +415,8 @@ static __inline__ int v34_ja_window_get(const uint8_t *cap, int total, int i)
 /*! Symbols of that measurement per received sample while it runs in the
     background: done in 160 ms, for about a tenth of the slowest host's time. */
 #define V34_V90_T3_CMA_BG_SYMBOLS_PER_SAMPLE 25
+/*! Windows tried by the pre-MP 4-point SNR measurement, 100 symbols apart. */
+#define V34_V90_T3_4POINT_WINDOWS 5
 /*! Symbols one blind episode may run for before it is abandoned. */
 #define V34_V90_T3_CMA_MAX_SYMBOLS          1600
 
@@ -1941,6 +1943,18 @@ typedef struct
     double v90_t3_cma_bg_p4;
     int v90_t3_cma_bg_n;
     bool v90_t3_cma_bg_r2_only;
+    /*! Windows of the pre-MP 4-point measurement fitted as their samples
+        arrived, by position in the ring; the measurement looks them up. */
+    struct
+    {
+        int64_t base;
+        int64_t end;
+        float err;
+        int phase;
+        int taps;
+        complexf_t w[V34_V90_T3_FSE_TAPS_MAX];
+    } v90_t3_4point_fit[V34_V90_T3_4POINT_WINDOWS];
+    int v90_t3_4point_fits;
     int64_t v90_t3_srch_blind_first;
     complexf_t v90_t3_srch_blind_coeff[V34_V90_T3_FSE_TAPS_MAX];
     int64_t v90_t3_srch_step_at;

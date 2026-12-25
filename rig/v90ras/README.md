@@ -3228,4 +3228,5 @@ the old options back and restart `v90ras-ppp@0..8`.
 
 pppd will not start if the plugin's version is
 not its own, so rebuild it with any ppp upgrade. `v90isdn-options` also sets
-`multilink`; not tested there.
+`multilink` and has the same fault: on a scratch PTY its pppd exits on one repeated
+ConfReq and survives 1 and 4 with the plugin. Not installed there yet.

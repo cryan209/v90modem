@@ -21374,6 +21374,100 @@ static float v90_t3_4point_err_tracked(v34_rx_state_t *s,
 }
 /*- End of function --------------------------------------------------------*/
 
+/* The window's end when the ring holds raw_count samples. */
+static int64_t v90_t3_4point_window_end(int64_t raw_count, int pre, int window)
+{
+    return raw_count - pre - 8 - 3*(int64_t) (100*window);
+}
+/*- End of function --------------------------------------------------------*/
+
+/* v90_t3_train_4point(), or its result for the same samples if they were
+   fitted as they arrived. */
+static float v90_t3_4point_window(v34_rx_state_t *s,
+                                  int64_t base,
+                                  int64_t end,
+                                  complexf_t w[V34_V90_T3_FSE_TAPS_MAX],
+                                  int *phase,
+                                  int *ahead)
+{
+    for (int i = 0;  i < s->v90_t3_4point_fits;  i++)
+    {
+        if (s->v90_t3_4point_fit[i].base == base
+            &&  s->v90_t3_4point_fit[i].end == end
+            &&  s->v90_t3_4point_fit[i].taps == V90_T3_FSE_N(s))
+        {
+            memcpy(w, s->v90_t3_4point_fit[i].w, sizeof(s->v90_t3_4point_fit[i].w));
+            *phase = s->v90_t3_4point_fit[i].phase;
+            (*ahead)++;
+            return s->v90_t3_4point_fit[i].err;
+        }
+        /*endif*/
+    }
+    /*endfor*/
+    return v90_t3_train_4point(s, base, end, w, phase);
+}
+/*- End of function --------------------------------------------------------*/
+
+SPAN_DECLARE(void) v34_v90_upstream_4point_prepare(v34_state_t *s, int symbols, int samples_to_go)
+{
+    const int half = V34_V90_T3_RESAMPLE_TAPS/2;
+    v34_rx_state_t *rx;
+    int64_t last;
+    int64_t final_count;
+    int pre;
+
+    if (!s  ||  !s->rx.v90_t3_active  ||  symbols <= 0  ||  samples_to_go < 0)
+        return;
+    /*endif*/
+    rx = &s->rx;
+    pre = V90_T3_FSE_N(rx)/2;
+    /* The samples v90_t3_primary_rx() will have published by then. */
+    last = rx->v90_t3_input_count + samples_to_go - 1 - half;
+    if (last < 0)
+        return;
+    /*endif*/
+    final_count = last*rx->v90_t3_internal_rate/(8000*(int64_t) v90_t3_den(rx)) + 1;
+    for (int window = V34_V90_T3_4POINT_WINDOWS - 1;  window >= 0;  window--)
+    {
+        int64_t end = v90_t3_4point_window_end(final_count, pre, window);
+        int64_t base = end - 3*(int64_t) symbols;
+        int n = rx->v90_t3_4point_fits;
+        bool done = false;
+
+        if (base < pre + 4  ||  base < final_count - V34_V90_T3_RAW_SIZE + pre + 4)
+            continue;
+        /*endif*/
+        /* The fit reads up to end + pre. */
+        if (rx->v90_t3_raw_count <= end + pre)
+            return;
+        /*endif*/
+        for (int i = 0;  i < n;  i++)
+        {
+            if (rx->v90_t3_4point_fit[i].base == base  &&  rx->v90_t3_4point_fit[i].end == end)
+                done = true;
+            /*endif*/
+        }
+        /*endfor*/
+        if (done)
+            continue;
+        /*endif*/
+        if (n >= V34_V90_T3_4POINT_WINDOWS)
+            return;
+        /*endif*/
+        memset(&rx->v90_t3_4point_fit[n], 0, sizeof(rx->v90_t3_4point_fit[n]));
+        rx->v90_t3_4point_fit[n].base = base;
+        rx->v90_t3_4point_fit[n].end = end;
+        rx->v90_t3_4point_fit[n].taps = V90_T3_FSE_N(rx);
+        rx->v90_t3_4point_fit[n].err = v90_t3_train_4point(rx, base, end,
+                                                           rx->v90_t3_4point_fit[n].w,
+                                                           &rx->v90_t3_4point_fit[n].phase);
+        rx->v90_t3_4point_fits = n + 1;
+        return;
+    }
+    /*endfor*/
+}
+/*- End of function --------------------------------------------------------*/
+
 SPAN_DECLARE(float) v34_v90_upstream_4point_snr(v34_state_t *s, int symbols)
 {
     complexf_t w[V34_V90_T3_FSE_TAPS_MAX];
@@ -21384,11 +21478,11 @@ SPAN_DECLARE(float) v34_v90_upstream_4point_snr(v34_state_t *s, int symbols)
     int64_t end;
     float err;
     float best;
-    int back;
     complexf_t best_w[V34_V90_T3_FSE_TAPS_MAX];
     int64_t best_base = 0;
     int64_t best_end = 0;
     int best_phase = 0;
+    int ahead = 0;
 
     if (!s  ||  !s->rx.v90_t3_active  ||  symbols <= 0)
         return 0.0f;
@@ -21406,15 +21500,15 @@ SPAN_DECLARE(float) v34_v90_upstream_4point_snr(v34_state_t *s, int symbols)
        newest window and windows up to 400 symbols older, and keep the best:
        content that is not the 4-point signal only adds decision error. */
     best = 0.0f;
-    for (back = 0;  back <= 400;  back += 100)
+    for (int window = 0;  window < V34_V90_T3_4POINT_WINDOWS;  window++)
     {
-        end = s->rx.v90_t3_raw_count - pre - 8 - 3*(int64_t) back;
+        end = v90_t3_4point_window_end(s->rx.v90_t3_raw_count, pre, window);
         base = end - 3*(int64_t) symbols;
         if (base < oldest)
             break;
         /*endif*/
         phase = 0;
-        err = v90_t3_train_4point(&s->rx, base, end, w, &phase);
+        err = v90_t3_4point_window(&s->rx, base, end, w, &phase, &ahead);
         if (err > 0.0f  &&  -10.0f*log10f(err) > best)
         {
             best = -10.0f*log10f(err);
@@ -21440,8 +21534,9 @@ SPAN_DECLARE(float) v34_v90_upstream_4point_snr(v34_state_t *s, int symbols)
         /*endif*/
         V34_RX_LOG(s->rx.logging, SPAN_LOG_WARNING,
                  "Rx - V.90 T/3 4-point measurement: %.1f dB with one filter "
-                 "over %d symbols, %.1f dB with the peer's clock tracked\n",
-                 fixed, symbols, best);
+                 "over %d symbols, %.1f dB with the peer's clock tracked "
+                 "(%d windows fitted ahead)\n",
+                 fixed, symbols, best, ahead);
         /* A peer on its own clock is measured here with that clock removed
            exactly; the data-mode receiver has to follow it with its loops.
            One rate step (2 dB, me_v90_upstream_rate_for_snr()) is held back
@@ -22563,6 +22658,7 @@ static bool v90_t3_start(v34_rx_state_t *rx)
     rx->v90_t3_hilbert_pos = 0;
     rx->v90_t3_rrc_pos = 0;
     rx->v90_t3_raw_count = 0;
+    rx->v90_t3_4point_fits = 0;
     rx->v90_t3_run_len = 0;
     rx->v90_t3_run_start = 0;
     rx->v90_t3_erase_from = 0;

@@ -937,6 +937,11 @@ SPAN_DECLARE(int) v34_v90_upstream_capture_early(v34_state_t *s);
 /*! SNR (dB) of the newest symbols captured on the T/3 branch, measured as a
     4-point signal; 0 if not available. */
 SPAN_DECLARE(float) v34_v90_upstream_4point_snr(v34_state_t *s, int symbols);
+
+/*! Do part of a v34_v90_upstream_4point_snr() that is due samples_to_go
+    received samples from now: at most one of its windows per call, and only
+    one that has arrived whole.  Its result does not depend on this. */
+SPAN_DECLARE(void) v34_v90_upstream_4point_prepare(v34_state_t *s, int symbols, int samples_to_go);
 /* Drop the T/3 upstream lock so the next v34_v90_prepare_upstream_data()
    restarts capture and v34_begin_rx_data() acquires a fresh B1: an x2
    in-data rate change ends in E and B1 at the newly selected rate. */

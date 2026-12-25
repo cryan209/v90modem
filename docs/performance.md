@@ -251,10 +251,20 @@ Output is unchanged: TX codewords, received bits and training PCM are identical
 on 674 recordings on the Mac (strict floating point) and on 40 on CT 117 (gcc,
 `-ffast-math`). Replay CPU fell 59% and 49%.
 
-The SNR measurement is still the longest single media callback: 17-18 ms before,
-10 ms now on CT 117, and 38-53 ms on tinyprox (1.1 GHz, 57-99 ms before),
-because its five windows run in one callback. Spreading them would move the
-moment MP learns the rate, so it needs its own test.
+### Pre-MP SNR measurement spread over its blocks
+
+The measurement (`v90_upstream_measure_locked()`, 9.4.2.4) fits up to five
+windows of the captured 4-point signal. All ran in the callback that sets the MP
+rate. The older ones are whole 30-90 ms earlier, so
+`v34_v90_upstream_4point_prepare()` now fits one per block as it completes and the
+measurement looks each up by its exact position in the ring; a window that is not
+there (the block size changed, say) is fitted on the spot. The reading, and the
+sample at which MP learns the rate, cannot change. At 3200 baud the ring holds
+four windows by then and three are fitted ahead.
+
+That callback on CT 117, live test calls: 11.4 ms (ESS) and 15.9 ms (Intel) before,
+at most 5.3 ms now. The longest callback left is a single one inside `v34_rx()` in
+DATA, 6-19 ms in both builds; not yet traced to a function.
 
 `--sync` replays run the Ja scan inline, so their `max_us` is that scan and not a
 live stall. Use `ME_SLOW_CALLBACK_US` with `VPCM_ME_VERBOSE=1` on a real call.
