@@ -719,3 +719,73 @@ a receive-frame discard, not analogue noise, and the short unauthenticated
 test does not qualify physical bulk transfer or selective retransmission
 in the opposite direction. The drop hook was not included in the repo or
 production binary.
+
+### Physical RasFinder reverse-direction SREJ (25 December, 18:06 NZDT)
+
+A separate test-only build omitted the first outgoing I-frame (N(S)=0)
+after the normal sender window, sequence-number and T401 accounting,
+emitting HDLC flags instead of handing that frame to the HDLC transmitter.
+The retained information field was unchanged. Once the login prompt
+arrived, a DTE observer wrote one empty CR, waited for the drop marker,
+then wrote another CR 120 ms later. No credentials were submitted.
+This exercises the physical peer's own receiver and the implementation's
+selective sender (V.42 8.4.5.1), rather than only the receiver tested above.
+
+On port 6311 the V.34 call reported CONNECT 33600 (B1 renegotiation to
+31200), and negotiated single-SREJ and V.42bis. Recorded LAPM bit-clock
+times:
+
+| Time | Direction | Event |
+|---:|---|---|
+| 2.751 | us → RasFinder | I N(S)=0, retained but omitted by probe |
+| 2.889 | us → RasFinder | I N(S)=1 |
+| 3.209 | RasFinder → us | SREJ N(R)=0, F=0 |
+| 3.211 | us → RasFinder | I N(S)=0 only, direct selective retransmit |
+| 3.549 | RasFinder → us | I N(S)=1, N(R)=2, acknowledges both outbound frames |
+
+The selective reply was serialized 2 ms after the received request;
+the sender's outstanding window returned to zero. The statistics
+show one received SREJ, one selective retransmission, no REJ and no
+T401 recovery in that interval. The call held for the full 65-second
+harness duration. The raw DTE banner/response matched the earlier clean
+V.34 capture (which used a single CR, not a matched two-CR control).
+This confirms the physical receiver requested the missing frame and
+accepted its retransmission; it is not a bulk DTE-transfer qualification.
+The deliberate omission is confined to the one-call scratch build, not
+a production fault-injection feature.
+
+Repeating that same outbound omission on 6313 at V.90 50,666/31,200
+also produced actual SREJ and a single selective retransmission:
+
+| Time | Direction | Event |
+|---:|---|---|
+| 4.523 | us → RasFinder | I N(S)=0, omitted |
+| 4.663 | us → RasFinder | I N(S)=1 |
+| 4.961 | RasFinder → us | SREJ N(R)=0, F=0 |
+| 4.962 | us → RasFinder | I N(S)=0 only, direct selective retransmit |
+| 5.282 | RasFinder → us | I N(S)=1, N(R)=2, acknowledges both |
+
+The request-to-replay interval was 1 ms on the local bit clock. The
+reported statistics included one received SREJ and one actual selective
+retransmit, with no REJ, bad FCS or T401 recovery in that period.
+Both reverse-direction probes held for their full harness duration.
+The V.90 probe returned the same binary login banner and post-prompt
+bytes as the earlier one-CR V.90 capture. The physical peer's N(R)=2
+in each test proves that both outbound I-frames were accepted at LAPM.
+A login prompt is not a transparent byte echo service; these observations
+do not prove that two individual CR bytes are echoed separately at the
+application layer.
+
+The subsequent no-injected-loss V.34 two-CR control was itself a useful
+physical recovery test: after receiving N(S)=0, the receiver saw N(S)=2
+at 3.600 s with N(S)=1 absent. It sent SREJ N(R)=1 at 3.604 s; the
+RasFinder retransmitted N(S)=1 at 3.941 s (337 ms), and V(R) then
+advanced to 3. The complete control capture contained two NUL bytes
+after the login prompt, whereas both outgoing-drop probes contained
+one. Thus the login application's response was not byte-identical
+between the two-CR control and the probes. Both probes nevertheless
+received the cumulative acknowledgement for two outbound I-frames.
+There was no injected fault in this control; the cause of the naturally
+missing inbound frame is not established. A transparent data test with
+a dedicated authenticated account is required for stronger application
+payload qualification.
