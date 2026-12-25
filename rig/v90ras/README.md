@@ -3229,4 +3229,7 @@ the old options back and restart `v90ras-ppp@0..8`.
 pppd will not start if the plugin's version is
 not its own, so rebuild it with any ppp upgrade. `v90isdn-options` also sets
 `multilink` and has the same fault: on a scratch PTY its pppd exits on one repeated
-ConfReq and survives 1 and 4 with the plugin. Not installed there yet.
+ConfReq and survives 1 and 4 with the plugin. Installed on both
+ISDN lines 2026-12-25 while idle (previous options in
+`/root/v90isdn-options.pre-lcp-restart`); no ISDN call made yet, the Cisco and Diva
+were off. To undo, put them back and restart `v90isdn-ppp@0` and `@1`.
