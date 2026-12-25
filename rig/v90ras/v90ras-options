@@ -26,6 +26,7 @@ asyncmap 0
 lcp-echo-interval 10
 lcp-echo-failure 6
 debug
+plugin /opt/v90ras/v90ras-lcp-restart.so
 multilink
 mrru 1500
 # Accept the client's endpoint discriminator (no `noendpoint`).  Win95 DUN

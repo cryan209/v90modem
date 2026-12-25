@@ -3199,7 +3199,7 @@ After the deploy: four calls at once with no `TX send late`; PPP dial-ins Intel
 - Not caused by this build: on test accounts the old and new binaries
   renegotiate at the same points (2 calls each), as did the ESS call at 11:00.
 
-### pppd plugin for the LCP restart (tested 2026-12-25, not installed yet)
+### pppd plugin for the LCP restart (installed 2026-12-25 16:20)
 
 With `multilink` set and a peer that declines MRRU, `mp_join_bundle()` in pppd
 2.5.2 makes a new unit each time LCP opens, even when the link already has one;
@@ -3218,7 +3218,14 @@ To install: build it (command in the source), copy it to
 `/opt/v90ras/v90ras-lcp-restart.so`, add `plugin /opt/v90ras/v90ras-lcp-restart.so`
 before `multilink` in `/etc/ppp/v90ras-options`, and restart `v90ras-ppp@0..8`
 with `/run/v90ras/busy` empty. Line 9 is the RADIUS lab line: its own options file
-has no `multilink`, so it is not affected. Tried 16:15: lines 0-8 loaded it, but the
-install script expected all ten and put the old options back. pppd will not start if the plugin's version is
+has no `multilink`, so it is not affected.
+
+Installed on lines 0-8; previous options in `/root/v90ras-options.pre-lcp-restart`.
+PPP dial-ins to 2950 afterwards, caller unmodified: ESS 4 of 4 (50666, 20/20 echoes
+and pings each) with LCP restarting after it had opened in all four, the case that
+failed 3 of 4 before; Intel 54666, 20/20 and 20/20. No `TX send late`. To undo, put
+the old options back and restart `v90ras-ppp@0..8`.
+
+pppd will not start if the plugin's version is
 not its own, so rebuild it with any ppp upgrade. `v90isdn-options` also sets
 `multilink`; not tested there.
