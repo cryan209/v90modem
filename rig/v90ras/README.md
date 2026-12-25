@@ -2950,6 +2950,27 @@ decoder workers, not the sender. The 54.8 ms packet of 11:00:02 was also just
 after an hour, so Frigate is as good a suspect for it as LibreNMS; neither is
 proven. Frigate has not been moved.
 
+## tinyprox is too slow to host the modem (2026-12-25 13:20)
+
+Tried as a way off vmhost's shared cores. tinyprox is about 91% idle, but its
+Celeron 7305 runs at 1.1 GHz at most: a one-thread loop takes 250 ms there and
+67 ms on CT 117. The deployed 441113e6 binary, carried over with its own
+libraries, answered on test accounts in CT 100 (tinyprox, cores 0 and 3) and in
+CT 117 at the same time, one V.90 call to each from the same D-Modem caller:
+
+| Caller | Host | Connect | Late sends (worst) | Longest RX callback |
+|---|---|---|---|---|
+| Intel | vmhost | 56000 | 0 | 19.3 ms |
+| Intel | tinyprox | 56000 | 1 (17.2 ms) | 56.5 ms |
+| Broadcom | vmhost | V.34 31200 | 0 | 10.8 ms |
+| Broadcom | tinyprox | 52000 | 2 (18.3 ms) | 57.5 ms |
+| ESS | vmhost | 50666 | 0 | 19.3 ms |
+| ESS | tinyprox | 52000 after 40.9 s | 5 (91.2 ms) | 129.7 ms |
+
+All six calls passed their data check, but the sender's lead is 40 ms and a
+single call on tinyprox exceeds it. No four-call rounds were run there: one call
+already fails, and core 3 also serves the Asterisk container. Stay on vmhost.
+
 ## TopRouter ISDN stack out of timers (2026-12-21 11:31)
 
 From some time after the 03:30 check, no ISDN call crossed the TopRouter in
