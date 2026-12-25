@@ -5441,6 +5441,15 @@ good on 2026-12-19 10:03 UTC and dead by 2026-12-20 14:04 UTC. The CX93001 on
 the HT802's other port still connects to v90d (49333/28800, LAPM, 2026-12-26),
 so look at the Apple's cord and its HT802 port.
 
+**The feed is good at the HT802's line chip (2026-12-26).** A diagnostics build of
+v90d (0.17.104) logs the SLIC's own meters. On hook port 1 has battery 58.1 V, tip
+2.9 V, ring 50.8 V (48 V across the pair), line feed on, no alarms; port 2, which
+takes calls, reads the same (tip 2.8, ring 50.7) and 34.9 mA with 12.5 V across the
+pair off hook. The Apple still reads sense 0 on hook, ten of ten. So the break is after the
+chip: the port's output or socket, the cord, or the Apple's line side. Idle loop
+current is 0.18 mA on port 1 and 0.55 mA on port 2, which would fit nothing being
+connected to port 1, but the two channels' offsets are not known.
+
 The bench program, its engine hooks and the soak scripts are in
 `tools/ht802_bench/` (README there).
 
