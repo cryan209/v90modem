@@ -581,3 +581,39 @@ modems. The clean calls do not by themselves qualify selective recovery.
 Default stays unchanged until independent peers that actually agree SREJ
 are verified under impairment. The two-ended engine calls verify clean
 modulated data flow; the HDLC proxy and stress runs verify recovery.
+
+### Independent ESS recovery over a modulated line
+
+A separate two-arm run used the independent ESS DSP, V.90 on G.711
+mu-law, 0.45 analogue loop, and a 20 ms white-noise burst at simulated
+line time 8 s (RMS 2000, A-to-B direction). Both arms negotiated 49,333
+downstream and completed 65,536 exact bytes in each direction.
+
+| Mode | REJ tx/rx (our endpoint) | SREJ tx/rx | Payload A/B |
+|---|---:|---:|---:|
+| Normal REJ | 56/3 | 0/0 | 65,536/65,536 exact |
+| Single-SREJ | 0/0 | 10/1 | 65,536/65,536 exact |
+
+The enabled run logged ESS's single-SREJ for N(S)=54 with V(A)=52 and
+V(S)=64, and our SREJ for N(S)=123 during timer recovery. Forward progress
+resumed and both queues drained; the ESS also returned previously received
+frames during recovery and our decoder did not deliver duplicates.
+The two calls trained/recovered with different timing, so neither a
+wall-clock speedup nor a strictly matched count of corrupted frames is
+claimed. This does demonstrate actual SREJ exchange and recovery across
+independent modulated DSP implementations, rather than just simulated HDLC
+frames. Physical hardware qualification and more impaired repetitions
+remain outstanding.
+
+Reproduce on the isolated D-Modem test system (set `BASE` to the checkout
+with the rebuilt `half_v90modem` and `D` to a fresh log directory):
+
+```sh
+cd /root/D-Modem/build/dsp/test
+ME_V42_SREJ=1 NET=8000:8000:ulaw NET_LOOP=0.45 \
+NET_NOISE=8:2000:0:8.02 NET_NOISE_DIR=ab BULK=65536 \
+V90MODEM_VERBOSE=1 MODEM_REALTIME=1 PROTO_B='ATX3;ATS2=255' \
+LOG_DIR="$D" NETSIM="$PWD/netsim" V42_FRAME_LOG=2 V42_STATS=1 \
+timeout 180 ./interop_call ./half_ess "$BASE/half_v90modem" \
+'ATX3;AT+MS=V90;ATS2=255'
+```
