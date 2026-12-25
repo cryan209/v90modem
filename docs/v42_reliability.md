@@ -671,3 +671,51 @@ matrix and these repetitions was 7 MiB, all exact.
 
 This remains opt-in pending physical hardware and still longer repeated
 impairment qualification.
+
+### Physical RasFinder qualification (25 December, 17:47–17:51 NZDT)
+
+The actual MultiTech RasFinder 200 (Lucent MT5634SMI), connected via its
+existing MP-114/Asterisk lab route, **does agree single-SREJ**. Two calls
+from an isolated wired Linux build carrying the above changes, with
+`ME_V42_SREJ=1 V42_FRAME_LOG=2 V42_STATS=1`, negotiated V.42bis
+(P0=3, P1=1024, P2=32) and single-SREJ:
+
+| Port | Offer | CONNECT / physical rate | Result |
+|---|---|---|---|
+| 6313 | V.90 | 50,666 down / 31,200 up | Exact readable login banner and CR echo; held until 85 s harness hangup |
+| 6311 | V.34 | 33,600 both ways | Exact readable login banner and CR echo; held until 75 s harness hangup |
+
+No earlier carrier loss or retrain was observed. These were clean
+negotiation/prompt checks, not bulk payload tests.
+
+**Selective recovery on the real DSP:** after at least 90 s idle, a third
+V.90 call to 6313 was placed using a separate scratch build. Sole
+instrumentation in `lapm_receive()`: once, after the normal address,
+length and CRC checks, discard the first valid data-state I-frame with
+N(S)=0 without processing it. No PCM samples were changed, no firmware
+or gateway settings modified. Immediately after observing the drop a
+test observer sent a single empty CR at the DTE; no username or password
+was submitted. The actual modem echoed it in the next I-frame. The
+wire trace (seconds on the LAPM transmit bit clock) was:
+
+| Time | Direction | Event |
+|---:|---|---|
+| 5.162 | RasFinder → us | I N(S)=0, 51 octets incl. header; discarded by probe |
+| 5.182 | us → RasFinder | I N(S)=0, N(R)=0 (empty CR) |
+| 5.522 | RasFinder → us | I N(S)=1, N(R)=1, echo; retained out of order |
+| 5.523 | us → RasFinder | SREJ N(R)=0, F=0 |
+| 5.861 | RasFinder → us | retransmitted I N(S)=0, 51 octets |
+
+The physical RasFinder responded to the SREJ in 338 ms on that clock.
+V(R) remained zero until the missing frame arrived, after which both
+information fields were delivered in sequence. The complete binary
+login banner from its first printable character through the CR echo
+(including its embedded NUL) matched the earlier unmodified V.90 call
+byte-for-byte. No duplicate banner or echo was delivered, and the call
+held until the harness ended. This proves actual selective retransmission
+by the legacy physical peer after a controlled lost HDLC frame, not merely
+capability advertisement or a simulated vendor DSP. The deliberate fault was
+a receive-frame discard, not analogue noise, and the short unauthenticated
+test does not qualify physical bulk transfer or selective retransmission
+in the opposite direction. The drop hook was not included in the repo or
+production binary.
