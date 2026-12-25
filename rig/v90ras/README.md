@@ -3233,3 +3233,20 @@ ConfReq and survives 1 and 4 with the plugin. Installed on both
 ISDN lines 2026-12-25 while idle (previous options in
 `/root/v90isdn-options.pre-lcp-restart`); no ISDN call made yet, the Cisco and Diva
 were off. To undo, put them back and restart `v90isdn-ppp@0` and `@1`.
+
+## Deployed c23be8a8 (2026-12-25 22:10)
+
+Adds the faster upstream re-lock after a §9.6 renegotiation, the poll for lost
+I-frames when one ends (both in docs/dmodem_interop.md), the shorter V.90 media
+stalls (docs/performance.md), and the V.42 work of the day; SREJ and 32-bit FCS
+stay off (`ME_V42_SREJ`, `ME_V42_FCS32`). md5 `622bff01…`; previous binary
+`/opt/v90ras/sip_v90_modem.pre-c23be8a8`. Built in `/root/dep-c23be8a8`, sources
+checked against the commit. `make test`: 954 passed, in two parts because the
+Mac's disk filled during the first.
+
+- Before, on test accounts with this binary: 8 of 8 calls exact, 60 lines each
+  way, no late packet (ESS and Intel V.90 and V.34, SM56 V.90, Broadcom V.34
+  31200, Intel V.32bis 14400).
+- After, PPP into 2950, one at a time: Intel 54666, ESS 50666 twice, SM56 52000;
+  each 20/20 echoes and pings, no bad frame, no late packet.
+- v90isdn runs the same binary and is not call-tested (Cisco and Diva off).
