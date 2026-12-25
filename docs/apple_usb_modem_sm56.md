@@ -5450,6 +5450,14 @@ chip: the port's output or socket, the cord, or the Apple's line side. Idle loop
 current is 0.18 mA on port 1 and 0.55 mA on port 2, which would fit nothing being
 connected to port 1, but the two channels' offsets are not known.
 
+**Our code is not what holds it dead (2026-12-26).** All 59 readable registers match
+the on-hook dump taken on this bench on 2026-12-08 with the line alive, except the
+line voltage, 0x1d: 0xcf (-49) then, 0x00 now. Register 0x1a = 0xc0 is the same in
+both; 0x00 there changes nothing. The 13 December program that made the last good
+call now also reads status 64, sense 0 off hook, as it does after a USB reset and
+after a USB deauthorise/authorise. Not excluded: modem state that only a power
+cycle clears (that root hub has no port power switching), or a hardware fault.
+
 The bench program, its engine hooks and the soak scripts are in
 `tools/ht802_bench/` (README there).
 
