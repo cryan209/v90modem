@@ -43,6 +43,24 @@ static void bench_apply_ppm(double ppm) {
  double a=1+ppm*1e-6;
  rs_set_factor(&r8,a); rs_set_factor(&r16,a); rs_set_factor(&rtx,1/a);
 }
+/* Loop timing in data mode (V.34 5.2).  The ANS fit above is one 2 s reading;
+   what it leaves over, and any drift, walks the sampling instant off the frozen
+   equaliser.  Second-order loop on the engine's decision-directed lateness,
+   0.1 s readings: about 0.35 rad/s, damping 1; the offset it learns survives a
+   renegotiation.  APPLE_BENCH_LOOP_TIMING=0 only reports. */
+static double clk_base, lt_freq; static int lt_mode=-1; static unsigned long lt_n; static double lt_abs, lt_ok;
+static void loop_timing(void) {
+ double late,ok;
+ if(lt_mode<0){const char *e=getenv("APPLE_BENCH_LOOP_TIMING");lt_mode=e?atoi(e):1;}
+ if(!me_v90a_rx_timing(800,&late,&ok))return;
+ lt_abs+=fabs(late);lt_ok+=ok;
+ if(lt_mode>0&&ok>0.5&&fabs(late)<0.5){
+  lt_freq-=late*0.77;
+  if(lt_freq>30)lt_freq=30;if(lt_freq< -30)lt_freq=-30;
+  bench_apply_ppm(clk_base+lt_freq-late*44.0);
+ }
+ if(++lt_n%50==0){fprintf(stderr,"[LOOP] %.0f s of data: late %+.4f (mean |late| %.4f) T/2, trusted %.3f, clock %+.3f ppm from the ANS fit\n",lt_n*0.1,late,lt_abs/50,lt_ok/50,lt_freq);lt_abs=lt_ok=0;}
+}
 static void bench_clock_feed(int16_t x) {
  if(!clock_on||!mode||fit_done)return;
  fit_re+=x*cos(fit_phase);fit_im-=x*sin(fit_phase);fit_e+=(double)x*x;
@@ -67,7 +85,7 @@ static void bench_clock_feed(int16_t x) {
   double residual=sqrt(fmax(0,(spp-2*i*sp-2*slope*stp+i*i*sw+2*i*slope*st+slope*slope*stt)/sw));
   double ppm=(2100.0/(2100.0+slope/(4*M_PI))-1)*1e6;
   fprintf(stderr,"Clock fit: %.2f ppm, %d blocks, %.4f rad residual\n",ppm,fit_hits,residual);
-  if(fabs(ppm)<=1000&&residual<0.15)bench_apply_ppm(ppm);
+  if(fabs(ppm)<=1000&&residual<0.15)bench_apply_ppm(clk_base=ppm);
   else if(rate==9000){
    double step[100]; int n=0;
    for(int i=1;i<fit_hits;i++)if(fabs(phase_delta[i])<0.15)step[n++]=phase_delta[i];
@@ -75,7 +93,7 @@ static void bench_clock_feed(int16_t x) {
    if(n>35 && n>=0.90*(fit_hits-1)&&step[(n*9)/10]-step[n/10]<0.04){
     double robust=(2100.0/(2100.0+step[n/2]/(0.02*4*M_PI))-1)*1e6;
     fprintf(stderr,"Clock fit (robust 9k): %.2f ppm, %d/%d consistent steps\n",robust,n,fit_hits-1);
-    bench_apply_ppm(robust);
+    bench_apply_ppm(clk_base=robust);
    }
   }
  }
@@ -276,7 +294,7 @@ static void rx_native(int16_t *b,int count){
      }
      if(mode){
       int16_t out[80];
-      me_rx_audio(r8buf,80);me_tx_audio(out,80);dg_tx_block(out,80);trn_poll();ri_poll();
+      me_rx_audio(r8buf,80);me_tx_audio(out,80);dg_tx_block(out,80);trn_poll();ri_poll();loop_timing();
       for(int k=0;k<80;k++){z=rs_put(&rtx,out[k],w,8);for(int a=0;a<z;a++)queue(clip16(w[a]*tx_gain));}
       ns+=80;
      }

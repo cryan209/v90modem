@@ -183,6 +183,8 @@ void me_rx_g711(const uint8_t *codewords, int count);
  * any other call -- it returns unless the analogue role is running Phase 3.
  */
 void me_rx_v90a_16k(const int16_t *amp, int len);
+/* Sampling lateness in V.90 data mode, T/2 samples (modem_engine.c). */
+bool me_v90a_rx_timing(int min_symbols, double *late, double *trusted);
 int  me_tx_g711(uint8_t *codewords, int count);
 
 /* Drain optional G.711 and ME_DUMP_DIR training PCM diagnostic queues

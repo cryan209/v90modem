@@ -53,6 +53,10 @@
 #define FB_RUNAWAY      16.0
 
 struct v90a_fse_s {
+    /* v90a_fse_take_timing(): error.slope, slope.slope, decisions, trusted */
+    double   tm_es, tm_ss;
+    int      tm_n, tm_ok;
+
     int      taps;
     double   mu;
     double  *h;
@@ -413,6 +417,40 @@ static void adapt(v90a_fse_t *s, double err)
         s->b[j] -= s->mu*err*s->d[j]/energy;
 }
 
+static void timing_accumulate(v90a_fse_t *s, double err, double tolerance)
+{
+    double slope = 0.0;
+
+    s->tm_n++;
+    if (tolerance > 0.0  &&  fabs(err) > DD_TRUST*tolerance)
+        return;
+    /* x[j] is j samples old, so dx/dt at tap j is (x[j-1] - x[j+1])/2. */
+    for (int j = 1; j < s->taps - 1; j++)
+        slope += s->h[j]*(s->x[j - 1] - s->x[j + 1])*0.5;
+    s->tm_es += err*slope;
+    s->tm_ss += slope*slope;
+    s->tm_ok++;
+}
+
+void v90a_fse_clear_timing(v90a_fse_t *s)
+{
+    if (s != NULL) {
+        s->tm_es = s->tm_ss = 0.0;
+        s->tm_n = s->tm_ok = 0;
+    }
+}
+
+bool v90a_fse_take_timing(v90a_fse_t *s, int min_symbols, double *late, double *trusted)
+{
+    if (s == NULL  ||  late == NULL  ||  s->tm_n < min_symbols  ||  s->tm_n <= 0)
+        return false;
+    *late = (s->tm_ss > 1e-9) ? -s->tm_es/s->tm_ss : 0.0;
+    if (trusted != NULL)
+        *trusted = (double) s->tm_ok/s->tm_n;
+    v90a_fse_clear_timing(s);
+    return true;
+}
+
 void v90a_fse_decide(v90a_fse_t *s, double decision, double tolerance)
 {
     double err;
@@ -443,8 +481,11 @@ void v90a_fse_decide(v90a_fse_t *s, double decision, double tolerance)
                 s->mode = s->ls_then;
             }
         }
+    } else if (s->mode == V90A_FSE_FROZEN) {
+        timing_accumulate(s, decision - s->last_y, tolerance);
     } else if (s->mode == V90A_FSE_DD) {
         err = decision - s->last_y;
+        timing_accumulate(s, err, tolerance);
         s->dd_total++;
         if (tolerance > 0.0  &&  fabs(err) > DD_TRUST*tolerance) {
             s->dd_rejected++;

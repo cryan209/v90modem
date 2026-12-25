@@ -24588,6 +24588,33 @@ static void me_v90a_equalised_locked(const int16_t *amp, int len)
 }
 
 /*
+ * How late the 16 kHz stream is being sampled in V.90 data mode, in T/2
+ * samples, over at least `min_symbols` symbols since the last reading, for the
+ * caller to steer its resamplers by (loop timing, V.34 5.2: this modem's
+ * transmitter runs on the receive clock too).  A clock fitted once on the
+ * answer tone is good to a few tenths of a ppm, which is a whole T/2 sample in
+ * a few minutes, and the data equaliser's taps are frozen.  Only in data mode,
+ * on the equaliser's own decisions.  False when there is no reading.
+ */
+bool me_v90a_rx_timing(int min_symbols, double *late, double *trusted)
+{
+    const v90_analogue_phase4_t *p4;
+    bool ok = false;
+
+    pthread_mutex_lock(&g_state_mtx);
+    p4 = (g_v90a != NULL) ? v90_analogue_phase3_phase4_state(g_v90a) : NULL;
+    if (g_v90a_fse != NULL) {
+        if (g_state == ME_DATA  &&  p4 != NULL
+            &&  v90_analogue_phase4_stage(p4) == V90A4_RX_DATA)
+            ok = v90a_fse_take_timing(g_v90a_fse, min_symbols, late, trusted);
+        else
+            v90a_fse_clear_timing(g_v90a_fse);
+    }
+    pthread_mutex_unlock(&g_state_mtx);
+    return ok;
+}
+
+/*
  * The analogue role fed from the caller's own 16 kHz stream.
  *
  * Two samples per DS0 interval is what makes the downstream recoverable over a

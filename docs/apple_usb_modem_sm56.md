@@ -5393,6 +5393,54 @@ a row would happen by chance about 3% of the time. Suggestive, not yet
 shown: the bursting rate itself varies between soaks (t's fixed arm had
 none in 15). The 24000 upstream difference (p = 0.14) is not significant.
 
+*Repeat, 2026-12-19, 12 pairs, same settings:* both arms 12 of 12 PPP at
+45333. Feedback: 0 of 12 sessions bursting at CM. Fixed: 3 of 15. With soak u
+that is 0 of 27 against 8 of 35 (Fisher p = 0.008), so feedback pacing does
+reduce the bursting. It stays opt-in on the bench; use it for soaks.
+
+**Sustained data died from sampling drift, and the bench now has loop timing
+(2026-12-26, offline; not yet run live).** Reaching PPP was never the whole
+story: five-minute authenticated PPP calls on 2026-12-13 to 12-19 all lost V.42
+after 40 s to 4.5 min, at 28000 to 45333, with bad FCS building up from
+nothing, while V.34 on the same line ran five minutes clean.
+
+- **What was receiving.** v90d's TRN1d ends before the 1 - D^2 detector can
+  train (it needs two least-squares solves plus 5000T; these calls get one
+  solve), so data runs on the T/2 decision-feedback equaliser, whose taps are
+  frozen after TRN1d. `ME_V90A_TRACK_MU` acts on that equaliser, which is why
+  it postponed the failure.
+- **What moved.** The codec clock was fitted once, on 2 s of answer tone. Over
+  a call it then drifts from that fit: -0.26 ppm by 130 s and -0.50 ppm by
+  270 s (smooth, all four recordings the same sign). Unsteered at 32000 the
+  sampling instant reads 0.02 T/2 late at 45 s and 0.05 at 65 s, and trusted
+  decisions fall from 100% to 47%.
+- **The fix.** `v90a_fse_take_timing()` reads the lateness from the equaliser's
+  own decisions (error projected on the output's time slope), which works with
+  frozen taps. `me_v90a_rx_timing()` offers it in data mode only, and the bench
+  steers all three resamplers by it: V.34 5.2 loop timing, so the transmitter
+  follows too. Second order, 0.35 rad/s. `APPLE_BENCH_LOOP_TIMING=0` only
+  reports.
+
+Post-canceller recordings of four failed calls, replayed with frozen taps
+(CRC-checked V.42 frames, from the decoded bits):
+
+| Recording | Rate | Loop off: last 10 s bucket with a good I-frame | bad FCS | Loop on: bad FCS |
+|---|---:|---:|---:|---:|
+| 20261213-104030 (first 150 s) | 32000 | 60-70 s | 566 | 0 |
+| 20261214-035208 | 32000 | 70-80 s | 1626 | 0 |
+| baud-45k-post-ec | 45333 | 40-50 s | 442 | 0 |
+| baud-45k-track-0008 | 45333 | 30-40 s | 698 | 0 |
+
+With the loop on, |lateness| stays below 0.001 T/2 to the end of every
+recording. A replay cannot judge the peer after the live call diverged, so
+this shows the receiver holds, not that a call does.
+
+**Live check blocked: the Apple's line has no loop current.** Off hook it now
+reads status 64, sense 0, where every good call read 75 and 249-250. It was
+good on 2026-12-19 10:03 UTC and dead by 2026-12-20 14:04 UTC. The CX93001 on
+the HT802's other port still connects to v90d (49333/28800, LAPM, 2026-12-26),
+so look at the Apple's cord and its HT802 port.
+
 The bench program, its engine hooks and the soak scripts are in
 `tools/ht802_bench/` (README there).
 

@@ -187,5 +187,21 @@ int v90a_fse_symbols(const v90a_fse_t *s);
 /* Where the energy of the tap set sits, in symbols from the first tap: a
  * converged equaliser's centre of mass is what the sampling phase moved. */
 double v90a_fse_centre(const v90a_fse_t *s);
+/*
+ * The sampling-time error since the last call, in T/2 samples, positive when
+ * the input is being sampled LATE relative to where the taps were trained.
+ * Decision-directed (on a trained equaliser): a small
+ * lateness t moves the output by t*dy/dt, so projecting the decision error on
+ * dy/dt = h.dx/dt reads t back.  It works with the taps frozen, where nothing
+ * else would show a codec clock a fraction of a ppm off the network's walking
+ * the sampling instant away over a call.  Only trusted decisions count (the
+ * same test V90A_FSE_DD adapts on).  The two-point slope under-reads the top of
+ * the band, so the answer runs up to a quarter high: a gain error in the loop it
+ * steers, not a bias.  `trusted` gets the trusted fraction.  Returns
+ * false, keeping what it has, until `min_symbols` decisions are in.
+ */
+bool v90a_fse_take_timing(v90a_fse_t *s, int min_symbols, double *late, double *trusted);
+/* Forget what is accumulated: decisions that were not data's. */
+void v90a_fse_clear_timing(v90a_fse_t *s);
 
 #endif

@@ -230,6 +230,7 @@ python3 tools/v90_b1_offset_test.py
 ./jbuf_gap_test
 ./v34_line_ec_test
 ./v90_analogue_pr4_test
+./v90_analogue_fse_timing_test
 # Apple direct pair: B1 precedes the CP-bitstream E anchor by six seconds.
 # Fixed handover/history; the former 8192-sample ring cannot retain B1.
 sh -c './v90_upstream_replay reference-data/artifacts/apple-direct-v90-b1/late-e-rx.ulaw ulaw 3200 9600 6.2 6.2 2>&1 | grep -q "^replay: acquired=1$"'

@@ -72,6 +72,14 @@ redials.
   37333-45333 decode clean (see the doc). `APPLE_BENCH_EC_DRY=1` runs the
   canceller but subtracts nothing, for A/Bs.
 
+- `APPLE_BENCH_LOOP_TIMING=1`: in data mode, steers the resamplers by the
+  engine's decision-directed timing error (V.34 5.2). Without it the clock is
+  whatever the answer tone gave, and downstream decays after 40 s or more.
+  `=0` measures only. `[LOOP]` lines report every 5 s.
+
+A call that ends at once with `Off hook: ... status=64, sense=0` has no loop
+current (a good line reads 75 and about 250): check the cord and HT802 port.
+
 Off by default, for A/Bs:
 
 - `APPLE_BENCH_IMPLICIT_FB=1`: size each USB OUT packet from the oldest

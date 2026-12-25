@@ -1,8 +1,8 @@
 diff --git a/modem_engine.c b/modem_engine.c
-index 0bd1900c..8d86fa15 100644
+index 62d0cfaa..cf904ebc 100644
 --- a/modem_engine.c
 +++ b/modem_engine.c
-@@ -1265,6 +1265,12 @@ static int data_stack_start_online_ex(int bit_rate, bool calling_party, bool red
+@@ -1302,6 +1302,12 @@ static int data_stack_start_online_ex(int bit_rate, bool calling_party, bool red
              int tx_k, rx_k, tx_n401, rx_n401;
  
              v250_ctl_link_params(&cfg, &tx_k, &rx_k, &tx_n401, &rx_n401);
@@ -15,7 +15,7 @@ index 0bd1900c..8d86fa15 100644
              if (v42_set_link_parameters(g_data_stack.v42, tx_k, rx_k, tx_n401, rx_n401) != 0)
                  result = -1;
          }
-@@ -21694,6 +21700,11 @@ static void prepare_v90_analogue_phase3_locked(void)
+@@ -22042,6 +22048,11 @@ static void prepare_v90_analogue_phase3_locked(void)
   */
  static void me_v90_analogue_phase4_progress_locked(void);
  
@@ -27,7 +27,7 @@ index 0bd1900c..8d86fa15 100644
  static void me_v90_analogue_progress_locked(void)
  {
      static v90_analogue_tx_stage_t last_tx = (v90_analogue_tx_stage_t) -1;
-@@ -21708,6 +21719,9 @@ static void me_v90_analogue_progress_locked(void)
+@@ -22056,6 +22067,9 @@ static void me_v90_analogue_progress_locked(void)
      tx_stage = v90_analogue_phase3_tx_stage(g_v90a);
      rx_stage = v90_analogue_phase3_rx_stage(g_v90a);
      rx = v90_analogue_phase3_rx_state(g_v90a);
@@ -37,7 +37,7 @@ index 0bd1900c..8d86fa15 100644
  
      if (tx_stage != last_tx) {
          last_tx = tx_stage;
-@@ -21960,6 +21974,8 @@ static void me_v90_analogue_phase4_progress_locked(void)
+@@ -22304,6 +22318,8 @@ static void me_v90_analogue_phase4_progress_locked(void)
      stage = v90_analogue_phase4_stage(p4);
      if (stage != last) {
          last = stage;
@@ -46,7 +46,7 @@ index 0bd1900c..8d86fa15 100644
          ME_LOG("[ME] V.90 analogue Phase 4 RX: %s (Ri %dT, TRN2d %dT/%d ones, "
                 "MP %d frames, B1d %d/48 frames with %d bit errors, "
                 "%d demap failures, %d sliced codewords)\n",
-@@ -23949,10 +23965,13 @@ static bool me_v90a_pr4_locked(double decision)
+@@ -24313,10 +24329,13 @@ static bool me_v90a_pr4_locked(double decision)
      if (g_v90a_pr4 == NULL  ||  g_v90a == NULL)
          return false;
      if (!v90a_pr4_trained(g_v90a_pr4)) {
@@ -63,10 +63,10 @@ index 0bd1900c..8d86fa15 100644
          }
          v90a_pr4_symbol(g_v90a_pr4, decision);
 diff --git a/v90_analogue_phase3.c b/v90_analogue_phase3.c
-index 5b02f968..c1d96817 100644
+index 78cd71f3..8104e4d8 100644
 --- a/v90_analogue_phase3.c
 +++ b/v90_analogue_phase3.c
-@@ -382,6 +382,101 @@ static void start_phase4(v90_analogue_phase3_t *s)
+@@ -384,6 +384,101 @@ static void start_phase4(v90_analogue_phase3_t *s)
              fflush(dump);
          }
      }
@@ -169,7 +169,7 @@ index 5b02f968..c1d96817 100644
       * redesign_rr_cp), so a retrain's new plan replaces the last one. */
      s->cp_phase3 = s->cp;
 diff --git a/v90_analogue_phase4.c b/v90_analogue_phase4.c
-index e033dfaa..51573463 100644
+index 35533dca..9a9d3914 100644
 --- a/v90_analogue_phase4.c
 +++ b/v90_analogue_phase4.c
 @@ -56,6 +56,7 @@
@@ -180,7 +180,7 @@ index e033dfaa..51573463 100644
  #define DATA_BIT_QUEUE      16384
  
  struct v90_analogue_phase4_s {
-@@ -113,6 +114,12 @@ struct v90_analogue_phase4_s {
+@@ -115,6 +116,12 @@ struct v90_analogue_phase4_s {
      int      ed_zero_frames;
  
      /* §8.6.1/data mode uses CP, with state reset independently of CPt. */
@@ -193,7 +193,7 @@ index e033dfaa..51573463 100644
      int      b1d_frames;
      int      b1d_bit_errors;
      uint8_t  data_bits[DATA_BIT_QUEUE];
-@@ -609,6 +616,8 @@ static void start_training_mapper(v90_analogue_phase4_t *s, bool renegotiation)
+@@ -611,6 +618,8 @@ static void start_training_mapper(v90_analogue_phase4_t *s, bool renegotiation)
      s->ones_run = 0;
      s->mp_candidate = -1;
      s->ed_zero_frames = 0;
@@ -201,8 +201,8 @@ index e033dfaa..51573463 100644
 +    s->bench_b1_slot=0;
      s->trn2d_symbols = 0;
      s->trn2d_ones = 0;
-     s->trn2d_broke = false;
-@@ -782,6 +791,41 @@ static unsigned demap_frame(v90_analogue_phase4_t *s)
+     s->trn2d_initial_bits = 0;
+@@ -786,6 +795,41 @@ static unsigned demap_frame(v90_analogue_phase4_t *s)
          return events;
      }
  
@@ -244,7 +244,7 @@ index e033dfaa..51573463 100644
      data_mode = (s->stage == V90A4_RX_B1D || s->stage == V90A4_RX_DATA);
      mapping = data_mode ? &s->cfg.cp
                          : s->renegotiation_training ? &s->rr_training : &s->cfg.cpt;
-@@ -833,6 +877,21 @@ static unsigned demap_frame(v90_analogue_phase4_t *s)
+@@ -837,6 +881,21 @@ static unsigned demap_frame(v90_analogue_phase4_t *s)
          return 0;
      }
      /*endif*/
