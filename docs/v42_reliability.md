@@ -169,3 +169,44 @@ deadline, payload, modulation rates and T401 settings were unchanged.
 * **SREJ** is not negotiated (optional, 8.5.1 b/c).
 * Live qualification: everything above is offline; the slmodemd and RasFinder
   rigs are where (1)-(2) should show as fewer lost lines.
+
+## Independent SpanDSP 0.0.6 comparison (25 December 2026)
+
+The [app_softmodem_v42 findings](https://github.com/Sleazeappeal/app_softmodem_v42/blob/main/CHANGES.md)
+are from a different SpanDSP revision and physical modems behind ATAs. Compare
+behaviour rather than applying its patch to our vendored tree. Audited
+v90modem commit `ed65ecb4` (`makefile` selects `spandsp-master`).
+
+| Their finding | Our active code |
+| --- | --- |
+| Compression XID ignored, incorrect limits/direction, absent offer | `receive_xid` stages the agreement, intersects P0 and limits P1/P2; `data_stack.c` maps P0 by role before initializing the codec. |
+| Rockwell rejects four HDLC-function octets | Default adaptive negotiation starts with three, with explicit 3/4 overrides and wire-format tests. |
+| Explicit P0=0 to refuse V.42bis | Present for ordinary V.42bis XID; V.44-selected response remains a distinct case (test against legacy peers before changing). |
+| Malformed XID/short frames, FF user-data group, rejected state, F bit, logging | Bounds checks, V.44 parsing, transactional XID, reset and P/F handling are already implemented. |
+| V.42bis dictionary overrun, invalid STEPUP and lifetime leak | Dynamically allocated dictionary supports 512–65535 entries; bounded string expansion and STEPUP, invalid-code failure and free/restart covered. Do not import their fixed 4096-entry limit. |
+| V.22bis S1 missed by quadrant slicer | Differential phase and both T/2 eyes already implemented. |
+| V.42 detection timing | V.22bis starts data stack on TRAINING_SUCCEEDED, not early CARRIER_UP; timers use the trained bit rate. V.90/V.92 separately defer detection until RX is ready. Don't blanket-increase T400. |
+| Duplicate I-frame triggers REJ | Still a behavioural difference: our receiver treats any N(S) != V(R) as a sequence exception. Their receiver suppresses REJ for recent duplicates. See below. |
+| Send queued data, DISC/UA, then release bearer | LAPM primitives exist, but engine ATH does not yet orchestrate an orderly LAPM drain and DISC before PHY cleardown. |
+
+V.42 (03/2002) §8.5.1 defines all N(S) != V(R) as sequence exceptions;
+the standard's REJ procedure must not be weakened for genuine forward gaps.
+Their report that repeat frames caused extra retransmissions with HaM is
+worth reproducing. Our negotiated receive window is capped at 15 (modulo
+128), so a recent-behind frame and an in-window forward gap can be distinguished,
+but cumulative N(R) and poll/final processing also need verification. Inject
+duplicate bursts, wrap 127→0, lost RR, and a genuinely missing frame; compare
+REJ counts and byte-verified goodput on an isolated peer. No suppression
+change is justified by the external report alone.
+
+A second candidate is graceful release: verify final queued bytes, DISC/UA
+and PHY cleardown ordering; bound the wait and preserve the force-hangup
+path. V.42 §8.4.9 is the relevant link procedure, separate from V.34 §11.7
+and V.92 §9.11 cleardown.
+
+Fresh targeted test baseline on the audited source: `v42_link_test`
+61 PASS checks; `v42_stress_test` 111 PASS cases, zero failures;
+`v42bis_test` lifecycle/dictionary/malformed-stream suite passed;
+`v22bis_s1_test` 38 listed delay/role cases passed. These are local
+software tests, not independent hardware qualification. No DSP or LAPM
+behaviour was changed in this audit.
