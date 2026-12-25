@@ -621,7 +621,7 @@ static bool v90_cp_live_decode_repeated(const uint8_t *bits,
 
             for (int skip = 0; skip <= 4 && skip + 5 <= available; skip++) {
                 int frames = available - skip;
-                int sync_errors = 0;
+                bool sync = true;
                 int disagreements = 0;
                 int agreement;
                 vpcm_cp_diag_t candidate;
@@ -630,19 +630,19 @@ static bool v90_cp_live_decode_repeated(const uint8_t *bits,
                     frames = 9;
                 if ((frames & 1) == 0)
                     frames--;
-                for (int bit = 0; bit <= 17; bit++) {
+                /* Nearly every hypothesis fails here, so stop at the first
+                 * wrong sync bit: voting on all 18 was most of the CPU of
+                 * Phase 4. */
+                for (int bit = 0; bit <= 17 && sync; bit++) {
                     int ones = 0;
 
                     for (int frame = 0; frame < frames; frame++) {
                         ones += bits[phase
                                   + (skip + frame) * period + bit] != 0;
                     }
-                    if (bit <= 16)
-                        sync_errors += 2 * ones < frames;
-                    else
-                        sync_errors += 2 * ones >= frames;
+                    sync = (2 * ones >= frames) == (bit <= 16);
                 }
-                if (sync_errors != 0)
+                if (!sync)
                     continue;
                 {
                     int ones = 0;
@@ -1031,6 +1031,7 @@ static bool v90_cp_live_slice_trial(const p3_result_t *detail,
     };
     static const float pll_gains[] = {0.01f, 0.0f, 0.05f};
     uint8_t *bits;
+    float *angles;
     int bit_capacity;
     bool found = false;
     bool found_ack = false;
@@ -1051,8 +1052,22 @@ static bool v90_cp_live_slice_trial(const p3_result_t *detail,
     if (bit_capacity < V90_CP_LIVE_MIN_BITS)
         return false;
     bits = malloc((size_t)bit_capacity);
-    if (!bits)
+    angles = malloc((size_t)(end_symbol - first_symbol) * sizeof(*angles));
+    if (!bits || !angles) {
+        free(angles);
+        free(bits);
         return false;
+    }
+    /* The differential phase does not depend on the hypothesis. */
+    for (int sym = first_symbol; sym < end_symbol; sym++) {
+        float re = detail->symbols[sym].re;
+        float im = detail->symbols[sym].im;
+        float prev_re = detail->symbols[sym - 1].re;
+        float prev_im = detail->symbols[sym - 1].im;
+
+        angles[sym - first_symbol] = atan2f(im * prev_re - re * prev_im,
+                                            re * prev_re + im * prev_im);
+    }
     if (getenv("ME_V90_CP_BROAD_MAP")) {
         map_begin = 0;
         map_end = 23;
@@ -1098,12 +1113,7 @@ static bool v90_cp_live_slice_trial(const p3_result_t *detail,
                 bool candidate_voted = false;
 
                 for (int sym = first_symbol; sym < end_symbol; sym++) {
-                    float re = detail->symbols[sym].re;
-                    float im = detail->symbols[sym].im;
-                    float prev_re = detail->symbols[sym - 1].re;
-                    float prev_im = detail->symbols[sym - 1].im;
-                    float angle = atan2f(im * prev_re - re * prev_im,
-                                         re * prev_re + im * prev_im);
+                    float angle = angles[sym - first_symbol];
                     float corrected;
                     float ideal;
                     float error;
@@ -1188,6 +1198,7 @@ static bool v90_cp_live_slice_trial(const p3_result_t *detail,
         }
     }
 done:
+    free(angles);
     free(bits);
     return found;
 }

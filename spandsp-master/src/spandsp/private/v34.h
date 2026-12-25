@@ -412,6 +412,9 @@ static __inline__ int v34_ja_window_get(const uint8_t *cap, int total, int i)
     never provides, and can feed back on the blind loop's own output (it
     reached 2.6e10 that way on rate28800-r2 before this was fixed). */
 #define V34_V90_T3_CMA_MEASURE_SYMBOLS      32000
+/*! Symbols of that measurement per received sample while it runs in the
+    background: done in 160 ms, for about a tenth of the slowest host's time. */
+#define V34_V90_T3_CMA_BG_SYMBOLS_PER_SAMPLE 25
 /*! Symbols one blind episode may run for before it is abandoned. */
 #define V34_V90_T3_CMA_MAX_SYMBOLS          1600
 
@@ -1930,6 +1933,14 @@ typedef struct
     double v90_t3_cma_run_p2;
     double v90_t3_cma_run_p4;
     int v90_t3_cma_run_n;
+    /*! The same measurement for a template built outside that search (early
+        capture, CP accepted, B1 found), carried on a slice per received
+        block and finished by its first reader. */
+    void *v90_t3_cma_bg_tx;
+    double v90_t3_cma_bg_p2;
+    double v90_t3_cma_bg_p4;
+    int v90_t3_cma_bg_n;
+    bool v90_t3_cma_bg_r2_only;
     int64_t v90_t3_srch_blind_first;
     complexf_t v90_t3_srch_blind_coeff[V34_V90_T3_FSE_TAPS_MAX];
     int64_t v90_t3_srch_step_at;

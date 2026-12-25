@@ -1832,6 +1832,8 @@ static void v90_t3_fse_taps_replaced(v34_rx_state_t *s)
 }
 /*- End of function --------------------------------------------------------*/
 
+static void v90_t3_cma_bg_finish(v34_rx_state_t *rx);
+
 static void v90_t3_blind_recover(v34_rx_state_t *s,
                                  const complexf_t *y,
                                  int pre,
@@ -1854,7 +1856,7 @@ static void v90_t3_blind_recover(v34_rx_state_t *s,
        names, measured at a mean symbol power of 1.5e20. */
     /* Only ever against a dispersion constant this call measured for itself,
        and only once the receiver has an operating point to compare with. */
-    if (s->v90_t3_cma_r2 <= 0.0f)
+    if (s->v90_t3_cma_r2 <= 0.0f  &&  s->v90_t3_cma_bg_tx == NULL)
         return;
     /*endif*/
     /* And not before there is a filter to start from.  CMA is a gradient
@@ -1867,6 +1869,10 @@ static void v90_t3_blind_recover(v34_rx_state_t *s,
        became able to arm in the first seconds of a call and 19200 fell from
        69% of the call clean to 48%. */
     if (!s->v90_t3_fse_good_valid)
+        return;
+    /*endif*/
+    v90_t3_cma_bg_finish(s);
+    if (s->v90_t3_cma_r2 <= 0.0f)
         return;
     /*endif*/
     if (!s->v90_t3_cma_active)
@@ -15473,6 +15479,52 @@ static float v90_t3_4point_err(complexf_t y)
 }
 /*- End of function --------------------------------------------------------*/
 
+/* Normal equations of a complex least-squares fit written on the real
+   unknowns (re, -im), (im, re) per tap: every 2x2 block is [rr ri; -ri rr]
+   and the whole is symmetric, so only rr and ri for b >= a are summed.  The
+   terms, and their order, are those of the full matrix. */
+static void v90_t3_normal_add(double *rr, double *ri, const double *xr, const double *xi, int n)
+{
+    for (int a = 0;  a < n;  a++)
+    {
+        const double ar = xr[a];
+        const double ai = xi[a];
+        double *row_rr = &rr[a*n];
+        double *row_ri = &ri[a*n];
+
+        for (int b = a;  b < n;  b++)
+        {
+            row_rr[b] += ar*xr[b] + ai*xi[b];
+            row_ri[b] += ai*xr[b] - ar*xi[b];
+        }
+        /*endfor*/
+    }
+    /*endfor*/
+}
+/*- End of function --------------------------------------------------------*/
+
+static void v90_t3_normal_expand(double *matrix, const double *rr, const double *ri, int n)
+{
+    const int N = 2*n;
+
+    for (int a = 0;  a < n;  a++)
+    {
+        for (int b = a;  b < n;  b++)
+        {
+            double p = rr[a*n + b];
+            double q = ri[a*n + b];
+
+            matrix[2*a*N + 2*b] = matrix[2*b*N + 2*a] = p;
+            matrix[(2*a + 1)*N + 2*b + 1] = matrix[(2*b + 1)*N + 2*a + 1] = p;
+            matrix[2*a*N + 2*b + 1] = matrix[(2*b + 1)*N + 2*a] = q;
+            matrix[(2*a + 1)*N + 2*b] = matrix[2*b*N + 2*a + 1] = -q;
+        }
+        /*endfor*/
+    }
+    /*endfor*/
+}
+/*- End of function --------------------------------------------------------*/
+
 /* Train the filter on a stretch of the 4-point signal, symbols at
    base + phase + 3n up to end: blind CMA, then decision-directed LMS, at each
    of the three sampling phases, and finally least squares on the decisions
@@ -15491,6 +15543,9 @@ static float v90_t3_train_4point(v34_rx_state_t *s,
     float best_err = 1.0e9f;
     int best_phase = -1;
     complexf_t w[V34_V90_T3_FSE_TAPS_MAX];
+    complexf_t *raw;
+    float *step;
+    int raw_len;
 
     if ((end - base)/3 < 200)
         return 1.0e9f;
@@ -15503,6 +15558,32 @@ static float v90_t3_train_4point(v34_rx_state_t *s,
     norm = sqrt(norm/(double) (end - base));
     if (norm <= 0.0)
         return 1.0e9f;
+    /* The stretch out of the ring once, and each symbol's LMS step, which
+       depends on the input alone: every pass uses the same ones.  This is
+       one media callback (57 ms on a 1.1 GHz Celeron before). */
+    raw_len = (int) (end - base) + V90_T3_FSE_N(s);
+    raw = (complexf_t *) malloc(raw_len*sizeof(*raw));
+    step = (float *) malloc((size_t) (end - base)*sizeof(*step));
+    if (raw == NULL  ||  step == NULL)
+    {
+        free(raw);
+        free(step);
+        return 1.0e9f;
+    }
+    /*endif*/
+    for (int i = 0;  i < raw_len;  i++)
+        raw[i] = v90_t3_raw_get(s, base - pre + i);
+    /*endfor*/
+    for (int i = 0;  i < (int) (end - base);  i++)
+    {
+        double energy = 0.0;
+
+        for (int tap = 0;  tap < V90_T3_FSE_N(s);  tap++)
+            energy += raw[i + tap].re*raw[i + tap].re + raw[i + tap].im*raw[i + tap].im;
+        /*endfor*/
+        step[i] = (energy > 0.0)  ?  (float) (0.04/energy)  :  0.0f;
+    }
+    /*endfor*/
     for (int phase = 0;  phase < 3;  phase++)
     {
         float err = 0.0f;
@@ -15514,20 +15595,16 @@ static float v90_t3_train_4point(v34_rx_state_t *s,
         {
             for (int64_t c = base + phase;  c + 3 < end;  c += 3)
             {
-                complexf_t x[V34_V90_T3_FSE_TAPS_MAX];
+                const complexf_t *x = &raw[c - base];
+                const float mu = step[c - base];
                 complexf_t y = {0.0f, 0.0f};
                 complexf_t e;
-                double energy = 0.0;
-                float mu;
 
                 for (int tap = 0;  tap < V90_T3_FSE_N(s);  tap++)
                 {
-                    complexf_t z;
+                    complexf_t z = complex_mulf(&w[tap], &x[tap]);
 
-                    x[tap] = v90_t3_raw_get(s, c - pre + tap);
-                    z = complex_mulf(&w[tap], &x[tap]);
                     y = complex_addf(&y, &z);
-                    energy += x[tap].re*x[tap].re + x[tap].im*x[tap].im;
                 }
                 if (pass < 3)
                 {
@@ -15546,7 +15623,6 @@ static float v90_t3_train_4point(v34_rx_state_t *s,
                         counted++;
                     }
                 }
-                mu = (energy > 0.0) ? (float) (0.04/energy) : 0.0f;
                 for (int tap = 0;  tap < V90_T3_FSE_N(s);  tap++)
                 {
                     w[tap].re -= mu*(e.re*x[tap].re + e.im*x[tap].im);
@@ -15563,6 +15639,8 @@ static float v90_t3_train_4point(v34_rx_state_t *s,
             memcpy(w_out, w, sizeof(w));
         }
     }
+    free(step);
+    free(raw);
     if (best_phase < 0)
         return 1.0e9f;
     /* The LMS taps only reach about 28 dB; least squares on the same
@@ -15571,7 +15649,9 @@ static float v90_t3_train_4point(v34_rx_state_t *s,
        one it cannot. */
     {
         /* 54 kB at 41 taps: not for a media thread's stack */
-        double *matrix = (double *) calloc(N*N, sizeof(double));
+        double *matrix = (double *) calloc(N*N + 2*(N/2)*(N/2), sizeof(double));
+        double *rr;
+        double *ri;
         double rhs[NMAX];
         double solution[NMAX];
         double trace = 0.0;
@@ -15584,11 +15664,13 @@ static float v90_t3_train_4point(v34_rx_state_t *s,
             return best_err;
         }
         /*endif*/
+        rr = matrix + N*N;
+        ri = rr + (N/2)*(N/2);
         memset(rhs, 0, sizeof(rhs));
         for (int64_t c = base + best_phase;  c + 3 < end;  c += 3)
         {
-            double fr[NMAX];
-            double fi[NMAX];
+            double xr[V34_V90_T3_FSE_TAPS_MAX];
+            double xi[V34_V90_T3_FSE_TAPS_MAX];
             complexf_t y = v90_t3_fse_at(s, w_out, c);
             double dr = (y.re >= 0.0f) ? 0.70710678 : -0.70710678;
             double di = (y.im >= 0.0f) ? 0.70710678 : -0.70710678;
@@ -15597,18 +15679,14 @@ static float v90_t3_train_4point(v34_rx_state_t *s,
             {
                 complexf_t x = v90_t3_raw_get(s, c - pre + tap);
 
-                fr[2*tap] = x.re;
-                fr[2*tap + 1] = -x.im;
-                fi[2*tap] = x.im;
-                fi[2*tap + 1] = x.re;
+                xr[tap] = x.re;
+                xi[tap] = x.im;
+                rhs[2*tap] += xr[tap]*dr + xi[tap]*di;
+                rhs[2*tap + 1] += xr[tap]*di - xi[tap]*dr;
             }
-            for (int row = 0;  row < N;  row++)
-            {
-                rhs[row] += fr[row]*dr + fi[row]*di;
-                for (int column = 0;  column < N;  column++)
-                    matrix[row*N + column] += fr[row]*fr[column] + fi[row]*fi[column];
-            }
+            v90_t3_normal_add(rr, ri, xr, xi, N/2);
         }
+        v90_t3_normal_expand(matrix, rr, ri, N/2);
         for (int row = 0;  row < N;  row++)
             trace += matrix[row*N + row];
         for (int row = 0;  row < N;  row++)
@@ -16161,6 +16239,7 @@ static int64_t v90_t3_blind_acquire(v34_rx_state_t *s,
     /*endif*/
     /* The constellation's own mean power -- measured over the mapper's
        output when the template was built -- not B1's 128 symbols. */
+    v90_t3_cma_bg_finish(s);
     if (s->v90_t3_cma_n > 0  &&  s->v90_t3_cma_p2 > 0.0)
     {
         target_power = s->v90_t3_cma_p2/s->v90_t3_cma_n;
@@ -16220,6 +16299,8 @@ static bool b1_template_skip_cma;
 static bool v90_t3_cma_begin(v34_rx_state_t *rx, int scrambler_tap, int trellis);
 static bool v90_t3_cma_continue(v34_rx_state_t *rx, int limit);
 static void v90_t3_cma_abandon(v34_rx_state_t *rx);
+static void v90_t3_cma_bg_continue(v34_rx_state_t *rx, int symbols);
+static void v90_t3_cma_bg_abandon(v34_rx_state_t *rx);
 
 enum { V90_T3_SEARCH_FORWARD = 4800 };
 
@@ -16239,13 +16320,15 @@ static int v90_t3_blind_validates(v34_rx_state_t *s)
 {
     double dist = 0.0;
     double power = 0.0;
-    double target = (s->v90_t3_cma_n > 0)  ?  s->v90_t3_cma_p2/s->v90_t3_cma_n  :  0.0;
+    double target;
     int counted = 0;
     int64_t after;
 
     if (s->v90_t3_srch_blind_first < 0)
         return 0;
     /*endif*/
+    v90_t3_cma_bg_finish(s);
+    target = (s->v90_t3_cma_n > 0)  ?  s->v90_t3_cma_p2/s->v90_t3_cma_n  :  0.0;
     after = s->v90_t3_srch_blind_first + 3*(int64_t) s->v90_t3_b1_symbols;
     for (int k = 0;  k < V34_V90_T3_VALIDATE_SYMBOLS;  k++)
     {
@@ -17115,6 +17198,7 @@ search:
                 s->v90_t3_acq_best_expanded = best_expanded;
                 memcpy(s->v90_t3_acq_best_b1, s->v90_t3_b1, sizeof(s->v90_t3_b1));
                 s->v90_t3_acq_best_b1_symbols = s->v90_t3_b1_symbols;
+                v90_t3_cma_bg_finish(s);
                 s->v90_t3_acq_best_cma_p2 = s->v90_t3_cma_p2;
                 s->v90_t3_acq_best_cma_p4 = s->v90_t3_cma_p4;
                 s->v90_t3_acq_best_cma_n = s->v90_t3_cma_n;
@@ -17139,6 +17223,7 @@ search:
                    its mapper moments avoids rebuilding 32000 symbols here. */
                 memcpy(s->v90_t3_b1, s->v90_t3_acq_best_b1, sizeof(s->v90_t3_b1));
                 s->v90_t3_b1_symbols = s->v90_t3_acq_best_b1_symbols;
+                v90_t3_cma_bg_abandon(s);
                 s->v90_t3_cma_p2 = s->v90_t3_acq_best_cma_p2;
                 s->v90_t3_cma_p4 = s->v90_t3_acq_best_cma_p4;
                 s->v90_t3_cma_n = s->v90_t3_acq_best_cma_n;
@@ -17352,7 +17437,9 @@ commit:
     s->v90_t3_cma_n = 0;
     /* NOT r2: this reset runs inside the acquisition, AFTER the B1 template
        build that measures it from the constellation, so zeroing it here threw
-       the figure away and the blind loop never armed at all. */
+       the figure away and the blind loop never armed at all.  The same
+       holds for a measurement still running: it may only deliver r2. */
+    s->v90_t3_cma_bg_r2_only = true;
     s->v90_t3_cma_active = false;
     s->v90_t3_cma_run = 0;
     s->v90_t3_cma_episodes = 0;
@@ -17679,6 +17766,8 @@ static int v90_t3_primary_rx(v34_rx_state_t *s, const int16_t amp[], int len)
 {
     const int half = V34_V90_T3_RESAMPLE_TAPS/2;
     float hilbert_coeff[V34_V90_T3_HILBERT_TAPS];
+
+    v90_t3_cma_bg_continue(s, V34_V90_T3_CMA_BG_SYMBOLS_PER_SAMPLE*len);
 
     /* V.90 8.5.2: the existing analytic front end has a fixed Hilbert
        window. Evaluate its coefficients once per block, not once per input
@@ -21167,6 +21256,8 @@ static float v90_t3_4point_err_tracked(v34_rx_state_t *s,
     const int N1 = 2*V90_T3_FSE_N(s);
     const int N = 2*N1;
     double *matrix;     /* 56 kB at 21 taps: not for a media thread's stack */
+    double *rr;
+    double *ri;
     double rhs[NMAX];
     double solution[NMAX];
     double trace = 0.0;
@@ -21179,9 +21270,11 @@ static float v90_t3_4point_err_tracked(v34_rx_state_t *s,
     if (total < 4*V90_T3_FSE_N(s))
         return 1.0e9f;
     /*endif*/
-    if ((matrix = (double *) calloc(N*N, sizeof(double))) == NULL)
+    if ((matrix = (double *) calloc(N*N + 2*N1*N1, sizeof(double))) == NULL)
         return 1.0e9f;
     /*endif*/
+    rr = matrix + N*N;
+    ri = rr + N1*N1;
     memset(rhs, 0, sizeof(rhs));
     for (int pass = 0;  pass < 2;  pass++)
     {
@@ -21211,14 +21304,19 @@ static float v90_t3_4point_err_tracked(v34_rx_state_t *s,
             /*endfor*/
             if (pass == 0)
             {
-                for (int row = 0;  row < N;  row++)
+                double xr[NMAX/2];
+                double xi[NMAX/2];
+
+                for (int n = 0;  n < N1;  n++)
                 {
-                    rhs[row] += fr[row]*dr + fi[row]*di;
-                    for (int column = row;  column < N;  column++)
-                        matrix[row*N + column] += fr[row]*fr[column] + fi[row]*fi[column];
-                    /*endfor*/
+                    xr[n] = fr[2*n];
+                    xi[n] = fi[2*n];
                 }
                 /*endfor*/
+                for (int row = 0;  row < N;  row++)
+                    rhs[row] += fr[row]*dr + fi[row]*di;
+                /*endfor*/
+                v90_t3_normal_add(rr, ri, xr, xi, N1);
             }
             else
             {
@@ -21239,13 +21337,9 @@ static float v90_t3_4point_err_tracked(v34_rx_state_t *s,
         /*endfor*/
         if (pass == 0)
         {
+            v90_t3_normal_expand(matrix, rr, ri, N1);
             for (int row = 0;  row < N;  row++)
-            {
-                for (int column = 0;  column < row;  column++)
-                    matrix[row*N + column] = matrix[column*N + row];
-                /*endfor*/
                 trace += matrix[row*N + row];
-            }
             /*endfor*/
             for (int row = 0;  row < N;  row++)
                 matrix[row*N + row] += trace*1e-7;
@@ -21786,19 +21880,82 @@ static bool v34_build_expected_b1_tap_trellis(v34_rx_state_t *rx,
        echo's round trip; 2 of 12 calls). */
     if (!b1_template_skip_cma  &&  !v34_rx_t2_data_path(rx))
     {
-        double p2_sum = 0.0;
-        double p4_sum = 0.0;
-        int n_sym = 0;
-
-        b1_cma_template_sums(rx, &p2_sum, &p4_sum, &n_sym);
-        (void) b1_cma_mapper_sums(tx, &p2_sum, &p4_sum, &n_sym,
-                                  V34_V90_T3_CMA_MEASURE_SYMBOLS);
-        b1_cma_store(rx, p2_sum, p4_sum, n_sym);
+        /* Not here: this runs under the engine's lock when CP is accepted
+           and in the media callback when B1 is found, 31 and 57 ms on a
+           1.1 GHz Celeron against a 40 ms transmit lead.  The receiver
+           carries it on a slice per block, and whatever reads the result
+           first finishes it: same frames, same order, same sums. */
+        v90_t3_cma_bg_abandon(rx);
+        b1_cma_template_sums(rx, &rx->v90_t3_cma_bg_p2,
+                             &rx->v90_t3_cma_bg_p4, &rx->v90_t3_cma_bg_n);
+        rx->v90_t3_cma_bg_tx = tx;
+        return rx->v90_t3_b1_symbols > 0;
     }
     /*endif*/
     v34_free(tx);
     return rx->v90_t3_b1_symbols > 0;
 }
+
+/* Carry on the measurement of the last template built, by up to symbols
+   symbols, and store it when it is complete. */
+static void v90_t3_cma_bg_continue(v34_rx_state_t *rx, int symbols)
+{
+    v34_state_t *tx = (v34_state_t *) rx->v90_t3_cma_bg_tx;
+    int limit;
+
+    if (tx == NULL)
+        return;
+    /*endif*/
+    limit = V34_V90_T3_CMA_MEASURE_SYMBOLS;
+    if (symbols < limit - rx->v90_t3_cma_bg_n)
+        limit = rx->v90_t3_cma_bg_n + symbols;
+    /*endif*/
+    if (b1_cma_mapper_sums(tx, &rx->v90_t3_cma_bg_p2, &rx->v90_t3_cma_bg_p4,
+                           &rx->v90_t3_cma_bg_n, limit)
+        &&
+        rx->v90_t3_cma_bg_n < V34_V90_T3_CMA_MEASURE_SYMBOLS)
+    {
+        return;
+    }
+    /*endif*/
+    if (rx->v90_t3_cma_bg_r2_only)
+    {
+        /* The acquisition has cleared the sums since; see v90_t3_cma_n. */
+        if (rx->v90_t3_cma_bg_p2 > 0.0)
+            rx->v90_t3_cma_r2 = (float) (rx->v90_t3_cma_bg_p4/rx->v90_t3_cma_bg_p2);
+        /*endif*/
+    }
+    else
+    {
+        b1_cma_store(rx, rx->v90_t3_cma_bg_p2, rx->v90_t3_cma_bg_p4, rx->v90_t3_cma_bg_n);
+    }
+    /*endif*/
+    v90_t3_cma_bg_abandon(rx);
+}
+/*- End of function --------------------------------------------------------*/
+
+/* Before anything reads v90_t3_cma_*. */
+static void v90_t3_cma_bg_finish(v34_rx_state_t *rx)
+{
+    v90_t3_cma_bg_continue(rx, V34_V90_T3_CMA_MEASURE_SYMBOLS);
+}
+/*- End of function --------------------------------------------------------*/
+
+/* Drop it: a newer measurement or a restored one replaces its result. */
+static void v90_t3_cma_bg_abandon(v34_rx_state_t *rx)
+{
+    if (rx->v90_t3_cma_bg_tx)
+    {
+        v34_free((v34_state_t *) rx->v90_t3_cma_bg_tx);
+        rx->v90_t3_cma_bg_tx = NULL;
+    }
+    /*endif*/
+    rx->v90_t3_cma_bg_p2 = 0.0;
+    rx->v90_t3_cma_bg_p4 = 0.0;
+    rx->v90_t3_cma_bg_n = 0;
+    rx->v90_t3_cma_bg_r2_only = false;
+}
+/*- End of function --------------------------------------------------------*/
 
 /* Build the template for (tap, trellis) and start measuring its
    constellation power, which v90_t3_cma_continue() carries on. */
@@ -21834,6 +21991,7 @@ static bool v90_t3_cma_continue(v34_rx_state_t *rx, int limit)
         return false;
     }
     /*endif*/
+    v90_t3_cma_bg_abandon(rx);
     b1_cma_store(rx, rx->v90_t3_cma_run_p2, rx->v90_t3_cma_run_p4, rx->v90_t3_cma_run_n);
     v34_free(tx);
     rx->v90_t3_cma_tx = NULL;

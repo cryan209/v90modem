@@ -233,6 +233,32 @@ produced identical **61,760 RX PCM bytes, 62,080 TX PCM bytes, 80,000 RX and
 tap points, not hardware interop or a CPU/latency speedup. Inputs were generated
 privately for validation; no retained recording is required by the test.
 
+## Phase 4 CPU and media stalls (2026-12-25)
+
+The slow callbacks and most of the CPU of a V.90 server call were redundant
+arithmetic in three places, not unoptimised SpanDSP. Building all of SpanDSP
+at `-O2 -fno-fast-math` gave no overall speedup and changed the output of 3 of the
+7 fixtures that were compared, so it stays as it is.
+
+| Where | Was | Now |
+|---|---|---|
+| `v90_cp_live_decode_repeated()` (CP worker) | voted on all 18 sync bits of every hypothesis | stops at the first wrong bit |
+| `v90_cp_live_slice_trial()` (CP worker) | `atan2f` per symbol per hypothesis | once per symbol |
+| B1 template constellation power (`v90_t3_cma_bg_*`) | 32000 mapper symbols in one callback | 25 symbols per received sample, finished by its first reader |
+| pre-MP 4-point SNR (`v90_t3_train_4point()`, `v90_t3_4point_err_tracked()`) | full normal matrix; ring lookup and step size per tap per pass | a quarter of the matrix (symmetry); both computed once |
+
+Output is unchanged: TX codewords, received bits and training PCM are identical
+on 674 recordings on the Mac (strict floating point) and on 40 on CT 117 (gcc,
+`-ffast-math`). Replay CPU fell 59% and 49%.
+
+The SNR measurement is still the longest single media callback: 17-18 ms before,
+10 ms now on CT 117, and 38-53 ms on tinyprox (1.1 GHz, 57-99 ms before),
+because its five windows run in one callback. Spreading them would move the
+moment MP learns the rate, so it needs its own test.
+
+`--sync` replays run the Ja scan inline, so their `max_us` is that scan and not a
+live stall. Use `ME_SLOW_CALLBACK_US` with `VPCM_ME_VERBOSE=1` on a real call.
+
 ## Next optimisation targets
 
 1. **Finish diagnostic I/O isolation.** Migrate the remaining synchronous
