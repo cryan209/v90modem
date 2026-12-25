@@ -166,7 +166,8 @@ deadline, payload, modulation rates and T401 settings were unchanged.
   valid address (1 in 2^16 x 1/128 of noise "frames").
 * **Orderly DISC on ATH** (`data_transfer_plan.md`): the bearer just goes;
   the peer learns from carrier loss.
-* **SREJ** is not negotiated (optional, 8.5.1 b/c).
+* **Single-SREJ** is now available as an experimental opt-in (see below).
+  Multi-SREJ and default enablement remain unqualified.
 * Live qualification: everything above is offline; the slmodemd and RasFinder
   rigs are where (1)-(2) should show as fewer lost lines.
 
@@ -528,3 +529,55 @@ HSF, PCTel, Agere, Broadcom, Intel, SM56). None of those ten peers
 issued a live XID; the live-XID reproduction/validation is via the
 independent HDLC/data-stack test peers, not a physical hardware
 qualification. No live Asterisk service or ATA settings changed.
+
+
+## Single-selective reject (25 December 2026)
+
+The legacy LAPM core discarded every out-of-sequence I-frame and left both
+SREJ handlers as TODO. Set `ME_V42_SREJ=1` on a modem to offer the single-frame
+procedure (V.42 8.2.4.8.1, 8.4.5.1, 8.5.1, clause 10 and Table 11a bit 3).
+The peer must also agree during XID; otherwise ordinary REJ remains in use.
+No multi-SREJ, extended FCS, or TEST capability is advertised.
+
+* SREJ P/F=0 requests one previously sent N(S), not a cumulative ACK.
+  The sender selectively reuses the retained, already compressed I-frame,
+  with a current N(R), without rewinding V(S) or consuming the DTE again.
+  A selective response clears peer RNR without acknowledging earlier I-frames;
+  an outstanding enquiry still blocks I-frame retransmission until its final reply.
+* The receiver retains at most one negotiated window of correctly received
+  out-of-sequence frames, requests each missing sequence once and releases
+  only contiguous payload to the compressor/decoder. In the absence of a
+  subsequent I-frame, T401 recovers a final lost I-frame or a lost SREJ.
+* RNR clearance conservatively discards held-but-unacknowledged frames and
+  uses REJ from V(R) (8.4.7). SABME/restart clears selective requests and
+  resequencing state. Live XID can retain the current recovery procedure;
+  this experimental implementation rejects attempts to switch it mid-call.
+* Invalid standalone SREJ (unnegotiated, P/F=1, or unsent sequence) follows
+  the frame-rejection termination path (8.4.5.1/8.5.5).
+
+In the complete-HDLC proxy (both directions 4,096 bytes at 33,600 bit/s,
+N401=16, k=15), deleting I-frame N(S)=127 produced 271 forward I-frame
+transmissions with normal REJ, versus 257 with agreed single-SREJ. That is
+15 vs 1 retransmission, and 1.652 vs 1.622 simulated seconds, including
+the identical proxy delay. Both payloads were exact. Three successive
+losses across 127 -> 0 resulted in exactly three retransmissions at k=7,
+11 and 15. Simultaneous losses in each direction yielded one retransmission
+in each direction; lost SREJ, k=1, and RNR recovery also delivered both
+payloads exactly. Offers from just one endpoint did not enable SREJ.
+
+195 link checks passed, including the new fault and invalid-control cases.
+209 data-stack checks and 111 three-seed impairment/backpressure checks
+passed with the opt-in enabled (plain LAPM, V.42bis and V.44). Whole-engine
+V.90 on both G.711 laws negotiated s-SREJ explicitly at 56,000/31,200 and
+transferred 32 KiB of random binary each way. Ten independent D-Modem vendor
+DSP tests with our option enabled passed 7,340/7,780 bytes exactly
+(SmartLink, ESS, HSF, PCTel, Agere, Broadcom, Intel, SM56; V.90 and V.92
+where applicable). The instrumented second matrix showed agreed s-SREJ
+on ESS V.90/V.92, Agere V.90, Broadcom V.90 and Intel V.90; HSF, PCTel,
+SmartLink and SM56 transferred normally without agreeing the option.
+These are independent DSP implementations in simulation, not physical
+modems. The clean calls do not by themselves qualify selective recovery.
+
+Default stays unchanged until independent peers that actually agree SREJ
+are verified under impairment. The two-ended engine calls verify clean
+modulated data flow; the HDLC proxy and stress runs verify recovery.

@@ -107,6 +107,12 @@ typedef struct
     bool local_busy;
     bool far_busy;
     bool rejected;
+    /* V.42 single-SREJ: bounded receive resequencing, and outstanding
+       selective requests indexed by modulo-128 sequence number. */
+    bool srej_enabled;
+    uint8_t srej_rx_state[128]; /* 0 absent, 1 pending request, 2 requested, 3 held */
+    bool srej_tx_pending[128];
+    v42_frame_t srej_rx_buf[V42_INFO_FRAMES];
     uint8_t recent_rx;  /* Contiguously accepted frames, saturated at k */
     uint8_t reject_gap;  /* Last observed N(S) offset during REJ, zero if unknown */
     bool peer_ready_pending;
@@ -194,6 +200,7 @@ struct v42_state_s
     bool detect;
     bool confirm_peer_ready;
     bool duplicate_rr_compat;
+    bool srej_offer;
     v42_release_result_t release_result;
     unsigned release_ua_stage;  /* 1 queued, 2 transmitting */
     unsigned release_ua_tail_bits;

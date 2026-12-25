@@ -69,6 +69,7 @@ typedef struct
     int tx_window_size_k;
     int rx_window_size_k;
     int xid_optional_functions_octets;
+    bool single_srej;
     int compression_p0;
     /* V.42bis P0 is relative to the original compression negotiation,
        not to the initiator of any later link-layer XID. */
@@ -144,6 +145,9 @@ SPAN_DECLARE(int) v42_set_xid_optional_functions_octets(v42_state_t *s, int octe
     rather than initiating REJ. Off by default; V.42 8.5.1 requires REJ
     for any N(S) sequence error. Configure before v42_restart(). */
 SPAN_DECLARE(void) v42_set_duplicate_rr_compat(v42_state_t *s, bool enabled);
+
+/*! Experimental V.42 clause 10 single-SREJ offer. Before restart only. */
+SPAN_DECLARE(void) v42_set_single_srej(v42_state_t *s, bool enabled);
 
 /*! Set the LAP.M window sizes (k) and maximum information field lengths
     (N401, octets) this end offers in XID, per direction (V.250 +EWIND,

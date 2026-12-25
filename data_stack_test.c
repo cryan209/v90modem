@@ -387,6 +387,7 @@ static void test_live_xid_dictionary(int compression, int p0, bool reverse,
     if (ce.rx_len!=1024 || ae.rx_len!=1024
         || memcmp(ce.rx,ae.tx,1024) || memcmp(ae.rx,ce.tx,1024)
         || v42_get_negotiated_parameters(target->v42,&before)) goto done;
+    if (before.single_srej) xid[8] |= 4;
     wire = hdlc_rx_init(NULL,false,false,1,capture_live_xid,&captured);
     if (!wire) goto done;
     if (pending) {
@@ -418,7 +419,8 @@ static void test_live_xid_dictionary(int compression, int p0, bool reverse,
         ce.tx_len=ae.tx_len=2048;
     }
     if (v42_get_negotiated_parameters(target->v42,&after)) goto done;
-    bool same = before.compression_p0 == after.compression_p0
+    bool same = before.single_srej == after.single_srej
+         && before.compression_p0 == after.compression_p0
          && before.v42bis_initiator_local == after.v42bis_initiator_local
          && before.compression_p1 == after.compression_p1
          && before.compression_p2 == after.compression_p2

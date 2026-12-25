@@ -142,6 +142,8 @@ sh -c 'python3 tools/k56flex_hsf_pair.py --max-upstream-rate 28800 --seconds 40 
 ./x2_test
 ./v92_b1u_lock_test
 ./data_stack_test
+# Single-SREJ opt-in: run the same compression, XID and flow tests.
+env ME_V42_SREJ=1 ./data_stack_test
 ./v44_test
 ./v42bis_test
 ./mnp5_test
@@ -162,9 +164,13 @@ python3 tools/test_lapm_orderly_release.py --mode v22bis --case stalled
 # Opt-in duplicate-frame interoperability, V.42 8.5.1; real engine path on both laws.
 ./engine_pair_test --both-env ME_V42_DUPLICATE_RR=1 --expect V90 --both-log "V.42 LAPM connected" --call-env ME_V90_ROLE=analogue --both-at ATS2=255 --payload-random-bytes 32768 --seconds 90
 ./engine_pair_test --alaw --both-env ME_V42_DUPLICATE_RR=1 --expect V90 --both-log "V.42 LAPM connected" --call-env ME_V90_ROLE=analogue --both-at ATS2=255 --payload-random-bytes 32768 --seconds 90
+# Two real modem engines must negotiate s-SREJ, not merely transfer after falling back.
+./engine_pair_test --both-env ME_V42_SREJ=1 --expect V90 --both-log "XID agreed single-SREJ" --call-env ME_V90_ROLE=analogue --both-at ATS2=255 --payload-random-bytes 32768 --seconds 90
+./engine_pair_test --alaw --both-env ME_V42_SREJ=1 --expect V90 --both-log "XID agreed single-SREJ" --call-env ME_V90_ROLE=analogue --both-at ATS2=255 --payload-random-bytes 32768 --seconds 90
 ./v42_throughput_test
 # docs/v42_reliability.md: LAPM/V.42bis/V.44 across impaired lines and a slow DTE.
 ./v42_stress_test
+env ME_V42_SREJ=1 ./v42_stress_test
 # V.42 Annex A alternative procedure (MNP): an MNP-only answerer (+ES ans_fbk 6)
 # under a V.42 caller whose detection fails; an MNP-only caller (+ES orig_rqst 4)
 # heard by a V.42 answerer during detection; MNP credit 0 behind a stalled DTE.

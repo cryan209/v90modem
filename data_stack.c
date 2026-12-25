@@ -278,6 +278,8 @@ static void ds_v42_status(void *user_data, int status)
             ds_compression_error(s);
             return;
         }
+        if (p.single_srej)
+            fprintf(stderr, "[V42] XID agreed single-SREJ (V.42 clause 10)\n");
         if (p.v44_valid && p.v44.directions)
         {
             if (p.v44.directions & 1)
@@ -473,6 +475,9 @@ int ds_init_v42_ex(data_stack_t *s,
     {
         const char *compat = getenv("ME_V42_DUPLICATE_RR");
         v42_set_duplicate_rr_compat(s->v42, compat && strcmp(compat, "1") == 0);
+        /* V.42 clause 10: opt-in single-frame selective retransmission. */
+        const char *srej = getenv("ME_V42_SREJ");
+        v42_set_single_srej(s->v42, srej && strcmp(srej, "1") == 0);
     }
     if (v42_set_compression(s->v42, p0, p1, p2) != 0
         || v42_set_bit_rate(s->v42, line_bit_rate) != 0) {
@@ -515,6 +520,9 @@ int ds_init_v44(data_stack_t *s, bool calling_party, bool detect, int line_bit_r
     {
         const char *compat = getenv("ME_V42_DUPLICATE_RR");
         v42_set_duplicate_rr_compat(s->v42, compat && strcmp(compat, "1") == 0);
+        /* V.42 clause 10: opt-in single-frame selective retransmission. */
+        const char *srej = getenv("ME_V42_SREJ");
+        v42_set_single_srej(s->v42, srej && strcmp(srej, "1") == 0);
     }
     if (v42_set_v44(s->v42, parameters ? parameters : &defaults) != 0
         || v42_set_bit_rate(s->v42, line_bit_rate) != 0)

@@ -444,6 +444,7 @@ static int receive_xid(v42_state_t *ss, const uint8_t *frame, int len)
     bool v44_present = false;
     int peer_options_octets = 0;
     bool unrequested_options = false;
+    bool peer_srej = false;
     bool response = len > 0 && frame[0] == ss->lapm.cmd_addr;
     v42_v44_parameters_t peer_v44 = {0};
 
@@ -510,10 +511,11 @@ static int receive_xid(v42_state_t *ss, const uint8_t *frame, int len)
                         return -1;
                     peer_options_octets = param_len;
                     /* Table 11a numbers bits in transmission order. We
-                       request none of its optional procedures: s-SREJ (3),
-                       TEST (14), extended FCS (17), or m-SREJ (24).
+                       offer s-SREJ (3) only by explicit opt-in. TEST (14),
+                       extended FCS (17) and m-SREJ (24) remain unsupported.
                        Mandatory encoding bits are ignored per Note 1. */
-                    unrequested_options = (buf[0] & 0x04)
+                    peer_srej = (buf[0] & 0x04) != 0;
+                    unrequested_options = (peer_srej && !ss->srej_offer)
                                           || (buf[1] & 0x20)
                                           || (buf[2] & 0x81);
                     break;
@@ -651,7 +653,14 @@ static int receive_xid(v42_state_t *ss, const uint8_t *frame, int len)
         && (peer_directions & ~ss->config.v44.directions))
         return -1;
     if (s->state == LAPM_DATA)
+    {
+        /* Do not change recovery procedure while frames may be outstanding.
+           A peer cannot silently withdraw an agreed procedure mid-link. */
+        if (s->srej_enabled != (peer_srej && ss->srej_offer))
+            return -1;
         return update_live_xid(ss,&config,response);
+    }
+    ss->negotiated.single_srej = peer_srej && ss->srej_offer;
     ss->negotiated.v44_valid = v44_present && ss->config.v44_enabled;
     memset(&ss->negotiated.v44, 0, sizeof(ss->negotiated.v44));
     if (ss->negotiated.v44_valid)
@@ -728,7 +737,9 @@ static void transmit_xid(v42_state_t *ss, uint8_t addr)
        RasFinder 4.12 negotiated the private compression group correctly with
        three in live tests. The XP PCTel driver loops on four (86Box, PR #4). */
     *buf++ = s->xid_optional_functions_octets;
-    *buf++ = 0x8A;
+    *buf++ = 0x8A | ((s->state == LAPM_DATA ? s->srej_enabled
+                       : addr == s->rsp_addr ? ss->negotiated.single_srej
+                       : ss->srej_offer) ? 0x04 : 0);
     *buf++ = 0x89;
     *buf++ = 0x00;
     if (s->xid_optional_functions_octets == 4)
@@ -1170,6 +1181,7 @@ static int reject_info(lapm_state_t *s)
     n = (s->tx_high - s->va) & 0x7F;
     s->vs = s->va;
     s->info_get = s->info_acked;
+    memset(s->srej_tx_pending, 0, sizeof(s->srej_tx_pending));
     return n;
 }
 /*- End of function --------------------------------------------------------*/
@@ -1216,6 +1228,7 @@ static int ack_info(v42_state_t *ss, uint8_t nr)
         }
         if (++s->info_acked >= V42_INFO_FRAMES)
             s->info_acked = 0;
+        s->srej_tx_pending[s->va] = false;
         s->va = (s->va + 1) & 0x7F;
         n++;
     }
@@ -1288,6 +1301,77 @@ static void poll_peer_ready(v42_state_t *ss)
     s->retry_count = 1;
 }
 
+/* V.42 8.2.4.8.1: N(R) in s-SREJ is a requested sequence, NOT an ACK.
+   Do not move V(A), V(S), or the compression input cursor. */
+static void receive_single_srej(v42_state_t *ss, const uint8_t *frame)
+{
+    lapm_state_t *s = &ss->lapm;
+    unsigned ns = frame[2] >> 1;
+    if (!s->srej_enabled || (frame[2] & 1)
+        || ((ns - s->va) & 127) >= ((s->tx_high - s->va) & 127))
+    {
+        /* 8.4.5.1, 8.5.5: unnegotiated or invalid control. */
+        lapm_disconnect(ss);
+        return;
+    }
+    /* 8.4.6: an SREJ response also clears peer-receiver busy. An
+       outstanding poll still gates I-frame transmission in underflow. */
+    if (frame[0] == s->cmd_addr)
+        s->far_busy = false;
+    s->srej_tx_pending[ns] = true;
+}
+
+/* 8.5.1: retain correct out-of-order information fields, and report each
+   missing sequence once. No data reaches the (stateful) decompressor
+   until all earlier frames are available. Window <= 15, ring size 16. */
+static void receive_selective_info(v42_state_t *ss, const uint8_t *frame, int len)
+{
+    lapm_state_t *s = &ss->lapm;
+    unsigned ns = frame[1] >> 1;
+    unsigned gap = (ns - s->vr) & 127;
+    if (gap >= s->rx_window_size_k)
+    {
+        /* A retransmitted already-accepted frame cannot occupy a slot. */
+        tx_supervisory_frame(s, s->rsp_addr, LAPM_S_RR, frame[2] & 1);
+        return;
+    }
+    if (s->rejected && gap)
+    {
+        /* Busy clearance uses the mandatory REJ recovery (8.4.7). */
+        if (frame[2] & 1)
+            tx_supervisory_frame(s, s->rsp_addr, LAPM_S_RR, 1);
+        return;
+    }
+    if (s->srej_rx_state[ns] != 3)
+    {
+        v42_frame_t *f = &s->srej_rx_buf[ns % V42_INFO_FRAMES];
+        memcpy(f->buf, frame + 3, len - 3);
+        f->len = len - 3;
+        s->srej_rx_state[ns] = 3;
+    }
+    for (unsigned i = 0; i < gap; i++)
+    {
+        unsigned missing = (s->vr + i) & 127;
+        if (!s->srej_rx_state[missing])
+            s->srej_rx_state[missing] = 1;
+    }
+    while (!s->local_busy && s->srej_rx_state[s->vr] == 3)
+    {
+        v42_frame_t *f = &s->srej_rx_buf[s->vr % V42_INFO_FRAMES];
+        s->srej_rx_state[s->vr] = 0;
+        s->vr = (s->vr + 1) & 127;
+        s->rejected = false;
+        if (s->recent_rx < s->rx_window_size_k)
+            s->recent_rx++;
+        confirm_peer_ready(ss);
+        ss->stats.iframes_rx++;
+        ss->stats.octets_rx += f->len;
+        /* Advance V(R) before the callback: it may raise local busy. */
+        s->iframe_put(s->iframe_put_user_data, f->buf, f->len);
+    }
+    tx_information_rr_rnr_response(ss, frame, len);
+}
+
 static void receive_information_frame(v42_state_t *ss, const uint8_t *frame, int len)
 {
     lapm_state_t *s;
@@ -1305,10 +1389,15 @@ static void receive_information_frame(v42_state_t *ss, const uint8_t *frame, int
         /* 8.4.7: discarded after updating V(A); P=1 is answered RNR F=1.
            A frame in sequence that is discarded here is an N(S) gap the
            clearance has to report, or the peer only resends it on T401. */
-        if ((frame[1] >> 1) == s->vr)
+        if ((frame[1] >> 1) == s->vr || s->srej_enabled)
             s->busy_discarded = true;
         if ((frame[2] & 0x1))
             tx_supervisory_frame(s, s->rsp_addr, LAPM_S_RNR, 1);
+        return;
+    }
+    if (s->srej_enabled)
+    {
+        receive_selective_info(ss, frame, len);
         return;
     }
     /* NS sequence error */
@@ -1403,7 +1492,7 @@ static void rx_supervisory_cmd_frame(v42_state_t *ss, const uint8_t *frame, int 
         tx_information_rr_rnr_response(ss, frame, len);
         break;
     case LAPM_S_SREJ:
-        /* TODO: */
+        receive_single_srej(ss, frame);
         return;
     default:
         return;
@@ -1416,7 +1505,8 @@ static void rx_supervisory_rsp_frame(v42_state_t *ss, const uint8_t *frame, int 
     lapm_state_t *s;
 
     s = &ss->lapm;
-    if (s->retry_count == 0  &&  (frame[2] & 0x1))
+    if (s->retry_count == 0  &&  (frame[2] & 0x1)
+        && (frame[1] & 0x0C) != LAPM_S_SREJ)
         return;
     /* Ack I frames <= NR - 1 */
     switch (frame[1] & 0x0C)
@@ -1455,7 +1545,7 @@ static void rx_supervisory_rsp_frame(v42_state_t *ss, const uint8_t *frame, int 
         }
         break;
     case LAPM_S_SREJ:
-        /* TODO: */
+        receive_single_srej(ss, frame);
         return;
     default:
         return;
@@ -1798,6 +1888,49 @@ static void lapm_hdlc_underflow(void *user_data)
     }
     else
     {
+        if (s->srej_enabled && s->state == LAPM_DATA && !s->configuring)
+        {
+            if (!s->local_busy)
+            {
+                for (unsigned i = 0; i < s->rx_window_size_k; i++)
+                {
+                    unsigned ns = (s->vr + i) & 127;
+                    if (s->srej_rx_state[ns] == 1)
+                    {
+                        uint8_t request[3] = {s->rsp_addr, LAPM_FRAMETYPE_S | LAPM_S_SREJ, ns << 1};
+                        s->srej_rx_state[ns] = 2;
+                        st->bits_ctrl += 48;
+                        lapm_frame_log(ss, "tx", request, 3);
+                        hdlc_tx_frame(&s->hdlc_tx, request, 3);
+                        return;
+                    }
+                }
+            }
+            if (!s->far_busy && !s->retry_count && !s->peer_ready_pending)
+            {
+                unsigned outstanding = (s->tx_high - s->va) & 127;
+                for (unsigned i = 0; i < outstanding; i++)
+                {
+                    unsigned ns = (s->va + i) & 127;
+                    if (!s->srej_tx_pending[ns]) continue;
+                    s->srej_tx_pending[ns] = false;
+                    f = &s->info_buf[(s->info_acked + i) % V42_INFO_FRAMES];
+                    f->buf[0] = s->cmd_addr;
+                    f->buf[1] = ns << 1;
+                    f->buf[2] = s->vr << 1;
+                    st->sent_at[ns] = st->tx_bits;
+                    st->iframes_tx++;
+                    st->retransmit++;
+                    st->octets_tx += f->len - 3;
+                    st->bits_iframe += 8*(f->len + 3);
+                    if (!ss->bit_timer || ss->bit_timer_func != t401_expired)
+                        t401_start(ss);
+                    lapm_frame_log(ss, "tx", f->buf, f->len);
+                    hdlc_tx_frame(&s->hdlc_tx, f->buf, f->len);
+                    return;
+                }
+            }
+        }
         /* V.42 8.4.8/8.5.3: no new I-frames in the timer-recovery condition
            (retry_count > 0, a poll outstanding).  The F=1 response sets V(S)
            to its N(R), so an I-frame sent after the poll would be rewound
@@ -1985,6 +2118,9 @@ static void reset_lapm(v42_state_t *ss)
     s->va = 0;
     s->vr = 0;
     s->recent_rx = 0;
+    s->srej_enabled = ss->negotiated.valid && ss->negotiated.single_srej;
+    memset(s->srej_rx_state, 0, sizeof(s->srej_rx_state));
+    memset(s->srej_tx_pending, 0, sizeof(s->srej_tx_pending));
     /* Discard any info frames still queued for transmission */
     s->info_put = 0;
     s->info_acked = 0;
@@ -2537,6 +2673,12 @@ SPAN_DECLARE(bool) v42_set_local_busy_status(v42_state_t *s, bool busy)
            sequence error (here, a frame discarded while busy) has not been
            reported.  Without it the peer stayed in its peer-busy condition
            until it next polled, ~T401 per busy spell. */
+        if (l->srej_enabled)
+        {
+            for (unsigned i = 0; i < 128; i++)
+                if (l->srej_rx_state[i]) l->busy_discarded = true;
+            memset(l->srej_rx_state, 0, sizeof(l->srej_rx_state));
+        }
         if (l->busy_discarded  &&  !l->rejected)
             s->stats.rej_tx++;
         tx_supervisory_frame(l, l->rsp_addr, (l->busy_discarded  &&  !l->rejected)  ?  LAPM_S_REJ  :  LAPM_S_RR, 0);
@@ -2547,6 +2689,11 @@ SPAN_DECLARE(bool) v42_set_local_busy_status(v42_state_t *s, bool busy)
     return previous_busy;
 }
 /*- End of function --------------------------------------------------------*/
+
+SPAN_DECLARE(void) v42_set_single_srej(v42_state_t *s, bool enabled)
+{
+    if (s) s->srej_offer = enabled;
+}
 
 SPAN_DECLARE(bool) v42_get_far_busy_status(v42_state_t *s)
 {

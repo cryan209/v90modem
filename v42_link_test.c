@@ -891,6 +891,72 @@ done:
     return ok;
 }
 
+/* 8.2.4.8.1: reject SREJ with P/F=1 or an unsent N(S), even after
+   negotiating the single-frame procedure. Test both command and response. */
+static bool invalid_srej(int command, int scenario)
+{
+    endpoint_t ep = {0};
+    ack_wire_t w = {0};
+    v42_state_t *rx = v42_init(NULL,false,false,get_payload,put_payload,&ep);
+    hdlc_tx_state_t *peer = hdlc_tx_init(NULL,false,1,false,NULL,NULL);
+    hdlc_rx_state_t *wire = hdlc_rx_init(NULL,false,false,1,capture_ack_wire,&w);
+    v42_negotiated_parameters_t agreed;
+    bool ok = false;
+    if (!rx || !peer || !wire) goto done;
+    v42_set_status_callback(rx,status_changed,&ep);
+    v42_set_bit_rate(rx,9600);
+    v42_set_n400(rx,1);
+    v42_set_single_srej(rx,true);
+    v42_restart(rx);
+    hdlc_tx_flags(peer,16);
+    const uint8_t xid[] = {3,0xaf,0x82,0x80,0,19,3,3,0x8e,0x89,0,
+        5,2,4,0,6,2,4,0,7,1,15,8,1,15};
+    const uint8_t sabme[] = {3,0x7f};
+    if (hdlc_tx_frame(peer,xid,sizeof(xid))) goto done;
+    pump_ack_wire(rx,peer,wire,512);
+    if (v42_get_negotiated_parameters(rx,&agreed) || !agreed.single_srej) goto done;
+    if (hdlc_tx_frame(peer,sabme,sizeof(sabme))) goto done;
+    pump_ack_wire(rx,peer,wire,384);
+    if (!ep.connected) goto done;
+    if (scenario == 2) {
+        ep.tx_len=256;
+        pump_ack_wire(rx,peer,wire,2800);
+        if (w.info!=2 || w.last_ns!=1 || v42_tx_drained(rx)) goto done;
+        const uint8_t rnr[] = {1,5,0};
+        if (hdlc_tx_frame(peer,rnr,sizeof(rnr))) goto done;
+        pump_ack_wire(rx,peer,wire,160);
+        if (!v42_get_far_busy_status(rx)) goto done;
+        const uint8_t request[] = {1,13,2}; /* request NS=1, NOT ACK NS=0 */
+        if (hdlc_tx_frame(peer,request,sizeof(request))) goto done;
+        pump_ack_wire(rx,peer,wire,1400);
+        if (w.info!=3 || w.last_ns!=1 || v42_get_far_busy_status(rx)
+            || v42_tx_drained(rx)) goto done;
+        /* A subsequent SREJ for the *earlier* NS=0 must still be honored. */
+        const uint8_t earlier[] = {1,13,0};
+        if (hdlc_tx_frame(peer,earlier,sizeof(earlier))) goto done;
+        pump_ack_wire(rx,peer,wire,1400);
+        if (w.info!=4 || w.last_ns!=0 || w.disc || v42_tx_drained(rx)) goto done;
+        const uint8_t rr[] = {1,1,4};
+        if (hdlc_tx_frame(peer,rr,sizeof(rr))) goto done;
+        pump_ack_wire(rx,peer,wire,200);
+        ok = v42_tx_drained(rx) && !w.disc;
+        goto done;
+    }
+    ep.tx_len=128;
+    pump_ack_wire(rx,peer,wire,1400);
+    if (w.info!=1 || w.last_ns!=0) goto done;
+    const uint8_t bad[] = {command ? 3 : 1,13,scenario ? 1 : 2};
+    if (hdlc_tx_frame(peer,bad,sizeof(bad))) goto done;
+    pump_ack_wire(rx,peer,wire,9600*4);
+    ok = ep.disconnected && w.disc==2 && w.info==1
+         && v42_get_release_result(rx)==V42_RELEASE_TIMEOUT;
+done:
+    if (wire) hdlc_rx_free(wire);
+    if (peer) hdlc_tx_free(peer);
+    if (rx) v42_free(rx);
+    return ok;
+}
+
 /* The peer has received 8 full frames. A REJ for N(R)=1 can cross a
    cumulative ACK for N(R)=8 (originally sent). N(R)=9 is not valid,
    even if the DTE now has a ninth frame waiting in its queue. */
@@ -1142,6 +1208,7 @@ typedef struct {
     int head, tail;
     int iframes, rej, rr, injected, target, action;
     unsigned duplicate_mask;
+    int srej, srej_bad_pf, seen_ns[128], dropped_srej;
     bool bad;
 } frame_proxy_t;
 
@@ -1164,7 +1231,18 @@ static void proxy_rx(void *user, const uint8_t *msg, int len, int ok)
     if (!ok) { p->bad = true; return; }
     bool info = len >= 3 && !(msg[1] & 1);
     bool rr = len == 3 && msg[1] == 1;
-    if (info) p->iframes++;
+    if (info) { p->iframes++; p->seen_ns[msg[1] >> 1]++; }
+    if (len == 3 && msg[1] == 13) {
+        p->srej++;
+        if (msg[2] & 1) p->srej_bad_pf++;
+        if (p->action == 8 && !p->dropped_srej++) return;
+    }
+    if (info && p->action == 7) {
+        unsigned offset = ((msg[1] >> 1) - p->target) & 127;
+        if (offset < 3 && !(p->duplicate_mask & (1U << offset))) {
+            p->duplicate_mask |= 1U << offset; p->injected++; return;
+        }
+    }
     if (rr) p->rr++;
     if (len == 3 && msg[1] == 9) p->rej++;
     /* Duplicate a short run across 127 -> 0, once per sequence. */
@@ -1246,6 +1324,80 @@ static bool frame_proxy_case(int scenario, int window, bool compat, int n401, in
     printf("      proxy case=%d k=%d compat=%d I=%d/%d REJ=%d/%d RR=%d/%d faults=%d elapsed=%.3fs bytes=%d/%d proxy_error=%d\n",
            scenario,window,compat,ca.iframes,ac.iframes,ca.rej,ac.rej,ca.rr,ac.rr,
            ca.injected+ac.injected,tick/33600.0,a.rx_len,c.rx_len,ca.bad||ac.bad);
+done:
+    if (caller) v42_free(caller);
+    if (answerer) v42_free(answerer);
+    if (ca.tx) hdlc_tx_free(ca.tx);
+    if (ac.tx) hdlc_tx_free(ac.tx);
+    if (ca.rx) hdlc_rx_free(ca.rx);
+    if (ac.rx) hdlc_rx_free(ac.rx);
+    return ok;
+}
+
+/* Compare negotiated s-SREJ and mandatory REJ through an independent
+   complete-HDLC proxy. Lost frames (even across the sequence wrap) must
+   never reach the application twice, and s-SREJ must not ACK anything. */
+static bool srej_proxy_case(int window, int target, int loss, int offers, bool busy, bool lost_request)
+{
+    endpoint_t c, a;
+    frame_proxy_t ca = {.target=target, .action=loss == 3 ? 7 : 2};
+    frame_proxy_t ac = {.target=target, .action=lost_request ? 8 : loss == 4 ? 2 : 0};
+    v42_state_t *caller = NULL, *answerer = NULL;
+    v42_negotiated_parameters_t cp, ap;
+    bool ok = false, busy_started = false, busy_cleared = false;
+    int tick = 0, busy_at = 0;
+    init_payload(&c, PAYLOAD_MAX, 0xC011CA11U);
+    init_payload(&a, PAYLOAD_MAX, 0xA45E42E2U);
+    caller = v42_init(NULL, true, false, get_payload, put_payload, &c);
+    answerer = v42_init(NULL, false, false, get_payload, put_payload, &a);
+    ca.tx = hdlc_tx_init(NULL,false,1,false,NULL,NULL);
+    ac.tx = hdlc_tx_init(NULL,false,1,false,NULL,NULL);
+    ca.rx = hdlc_rx_init(NULL,false,false,1,proxy_rx,&ca);
+    ac.rx = hdlc_rx_init(NULL,false,false,1,proxy_rx,&ac);
+    if (!caller || !answerer || !ca.tx || !ac.tx || !ca.rx || !ac.rx)
+        goto done;
+    v42_set_status_callback(caller,status_changed,&c);
+    v42_set_status_callback(answerer,status_changed,&a);
+    v42_set_bit_rate(caller,33600);
+    v42_set_bit_rate(answerer,33600);
+    if (v42_set_link_parameters(caller,window,window,16,16)
+        || v42_set_link_parameters(answerer,window,window,16,16))
+        goto done;
+    v42_set_single_srej(caller,offers & 1);
+    v42_set_single_srej(answerer,offers & 2);
+    v42_restart(caller);
+    v42_restart(answerer);
+    for (tick=0; tick<33600*20; tick++) {
+        v42_rx_bit(answerer,proxy_bit(&ca,v42_tx_bit(caller)));
+        v42_rx_bit(caller,proxy_bit(&ac,v42_tx_bit(answerer)));
+        if (busy && !busy_started && ac.srej) {
+            v42_set_local_busy_status(answerer,true);
+            busy_started = true; busy_at = tick;
+        }
+        if (busy_started && !busy_cleared && tick-busy_at > 3360) {
+            v42_set_local_busy_status(answerer,false);
+            busy_cleared = true;
+        }
+        if (c.disconnected || a.disconnected || c.link_error || a.link_error || ca.bad || ac.bad)
+            break;
+        if (a.rx_len == c.tx_len && c.rx_len == a.tx_len) {
+            bool agreed = offers == 3;
+            ok = !v42_get_negotiated_parameters(caller,&cp)
+                && !v42_get_negotiated_parameters(answerer,&ap)
+                && cp.single_srej == agreed && ap.single_srej == agreed
+                && ca.injected == (loss == 4 ? 1 : loss)
+                && ac.injected == (loss == 4) && !memcmp(c.tx,a.rx,PAYLOAD_MAX)
+                && !memcmp(a.tx,c.rx,PAYLOAD_MAX) && !ac.srej_bad_pf && !ca.srej_bad_pf
+                && (agreed && window > 1 ? ac.srej > 0 : ac.srej == 0)
+                && (loss != 4 || (ca.srej == 1 && ac.iframes == PAYLOAD_MAX/16 + 1))
+                && (!agreed || busy || lost_request ||
+                     (ac.rej == 0 && ca.iframes == PAYLOAD_MAX/16 + (loss == 4 ? 1 : loss)))
+                && (!busy || busy_cleared);
+            break;
+        }
+    }
+    printf("      srej offers=%d k=%d target=%d loss=%d busy=%d lost_srej=%d I=%d/%d SREJ=%d REJ=%d bytes=%d/%d elapsed=%.3fs\n",
+           offers,window,target,loss,busy,lost_request,ca.iframes,ac.iframes,ac.srej,ac.rej,a.rx_len,c.rx_len,tick/33600.0);
 done:
     if (caller) v42_free(caller);
     if (answerer) v42_free(answerer);
@@ -1668,13 +1820,27 @@ int main(void)
                 snprintf(label,sizeof(label),"bidirectional frame faults scenario=%d n401=%d k=%d",scenario,n401,k);
                 CHECK(frame_proxy_case(scenario,k,false,n401,8),label);
             }
+    for (int offers=0; offers<=3; offers++)
+        CHECK(srej_proxy_case(15,127,1,offers,false,false), "s-SREJ requires mutual XID agreement");
+    CHECK(srej_proxy_case(1,127,1,3,false,false), "s-SREJ window=1 lost frame uses timer recovery");
+    for (int k=7; k<=15; k+=4) {
+        CHECK(srej_proxy_case(k,127,4,3,false,false), "s-SREJ simultaneous losses in both directions");
+        for (int ns=125; ns<=127; ns++)
+            CHECK(srej_proxy_case(k,ns,3,3,false,false), "s-SREJ three losses across wrap, only missing frames repeated");
+        CHECK(srej_proxy_case(k,126,1,3,true,false), "s-SREJ busy clearance preserves payload");
+        CHECK(srej_proxy_case(k,126,1,3,false,true), "lost s-SREJ recovered by T401");
+    }
     CHECK(ack_overtakes_rewind(false), "late cumulative ACK advances rewind cursor, then newly queued I-frame");
     CHECK(ack_overtakes_rewind(true), "future ACK during rewind still sends DISC without consuming unsent data");
     for (int cmd=0; cmd<=1; cmd++)
-        for (int control=1; control<=9; control+=4) {
+        for (int control=1; control<=13; control+=4) {
             snprintf(label,sizeof(label),"invalid N(R) cmd=%d ctrl=%d retains DISC retry",cmd,control);
             CHECK(invalid_supervisory_release(cmd,control),label);
         }
+    for (int cmd=0; cmd<=1; cmd++)
+        for (int pf=0; pf<=1; pf++)
+            CHECK(invalid_srej(cmd,pf), "negotiated s-SREJ rejects P/F=1 or unsent sequence");
+    CHECK(invalid_srej(0,2), "s-SREJ response clears RNR without acknowledging earlier outstanding frames");
     CHECK(live_xid_limits(false), "live XID safely changes TX N401/k after drain, retaining RX allowance");
     CHECK(live_xid_limits(true), "live XID protects outstanding frames, then applies smaller TX limits");
     CHECK(busy_piggyback_ack(), "busy peer's I-frame acknowledgement preserves T401 enquiry");
