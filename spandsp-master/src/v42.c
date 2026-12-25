@@ -2501,6 +2501,32 @@ SPAN_DECLARE(void) v42_suspend(v42_state_t *s)
 }
 /*- End of function --------------------------------------------------------*/
 
+/* I-frames are outstanding and an interruption of the line may have cut them,
+   or their acknowledgements, off.  Checkpoint now, exactly as T401 expiry does
+   (V.42 8.4.8), rather than wait for it.  A poll already outstanding is left
+   to its own timer. */
+static void checkpoint_outstanding(v42_state_t *s)
+{
+    lapm_state_t *l;
+
+    l = &s->lapm;
+    if (l->state == LAPM_DATA  &&  !l->configuring  &&  l->retry_count == 0  &&  l->tx_high != l->va)
+    {
+        tx_supervisory_frame(l, l->cmd_addr, (l->local_busy)  ?  LAPM_S_RNR  :  LAPM_S_RR, 1);
+        s->bit_timer = t401_bits(s);
+        s->bit_timer_func = t401_expired;
+        l->retry_count = 1;
+    }
+}
+/*- End of function --------------------------------------------------------*/
+
+SPAN_DECLARE(void) v42_line_restored(v42_state_t *s)
+{
+    if (s != NULL  &&  !s->suspended)
+        checkpoint_outstanding(s);
+}
+/*- End of function --------------------------------------------------------*/
+
 SPAN_DECLARE(void) v42_resume(v42_state_t *s, int bit_rate)
 {
     lapm_state_t *l;
@@ -2524,15 +2550,7 @@ SPAN_DECLARE(void) v42_resume(v42_state_t *s, int bit_rate)
         if (s->bit_timer < 1)
             s->bit_timer = 1;
     }
-    if (l->state == LAPM_DATA  &&  !l->configuring  &&  l->retry_count == 0  &&  l->tx_high != l->va)
-    {
-        /* An I-frame, or its acknowledgement, may have been the frame cut
-           off.  Checkpoint now, exactly as T403 expiry does (V.42 8.4.8). */
-        tx_supervisory_frame(l, l->cmd_addr, (l->local_busy)  ?  LAPM_S_RNR  :  LAPM_S_RR, 1);
-        s->bit_timer = t401_bits(s);
-        s->bit_timer_func = t401_expired;
-        l->retry_count = 1;
-    }
+    checkpoint_outstanding(s);
     span_log(&s->logging, SPAN_LOG_FLOW, "Resumed (V.92 9.10.3) at %d bit/s\n", s->tx_bit_rate);
 }
 /*- End of function --------------------------------------------------------*/

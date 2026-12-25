@@ -11263,8 +11263,16 @@ static void me_v92_rn_poll_locked(void)
    it only acts on a change. */
 static void me_v90_track_reneg_rates_locked(void)
 {
+    /* Renegotiations already reported to the data stack.  The count falls to
+     * 0 with a new v90_state_t, and this follows it down. */
+    static int restored = 0;
+    int count = v90_rate_renegotiation_count(g_v90);
     int downstream = (v90_data_bits_per_frame(g_v90)*8000)/6;
     int upstream = g_v34 ? v34_get_current_bit_rate(g_v34) : 0;
+
+    if (count > restored)
+        ds_line_restored(&g_data_stack, downstream);
+    restored = count;
 
     if (downstream > 0 && downstream != g_report_tx_rate) {
         ME_LOG("[ME] V.90 9.6 rate renegotiation %d: downstream %d -> %d bps\n",
@@ -11295,7 +11303,7 @@ static void me_v92_rn_rx_done_locked(void)
     if (downstream > 0) {
         g_report_tx_rate = downstream;
         g_data_connect_rate = downstream;
-        ds_set_line_bit_rate(&g_data_stack, downstream);
+        ds_line_restored(&g_data_stack, downstream);
     }
     g_report_rx_rate = upstream;
     g_v92_rn_resid_n = 0;

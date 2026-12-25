@@ -1007,6 +1007,43 @@ Results:
 
 One ESS call still lost a ping across three back-to-back renegotiations.
 
+**ESS rate changes, measured over 75 s calls (2026-12-25).** All against the
+emulated `half_ess` caller on G.711 u-law, V.90, live build 7bdf58c2. The ESS
+follows a fixed routine: 4.9 s after each renegotiation it steps the downstream
+up one rate, and after 52000 or 53333 it drops to 46666 and climbs again.
+
+- With the harness's normal codec noise (`ESS_NOISE=5`), two calls made the same
+  13 renegotiations at the same times: 52000, 50666, 52000, 46666, 48000, 49333,
+  50666, 52000, 46666 ... No underruns or dropped packets in the caller's bridge.
+- More noise does not make it worse: 7 changes at noise 0, 7 at 10, 1 at 15 (one
+  call each). Some normal-noise calls also settle (one had about 3 changes).
+- A Jd ceiling (Table 13 rate mask, `ME_V90_MAX_DOWNSTREAM_RATE=49333`) stopped
+  it: 0 renegotiations in 79, 91 and 92 s of data. At 50666: one call with 0,
+  one with 2, and one that lost the carrier 7 s into data (not explained).
+- Bulk transfer to the caller, ~75 s of incompressible data as base64: 551 and
+  552 KB with the 49333 ceiling; 256, 241 and 242 KB without, 475 KB on the call
+  that settled.
+
+Each change costs far more than its 1.4 s from S to E, for two reasons of ours:
+
+1. The I-frames in flight and the acknowledgements coming back are lost, the
+   window (k=15) fills, and with no new frame there is no N(S) gap to draw a
+   REJ. LAPM sat until T401 (1.08 s). `ds_line_restored()` now sends the 8.4.8
+   enquiry as soon as a renegotiation or retrain completes
+   (`v42_line_restored()`, `ME_V42_RESTORE_POLL=0` reverts), and the V.90 and
+   V.92 renegotiation paths now call it. `v42_link_test`: data back after 27 ms
+   instead of 578. Live, one Broadcom pair saved about 1 s; Intel recovers by REJ
+   anyway (0 retransmissions instead of 10-11, same throughput).
+2. The ESS sees no gain from that yet (250 and 248 KB), because its answer waits for
+   our upstream receiver. After a renegotiation the ESS carries its scrambler on
+   into B1, so the early 125 ms windows, which try only 10.1.3.1's reset
+   templates, all fail; the carried-scrambler search runs only in the window
+   500 ms past E. B1 was acquired about 1.5 s after data resumed. OPEN.
+
+The ESS's Ja descriptor is N=197 LSP=72 LTP=72, read before Jd is sent, so a
+ceiling for this modem alone is possible. Not done: 49333 is what suits this
+emulated line, and another line may want another rate.
+
 **ESS upstream: the V0 tracker dropped the trellis constraint on noise (2026-11-30).**
 ESS V.90 upstream runs 28800 at a measured 33 dB (decision error 0.21). At the
 correct V0 epoch, 7-36 of every 448 4D pairs fail the §9.6.3 parity check

@@ -233,6 +233,12 @@ SPAN_DECLARE(void) v42_suspend(v42_state_t *s);
     enquiry (RR/RNR with P=1) goes out at once rather than after T401. */
 SPAN_DECLARE(void) v42_resume(v42_state_t *s, int bit_rate);
 
+/*! The physical layer has retrained or renegotiated under a live link.  With
+    I-frames outstanding, send the 8.4.8 enquiry (RR/RNR with P=1) at once
+    rather than after T401: once the window is full there is no new frame
+    whose N(S) could draw a REJ, so both ends would sit out the timer. */
+SPAN_DECLARE(void) v42_line_restored(v42_state_t *s);
+
 SPAN_DECLARE(bool) v42_is_suspended(const v42_state_t *s);
 
 /*! Release a V.42 context.

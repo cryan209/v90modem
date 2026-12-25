@@ -843,6 +843,14 @@ void ds_set_line_bit_rate(data_stack_t *s, int line_bit_rate)
         mnp_set_bit_rate(s->mnp, line_bit_rate);
 }
 
+/* ME_V42_RESTORE_POLL: 0 leaves frames lost in a renegotiation or retrain to T401 (V.42 8.4.8). */
+static bool ds_restore_poll_enabled(void)
+{
+    const char *v = getenv("ME_V42_RESTORE_POLL");
+
+    return !(v && *v == '0');
+}
+
 void ds_line_restored(data_stack_t *s, int line_bit_rate)
 {
     if (!s)
@@ -850,6 +858,8 @@ void ds_line_restored(data_stack_t *s, int line_bit_rate)
     ds_set_line_bit_rate(s, line_bit_rate);
     if (s->mnp  &&  s->framing == DS_FRAMING_MNP)
         mnp_line_restored(s->mnp);
+    if (s->v42  &&  ds_restore_poll_enabled())
+        v42_line_restored(s->v42);
 }
 
 bool ds_link_is_suspended(const data_stack_t *s)

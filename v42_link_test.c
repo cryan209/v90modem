@@ -1731,6 +1731,58 @@ static bool run_hold_case(int rate_before, int rate_after, int cut, int *resume_
     return ok;
 }
 
+/* V.90 9.6 / V.34 11.6: a renegotiation loses what is on the line both ways
+ * while both ends go on sending, until the window is full.  With no new
+ * I-frame there is no N(S) gap to draw a REJ, so the data comes back only by
+ * the 8.4.8 enquiry: at once when the line is reported restored, else on
+ * T401.  Returns the time to new data at the far end, in ms, or -1. */
+static int line_loss_recovery_ms(int bit_rate, bool report)
+{
+    endpoint_t c_ep, a_ep;
+    v42_state_t *c, *a;
+    const int len = PAYLOAD_MAX;
+    uint64_t t, cut_at = 0, restored_at = 0;
+    int rx_at_cut = 0, ms = -1;
+
+    init_payload(&c_ep, 0, 0x0BADF00DU);
+    init_payload(&a_ep, len, 0x5EED1234U);
+    c = v42_init(NULL, true, true, get_payload, put_payload, &c_ep);
+    a = v42_init(NULL, false, true, get_payload, put_payload, &a_ep);
+    v42_set_status_callback(c, status_changed, &c_ep);
+    v42_set_status_callback(a, status_changed, &a_ep);
+    v42_set_bit_rate(c, bit_rate);
+    v42_set_bit_rate(a, bit_rate);
+    v42_restart(c);
+    v42_restart(a);
+    for (t = 1; t < (uint64_t)bit_rate*30U; t++) {
+        int cb = v42_tx_bit(c), ab = v42_tx_bit(a);
+        bool cut;
+
+        if (!cut_at && c_ep.rx_len >= 512)
+            cut_at = t;
+        cut = cut_at && t < cut_at + (uint64_t)bit_rate/2U;
+        if (cut_at && !cut && !restored_at) {
+            restored_at = t;
+            rx_at_cut = c_ep.rx_len;
+            if (report) {
+                v42_line_restored(a);
+                v42_line_restored(c);
+            }
+        }
+        v42_rx_bit(a, cut ? 1 : cb);
+        v42_rx_bit(c, cut ? 1 : ab);
+        if (restored_at && ms < 0 && c_ep.rx_len > rx_at_cut)
+            ms = (int)((t - restored_at)*1000U/(uint64_t)bit_rate);
+        if (c_ep.rx_len == len)
+            break;
+    }
+    if (c_ep.rx_len != len || memcmp(c_ep.rx, a_ep.tx, len) || c_ep.disconnected || a_ep.disconnected)
+        ms = -1;
+    v42_free(c);
+    v42_free(a);
+    return ms;
+}
+
 /* V.42 8.10's detection phase is optional: a far end that skips it opens
  * with LAPM flags (slmodemd's V.32bis originator does).  The end that is
  * detecting must take the flags as the answer instead of waiting out T400 and
@@ -1850,6 +1902,14 @@ int main(void)
     CHECK(run_link_case(9600, 1024, 0, false, true, 0),
           "V.42 DISC/UA release disconnects both endpoints cleanly");
     CHECK(establish_wire_case(0), "V.42 SABME ignores UA(F=0), retries, accepts UA(F=1)");
+    {
+        int waited = line_loss_recovery_ms(50666, false), polled = line_loss_recovery_ms(50666, true);
+
+        printf("      renegotiation loss, 50666 bit/s: data back after %d ms on T401, %d ms polled\n",
+               waited, polled);
+        CHECK(waited > 300 && polled >= 0 && polled < 100,
+              "V.42 8.4.8: enquiry on line restoration recovers without waiting out T401");
+    }
     CHECK(establish_wire_case(1), "V.42 lost UA: supervisory frame completes establishment and stops T401");
     CHECK(establish_wire_case(2), "V.42 lost UA: I frame completes establishment and stops T401");
     CHECK(establish_wire_case(3), "V.42 SABME retry exhaustion stops after exactly N400 retransmissions");
