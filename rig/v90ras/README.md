@@ -3245,8 +3245,10 @@ checked against the commit. `make test`: 954 passed, in two parts because the
 Mac's disk filled during the first.
 
 - Before, on test accounts with this binary: 8 of 8 calls exact, 60 lines each
-  way, no late packet (ESS and Intel V.90 and V.34, SM56 V.90, Broadcom V.34
-  31200, Intel V.32bis 14400).
+  way, no late packet (ESS and Intel V.90 and V.34, SM56 V.90, Intel V.32bis
+  14400). The Broadcom caller, offered V.90, connected at 31200 after 34 s; repeated
+  twice on each of this and the previous binary it gave 48000/31200 in 23 s all
+  four times. The one slow start is unexplained (its log was not kept).
 - After, PPP into 2950, one at a time: Intel 54666, ESS 50666 twice, SM56 52000;
   each 20/20 echoes and pings, no bad frame, no late packet.
 - v90isdn runs the same binary and is not call-tested (Cisco and Diva off).
