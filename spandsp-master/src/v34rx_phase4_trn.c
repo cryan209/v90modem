@@ -206,6 +206,26 @@ static bool phase4_trn_dibits_are_spread(v34_rx_state_t *s)
 }
 /*- End of function --------------------------------------------------------*/
 
+/* Has the far end's 11.6 TRN ended?
+
+   11.6.1.1.1/11.6.1.2.2 let it send TRN "for a maximum of 2000 ms", so its MP
+   can come at any time, and PHASE4_TRN_READY_MIN_BAUD is startup's length.  The
+   SM56 sends about 0.6 s: we sat out 0.8 s of its MP waiting for 4800 bauds,
+   and on 1 call of 18 it gave up and retrained (D-Modem rig, 2026-12-26).  TRN
+   that had locked and now reads as scrambled data (MP: 50-64%) over a full
+   window, on symbols still clean, is over. */
+static bool phase4_reneg_trn_ended(v34_rx_state_t *s)
+{
+    return s->reneg_trn_optional
+        && s->phase4_j_seen
+        && s->phase4_trn_lock_score >= PHASE4_RENEG_TRN_SEEN_SCORE
+        && s->phase4_trn_recent_window_fill >= PHASE4_TRN_RECENT_WINDOW_BAUDS
+        && s->phase4_trn_recent_score < PHASE4_TRN_READY_MIN_SCORE
+        && (s->duration % 64) == 0
+        && v34_rx_phase4_trn_ring_snr_db(s) >= PHASE4_RENEG_NO_TRN_SNR_DB;
+}
+/*- End of function --------------------------------------------------------*/
+
 /* V34_RENEG_TRN_GATE=1 restores the startup TRN ones-lock gate inside an
    11.6, for A/B against a peer that does send TRN there. */
 static bool phase4_reneg_trn_gate_forced(void)
@@ -902,6 +922,8 @@ void v34_rx_phase4_trn_symbol(v34_rx_state_t *s, const complexf_t *sym)
         }
         /*endif*/
 
+        bool trn_ended = false;
+
         /* Transition to MP scan after explicit J' and sufficient TRN training.
            Per V.34 §11.4, TRN is at least 512T and up to 2000ms+RTD.
            We train on TRN for ~1.5-2s to lock the equalizer and scrambler
@@ -924,8 +946,15 @@ void v34_rx_phase4_trn_symbol(v34_rx_state_t *s, const complexf_t *sym)
              && s->phase4_trn_recent_score < PHASE4_RENEG_NO_TRN_SCORE
              && (s->duration % 64) == 0
              && v34_rx_phase4_trn_ring_snr_db(s) >= PHASE4_RENEG_NO_TRN_SNR_DB
-             && !phase4_reneg_trn_gate_forced()))
+             && !phase4_reneg_trn_gate_forced())
+            ||
+            (trn_ended = phase4_reneg_trn_ended(s)))
         {
+            if (trn_ended)
+                span_log(s->logging, SPAN_LOG_FLOW,
+                         "Rx - Phase 4: 11.6 TRN over at baud %d (ones-lock %d%%, recent %d%%); searching for MP\n",
+                         s->phase4_trn_after_j, s->phase4_trn_lock_score, s->phase4_trn_recent_score);
+            /*endif*/
             if (s->reneg_trn_optional
                 && s->phase4_trn_lock_score < PHASE4_RENEG_NO_TRN_SCORE
                 && s->phase4_trn_recent_score < PHASE4_RENEG_NO_TRN_SCORE)
@@ -1101,6 +1130,7 @@ void v34_rx_phase4_trn_symbol(v34_rx_state_t *s, const complexf_t *sym)
             s->mp_frame_pos = 0;
             s->mp_frame_target = 0;
             s->mp_early_rejects = 0;
+            s->mp_exact_preamble_until = 0;
             s->mp_phase4_default_scrambler_tap = s->scrambler_tap;
             s->mp_phase4_default_bit_order = s->mp_phase4_bit_order;
             /* V.34 10.1.3.8 maps TRN directly, so its winning slicer

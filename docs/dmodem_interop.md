@@ -3483,4 +3483,60 @@ call was lost. Two faults, both ours, both in our own optional §11.6 speed-up:
 Of the last 16 calls, 15 had no retrain, and all 11 speed-ups that were asked for on
 those calls were confirmed. The exception is `AT+MS=V34` at 70 ms: it started at
 33600 without LAPM, stopped decoding, and settled at 28800 after four retrains with
-exact data. Its later speed-up to 31200 still ended in a retrain. **Open.**
+exact data. Its later speed-up to 31200 still ended in a retrain. Followed up in the
+next section.
+
+### 33600 entered data white, and two faults in our §11.6 receiver (2026-12-26)
+
+HSF, and sometimes SM56, into our V.34 answerer at `AT+MS=V34`. Three faults, all ours.
+
+**The data clock loop started at zero.** Of 11 HSF calls that entered data at 33600, 6
+decoded nothing (0.65 from the grid), on the wall clock and the media clock alike.
+The HSF's clock is about 57 ppm slow. The Mueller-Muller loop learned that from zero,
+while the sampling instant walked off the eye. The training phases do not show the
+offset, because the taps absorb it, but the carrier does: V.34 5.2 and 5.3 make the
+carrier a ratio of the symbol rate, and one crystal makes both. In
+`v34_duplex_test` at 3429 baud the trained carrier reads a known offset to within
+9 ppm over -100..+100 ppm. `v34_rx_carrier_clock_frequency()` now starts the loop there.
+
+- 38 replays that entered at 33600 (five recordings, 20 start offsets each): 26 white
+  before, 0 after.
+- Full duplex only. A fax primary channel trains too briefly after a turnaround: with no
+  offset the carrier read up to 140 ppm there, and 7 of the 8 3429/33600 turnaround
+  rows failed until this was excluded.
+- A start at the right frequency then showed the loop ringing with a ~600 symbol period.
+  At +60 ppm 31200 went from 24 of 24 loopbacks to 18. Its gain is now 2.5, was 5.0,
+  in full duplex.
+- Loopback at -60, -25, 0, +25 and +60 ppm, 3429 at 28800/31200/33600 and 3200 at
+  31200, both laws, 8 delays: 270 of 320 before, 320 of 320 after.
+
+**The end of the SM56's §11.6 TRN went unseen.** 11.6.1.1.1 and 11.6.1.2.2 bound that TRN
+at 2000 ms and set no minimum. The SM56's lasts 2000 to 3500 bauds; we stayed in it for a
+start-up's 4800. `phase4_reneg_trn_ended()` leaves once the ones are lost at a good SNR.
+
+**A false MP lock repeated for good.** A 16-of-18 near match inside the HSF's MP1 (its
+precoder coefficients) was taken for the preamble. The lock used up the symbols past the
+true one, was rejected, and met the same near match 94 bauds later, 30 times running. An
+exact preamble cannot occur inside a framed MP (Tables 20 and 21 put a 0 start bit after
+every 16 bits), so for three frames after an inexact lock only an exact one counts.
+
+Final build, 35 calls (18 HSF delays, 7 SM56, 2 each of Intel, ESS, Agere, Broadcom and
+SmartLink): 35 of 35 with no retrain, 11 of 11 speed-ups confirmed, 8 entries at 33600 all
+decoding. Regression recordings: `reference-data/v34-reneg-clock-offset`; each row fails on
+the previous build.
+
+Five 10 dB echo rows (one in `fast.list`, four in `slow.list`) expected "MNP connected".
+Their caller receives at 12 dB, and its first seconds of data used to be white (0.65, then
+0.50 from the grid), so it missed V.42 detection and fell back to MNP. It now decodes from
+the start and gets LAPM, which the rows expect instead.
+
+**Open:**
+
+- About 1 SM56 speed-up in 10 still ends in a retrain (5 of 46 on the two builds before
+  the last, 0 of 7 on it). We decode one MP0 and send E; the SM56 then breaks off. It
+  recovers at the old rate. Not explained.
+- One HSF speed-up in the same rounds went to 4800 bauds with no TRN seen (3.2 dB).
+- `hsf_v92_alaw` fails intermittently: 5 of 50 calls on 69e71202 and 19 of 82 on this
+  build. The samples do not show whether the rates differ. In the 8 logs kept, both sides stay in Phase 4,
+  repeating SUVd after TRN2d. None of them reached data mode, an MP or a
+  renegotiation, which is all the code changed here.

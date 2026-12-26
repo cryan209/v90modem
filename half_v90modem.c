@@ -182,6 +182,8 @@ int main(int argc, char *argv[])
     const char *e;
     bool in_call = false;
     unsigned long long samples = 0;
+    FILE *tap_rx = NULL;
+    FILE *tap_tx = NULL;
 
     for (int i = 1;  i < argc;  i++) {
         if (strncmp(argv[i], "--debug", 7) != 0) {
@@ -223,6 +225,19 @@ int main(int argc, char *argv[])
     fprintf(stderr, "v90modem: line on fds %d/%d, %s, DTE %s (link %s)\n",
             LINE_IN, LINE_OUT, g_alaw ? "A-law" : "u-law", pty_name, pty_link);
 
+    /* V90MODEM_TAP=<directory>: the call's line octets, both ways and in step,
+       as the live-rx.g711/live-tx.g711 pair v90_engine_replay --sync reads. */
+    if ((e = getenv("V90MODEM_TAP")) && e[0]) {
+        char path[PATH_MAX];
+
+        snprintf(path, sizeof(path), "%s/live-rx.g711", e);
+        tap_rx = fopen(path, "wb");
+        snprintf(path, sizeof(path), "%s/live-tx.g711", e);
+        tap_tx = fopen(path, "wb");
+        if (!tap_rx || !tap_tx)
+            fprintf(stderr, "v90modem: cannot write the taps in %s\n", e);
+    }
+
     while (g_running) {
         int16_t in[CHUNK];
         int16_t out[CHUNK];
@@ -253,6 +268,10 @@ int main(int argc, char *argv[])
                 rx[i] = g_alaw ? linear_to_alaw(in[i]) : linear_to_ulaw(in[i]);
             me_rx_g711(rx, n);
             (void) me_tx_g711(tx, n);
+            if (tap_rx && tap_tx) {
+                fwrite(rx, 1, (size_t) n, tap_rx);
+                fwrite(tx, 1, (size_t) n, tap_tx);
+            }
             for (int i = 0;  i < n;  i++)
                 out[i] = g_alaw ? alaw_to_linear(tx[i]) : ulaw_to_linear(tx[i]);
         } else {
@@ -277,6 +296,10 @@ int main(int argc, char *argv[])
         me_flush_io_schedule();
         me_on_sip_disconnected();
     }
+    if (tap_rx)
+        fclose(tap_rx);
+    if (tap_tx)
+        fclose(tap_tx);
     di_close();
     me_destroy();
     return 0;

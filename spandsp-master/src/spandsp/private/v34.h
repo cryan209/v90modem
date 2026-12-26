@@ -2899,6 +2899,9 @@ typedef struct
     int mp_frame_pos;
     int mp_frame_target;
     int mp_early_rejects;
+    /*! \brief Until this many bauds into the MP search, lock only to an exact
+               MP preamble (set by a lock to an inexact one). */
+    int mp_exact_preamble_until;
     /* MP0 majority-vote accumulators, one per dibit hypothesis.  Above 2400
        baud the MP hypothesis churns between frames, so a single accumulator
        keyed on "the current hypothesis" was reset before it ever reached the

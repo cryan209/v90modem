@@ -9,16 +9,16 @@
 
 # V.90 9.4.2 / V.42 7.2.1.3: retry after severe TRN2d errors under a
 # long hybrid return, then deliver the first DTE payload over V.34 MNP.
-./engine_pair_test --alaw --expect V34 --both-env ME_MODE=v90 --call-env ME_V90_ROLE=analogue --loop-echo-db 10 --loop-echo-delay 2136 --both-at ATS2=255 --call-log "early TRN2d retrain" --both-log "MNP connected" --both-nolog "no error-control peer" --seconds 100 --hold-seconds 6 --payload-random-bytes 6528 --payload-on-connect --payload-first
+./engine_pair_test --alaw --expect V34 --both-env ME_MODE=v90 --call-env ME_V90_ROLE=analogue --loop-echo-db 10 --loop-echo-delay 2136 --both-at ATS2=255 --call-log "early TRN2d retrain" --both-log "V.42 LAPM connected" --both-nolog "no error-control peer" --seconds 100 --hold-seconds 6 --payload-random-bytes 6528 --payload-on-connect --payload-first
 
 # V.90 9.5.2.1 / 9.2.2.1.7-9: use the first requested Table 11 fallback
 # after two Phase 4 failures, with exact DTE payloads after error control.
-./engine_pair_test --expect V34 --both-env ME_MODE=v90 --call-env ME_V90_ROLE=analogue --loop-echo-db 10 --loop-echo-delay 2136 --both-at ATS2=255 --call-log "INFO1a chose V.34 (Table 11)" --call-nolog "after 3 Phase 4 failure(s)" --both-log "MNP connected" --both-nolog "no error-control peer" --seconds 95 --hold-seconds 6 --payload-random-bytes 6528 --payload-on-connect --payload-first
+./engine_pair_test --expect V34 --both-env ME_MODE=v90 --call-env ME_V90_ROLE=analogue --loop-echo-db 10 --loop-echo-delay 2136 --both-at ATS2=255 --call-log "INFO1a chose V.34 (Table 11)" --call-nolog "after 3 Phase 4 failure(s)" --both-log "V.42 LAPM connected" --both-nolog "no error-control peer" --seconds 95 --hold-seconds 6 --payload-random-bytes 6528 --payload-on-connect --payload-first
 
 # V.90 9.5.1.1 / 9.4.2.4: a B1 that never validates at the measured rate
 # (10 dB echo loop: 4-point 35.3 dB, data 33 dB at 41 taps) retrains one
 # step down instead of re-offering the same rate until the call is lost.
-./engine_pair_test --expect V34 --both-env ME_MODE=v90 --call-env ME_V90_ROLE=analogue --loop-echo-db 10 --loop-echo-delay 2136 --both-at ATS2=255 --answer-env V90_T3_FSE_TAPS=41 --answer-log "B1 never generalised at 31200 bps" --call-log "INFO1a chose V.34 (Table 11)" --call-nolog "after 3 Phase 4 failure(s)" --both-log "MNP connected" --both-nolog "no error-control peer" --seconds 95 --hold-seconds 6 --payload-random-bytes 6528 --payload-on-connect --payload-first
+./engine_pair_test --expect V34 --both-env ME_MODE=v90 --call-env ME_V90_ROLE=analogue --loop-echo-db 10 --loop-echo-delay 2136 --both-at ATS2=255 --answer-env V90_T3_FSE_TAPS=41 --answer-log "B1 never generalised at 31200 bps" --call-log "INFO1a chose V.34 (Table 11)" --call-nolog "after 3 Phase 4 failure(s)" --both-log "V.42 LAPM connected" --both-nolog "no error-control peer" --seconds 95 --hold-seconds 6 --payload-random-bytes 6528 --payload-on-connect --payload-first
 
 # V.90 8.6.1 / 9.4.2.6: a full count of badly corrupted B1d frames must
 # leave the DTE offline until the retrain establishes an error-control link.
@@ -47,7 +47,7 @@
 # confirm MNP data phase before the first payload is written at CONNECT.
 # Pinned to the 21-tap T/3 FSE: with 41 taps this loop takes another
 # working recovery chain (payload exact) that skips the path under test.
-./engine_pair_test --alaw --expect V34 --both-env ME_MODE=v90 --call-env ME_V90_ROLE=analogue --loop-echo-db 10 --loop-echo-delay 2155 --both-at ATS2=255 --answer-env V90_T3_FSE_TAPS=21 --both-log "MNP connected" --both-nolog "no error-control peer" --seconds 100 --hold-seconds 6 --payload-random-bytes 6528 --payload-on-connect --payload-first
+./engine_pair_test --alaw --expect V34 --both-env ME_MODE=v90 --call-env ME_V90_ROLE=analogue --loop-echo-db 10 --loop-echo-delay 2155 --both-at ATS2=255 --answer-env V90_T3_FSE_TAPS=21 --both-log "V.42 LAPM connected" --both-nolog "no error-control peer" --seconds 100 --hold-seconds 6 --payload-random-bytes 6528 --payload-on-connect --payload-first
 
 # K56flex Draft 0.23 4.12: 64 KiB random binary each way at 60k, then
 # hold DATA for another 20 s. Both laws, LAPM/V.42bis and raw V.14.

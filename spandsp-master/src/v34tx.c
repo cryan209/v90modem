@@ -9855,6 +9855,7 @@ static void phase4_rx_conditioning_init_ex(v34_state_t *s, int initial_stage, co
     s->rx.mp_remote_ack_count = 0;
     s->rx.mp_count = -1;
     s->rx.mp_early_rejects = 0;
+    s->rx.mp_exact_preamble_until = 0;
     s->rx.mp_hypothesis = -1;
     s->rx.received_event = V34_EVENT_NONE;
     memset(s->rx.phase3_j_scramble, 0, sizeof(s->rx.phase3_j_scramble));

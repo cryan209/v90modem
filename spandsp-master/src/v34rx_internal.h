@@ -102,6 +102,8 @@ int v34_rx_trace_diagnostics(void);
    2743/9600 V34_DUPLEX_DELAY=0) and must keep training on it; tap b0's MP
    read 29.5 dB.  Judged at PHASE4_RENEG_MP_SEARCH_BAUD. */
 #define PHASE4_RENEG_NO_TRN_SNR_DB      20.0f
+/* The lock score at which an 11.6's TRN counts as seen, so its end can be. */
+#define PHASE4_RENEG_TRN_SEEN_SCORE     95
 
 float v34_rx_phase4_trn_ring_snr_db(const v34_rx_state_t *s);
 #define PHASE4_TRN_READY_MAX_BAUD       9600    /* ~3s at 3200 baud; V.34 TRN max is 2s */
@@ -156,5 +158,6 @@ complexf_t v34_rx_b1_equalized_symbol(const v34_rx_state_t *s, int symbol);
 /* V.34 11.4 B1 conditioning for dense full-duplex constellations. */
 bool v34_rx_b1_batch_eq_enabled(const v34_rx_state_t *s);
 bool v34_rx_data_mm_timing_enabled(const v34_rx_state_t *s);
+float v34_rx_carrier_clock_frequency(const v34_rx_state_t *s);
 
 #endif

@@ -663,7 +663,16 @@ void v34_rx_data_symbol(v34_rx_state_t *s, const complexf_t *sym)
                 }
                 else
                 {
-                    s->data_timing_frequency = 0.0f;
+                    /* Nothing learned yet: the carrier's reading of the same
+                       offset.  From zero, the HSF (57 ppm off, D-Modem rig)
+                       decoded white from the start of data on 4 of 5 calls
+                       that entered at 33600: 26 of 38 replays of them, and 0
+                       of 38 from here (2026-12-26). */
+                    s->data_timing_frequency = v34_rx_carrier_clock_frequency(s);
+                    /* Timing was held while B1 was fitted, and the fit centred the
+                       taps on the middle of it. */
+                    s->data_timing_phase = s->data_timing_frequency
+                                         *(float) (s->v90_t3_b1_symbols/2);
                 }
                 /*endif*/
                 s->data_timing_power = 0.0f;
@@ -1524,9 +1533,15 @@ skip_gain_report:
                              - tr*s->data_timing_previous.re
                              - ti*s->data_timing_previous.im)
                             / fmaxf(1.0f, s->data_timing_power);
+                    /* Damped for a loop that starts at the right frequency.
+                       At 5.0 it rang with a ~600 symbol period, and at 60-100
+                       ppm the first swing reached the decision distance
+                       (31200 at 3429: 13 of 16 loopbacks at +60 ppm and 7 at
+                       +100, against 16).  A half-duplex receiver starts from
+                       zero and keeps the faster pull-in. */
+                    const float mm_gain = s->duplex  ?  2.5f  :  5.0f;
                     s->data_timing_error += 0.01f*(e - s->data_timing_error);
-                    const float mm_gain = 5.0f;
-                    s->data_timing_frequency += 0.0002f*mm_gain*s->data_timing_error;
+                    s->data_timing_frequency += 0.001f*s->data_timing_error;
                     s->data_timing_frequency = fmaxf(-0.25f,
                                                     fminf(0.25f, s->data_timing_frequency));
                     s->data_timing_phase += mm_gain*s->data_timing_error

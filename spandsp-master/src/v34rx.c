@@ -496,6 +496,8 @@ static int phase3_rx_dump_count = 0;
    2-symbol margin when it carries 2. */
 #define MP_E_GRID_SYMBOL_ERRORS_MAX     2
 #define MP_HINT_LOCK_SCORE_MIN          14
+/* The rejected frame itself (at most 94 bauds, Table 21) and two more. */
+#define MP_EXACT_PREAMBLE_BAUDS         (3*94)
 #define MP_PREAMBLE_WAIT_BITS           800
 #define MP_PRELOCK_PREAMBLE_WAIT_BITS   160
 #define PHASE4_MP_TIMEOUT_BAUDS         20000
@@ -11122,6 +11124,25 @@ static void process_primary_symbol(v34_rx_state_t *s, const complexf_t *sym)
                     s->mp_hyp_bitstream[h] = bstream;
                 }
                 /*endfor*/
+                /* The score gates pass a preamble with bits wrong, and Table 21's
+                   body can hold such a near match: the HSF's precoder
+                   coefficients did (D-Modem rig, 2026-12-26).  That lock ate
+                   the symbols up to and past the true preamble, was rejected,
+                   and met the same near match 94 bauds later, 30 frames
+                   running, until the HSF retrained.  An exact preamble cannot
+                   occur inside a framed MP: Tables 20 and 21 put a 0 start bit
+                   after every 16 bits.  So after an inexact lock take only an
+                   exact one for a while. */
+                if (!v90_cp_rx  &&  s->duration < s->mp_exact_preamble_until)
+                {
+                    if (chosen_score < MP_PREAMBLE_SCORE_MIN)
+                        chosen_hyp = -1;
+                    /*endif*/
+                    if (hint_score < MP_PREAMBLE_SCORE_MIN)
+                        hint_found = 0;
+                    /*endif*/
+                }
+                /*endif*/
                 if (hint_found
                     && hint_h >= 0
                     && hint_h < MP_HYPOTHESIS_COUNT
@@ -11192,6 +11213,9 @@ static void process_primary_symbol(v34_rx_state_t *s, const complexf_t *sym)
                         }
                         /*endif*/
                     }
+                    if (chosen_score < MP_PREAMBLE_SCORE_MIN)
+                        s->mp_exact_preamble_until = s->duration + MP_EXACT_PREAMBLE_BAUDS;
+                    /*endif*/
                     s->mp_phase4_nolock_count = 0;
                     s->mp_hypothesis = chosen_hyp;
                     s->scramble_reg = chosen_reg;
@@ -13249,6 +13273,36 @@ bool v34_rx_data_mm_timing_enabled(const v34_rx_state_t *s)
        primary burst can lose the dense constellation despite a valid B1. */
     return v34_rx_b1_batch_eq_enabled(s)
         || (!s->duplex && s->baud_rate == V34_BAUD_RATE_3429 && s->bit_rate >= 26);
+}
+
+/* The peer's sample clock offset as the DATA clock loop's starting frequency,
+   in 1/192-sample steps per symbol (positive when the peer is slow).
+
+   A modem derives its carrier (V.34 5.3, a ratio of the symbol rate) and its
+   symbol clock from one crystal, so the carrier trained through Phases 3 and 4
+   reads the clock too: against a known offset in v34_duplex_test at 3429 baud
+   it is within 9 ppm over -100..+100 ppm.  The training phases' own timing loop
+   does not show it; the taps absorb the drift.
+
+   Full duplex only.  A half-duplex primary channel trains too briefly after a
+   turnaround for the carrier to settle: with no offset at all v34_hdx_test
+   read up to 140 ppm there, and 7 of its 8 rows at 33600 failed on it.
+
+   Beyond the 200 ppm two V.34 modems can be apart (5.2: 0.01% each) it is the
+   network's carrier offset, and says nothing of the clock. */
+float v34_rx_carrier_clock_frequency(const v34_rx_state_t *s)
+{
+    float nominal = carrier_frequency(s->baud_rate, s->high_carrier);
+    float offset;
+
+    if (!s->duplex  ||  nominal <= 0.0f)
+        return 0.0f;
+    /*endif*/
+    offset = (dds_frequencyf(s->v34_carrier_phase_rate) - nominal)/nominal;
+    if (!isfinite(offset)  ||  fabsf(offset) > 200.0e-6f)
+        return 0.0f;
+    /*endif*/
+    return -offset*192.0f*(float) SAMPLE_RATE/baud_rate_parameters[s->baud_rate].baud_rate;
 }
 
 /* 11.4/12.5.2: use B1's known data constellation to remove residual ISI left
@@ -20633,6 +20687,7 @@ SPAN_DECLARE(void) v34_force_v90_phase4_cp_rx(v34_state_t *s)
     s->rx.mp_frame_pos = 0;
     s->rx.mp_frame_target = 0;
     s->rx.mp_early_rejects = 0;
+    s->rx.mp_exact_preamble_until = 0;
     s->rx.phase3_j_lock_hyp = -1;
     s->rx.phase4_trn_lock_hyp = -1;
     s->rx.phase4_trn_lock_score = -1;
@@ -20777,6 +20832,7 @@ SPAN_DECLARE(void) v34_reject_v90_phase4_hypothesis(v34_state_t *s)
            wrong. Preserve that hypothesis and let the next repeated CP
            preamble try again with the same coherent bit stream. */
         s->rx.mp_early_rejects = 0;
+        s->rx.mp_exact_preamble_until = 0;
         s->rx.mp_count = 0;
         s->rx.mp_frame_pos = 0;
         s->rx.mp_frame_target = 0;
@@ -21143,6 +21199,7 @@ SPAN_DECLARE(int) v34_seed_rx_mp(v34_state_t *s,
         s->rx.mp_frame_pos = 0;
         s->rx.mp_frame_target = 0;
         s->rx.mp_early_rejects = 0;
+        s->rx.mp_exact_preamble_until = 0;
         s->rx.mp_hypothesis = -1;
         s->rx.mp_phase4_default_scrambler_tap = 4;
         s->rx.scrambler_tap = 4;
@@ -23324,6 +23381,7 @@ int v34_rx_restart(v34_state_t *s, int baud_rate, int bit_rate, int high_carrier
     s->rx.mp_frame_pos = 0;
     s->rx.mp_frame_target = 0;
     s->rx.mp_early_rejects = 0;
+    s->rx.mp_exact_preamble_until = 0;
     s->rx.mp_phase4_default_scrambler_tap = s->rx.scrambler_tap;
     s->rx.mp_phase4_default_bit_order = 0;
     s->rx.mp_phase4_default_domain = 0;
