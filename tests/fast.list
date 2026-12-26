@@ -46,6 +46,11 @@ python3 tools/test_x2_rate_capture.py
 ./engine_pair_test --both-at 'AT+MS=X2' --expect X2 --seconds 25
 ./engine_pair_test --call-at 'AT+MS=X2,0,0,40000' --answer-at 'AT+MS=X2' --expect X2 --expect-connect 40000 --seconds 25
 ./engine_pair_test --call-at 'AT+MS=X2,0,0,9600,0,0' --answer-at 'AT+MS=X2' --expect X2 --seconds 25
+# A caller without x2 gets V.34 from our x2 server, by a retrain (11.5.1.1)
+# after the marker does not come: with and without delay, and on A-law.
+./engine_pair_test --seconds 60 --expect V34 --call-at AT+MS=V34 --answer-at AT+MS=X2
+./engine_pair_test --seconds 60 --expect V34 --delay-frames 12 --call-at AT+MS=V34 --answer-at AT+MS=X2
+./engine_pair_test --alaw --seconds 60 --expect V34 --delay-frames 3 --call-at AT+MS=V34 --answer-at AT+MS=X2
 # Our x2 server retrains when it loses our client's upstream (V.90 9.5.1.1,
 # ME_X2_RETRAIN_ON_LOSS) and the client answers it; the V.42 payload must
 # arrive intact both ways across the retrain. Disable S10 here to exercise

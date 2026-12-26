@@ -2396,3 +2396,24 @@ return transfer arrived. With `DSP_X2C_RENEG=0` as the only change from
 that call, 16384 bytes passed each way at 32000/24000 with LAPM. These
 controls used temporary diagnostic builds.
 
+## A caller without x2 (26 December 2026)
+
+The x2 server now falls back to V.34. Before, it waited 10 s for the marker and
+hung up, so Courier 6.5.4, which has no x2, got NO CARRIER.
+
+- INFO0 does not tell the two apart. 6.5.4 sends `21ff`, as an x2 Courier does
+  with S58 bit 4 set. The others send `25ff` (7.1.4, 7.2.x, 7.6.7, 403) or
+  `27ff` (7.3.14, 7.4.16). Both kinds do the tone exchange and the probe.
+- Only x2 then sends the marker, 0.14 s into MARKER_WAIT without line delay. If
+  it has not come after 3 s, `me_x2_fall_back_locked()` retrains as V.34
+  (V.34 11.5.1.1), with the INFO0 that x2 received (`v34_set_far_info0()`), as
+  a retrain has none. 6.5.4 takes the retrain from 1.6 s to at least 6 s into the
+  wait, and not up to 1.4 s.
+- A caller whose INFO0 has CME, such as our own V.34 one, was ignored in TONE_A.
+  It now goes the same way.
+- Our own V.34 caller takes the first retrain's Tone A for the one after its L2.
+  The server then retrains again, up to 4 times in all.
+
+Checked: 6.5.4 connects at 33600/V.34 with exact data, 150,000 bytes each way;
+our V.34 caller with 0 to 500 ms of delay each way, mu-law and A-law, at 31200
+or 33600. Not tried on real hardware, or with other makes of modem.
