@@ -74,6 +74,9 @@ typedef struct {
     uint64_t output_bits;
     uint64_t output_bytes;
     uint64_t rejected_frames;
+    /* Last four rejected-frame receive-symbol clocks, independent of the
+     * lifetime counter used by diagnostics. Clear with receiver reinit. */
+    uint64_t reject_symbols[4];
     uint64_t equalizer_updates;
     v92_upstream_byte_handler_t handler;
     void *user_data;
@@ -143,6 +146,11 @@ int v92_upstream_b1_rx_decision_back(const v92_upstream_rx_t *rx,
                                      int newer, int interval);
 
 /* Equalised-mode input; returns payload bytes delivered. */
+/* Count up to four rejected frames within the last window_symbols, on the
+ * receiver's own monotonic symbol clock. The lifetime count is unchanged. */
+unsigned v92_upstream_recent_rejects(const v92_upstream_rx_t *rx,
+                                    uint64_t window_symbols);
+
 int v92_upstream_b1_rx_feed_values(v92_upstream_rx_t *rx,
                                    const double *values,
                                    int count);

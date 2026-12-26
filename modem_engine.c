@@ -2064,8 +2064,8 @@ static bool           g_v92_rn_bar_seen = false;
 static bool           g_v92_rn_refit_done = false;
 static bool           g_v92_rn_arm_pending = false;
 static bool           g_v92_rn_ack_seen = false;  /* SUVu'/CPu' arrived */
-/* Data-mode watch: the last few refit residuals (DS0) and rejected frames
- * since the upstream (re)entered data. */
+/* Data-mode watch: the last few refit residuals (DS0). The upstream
+ * receiver retains the timestamps of its recent rejected frames. */
 #define V92_RN_RESID_WINDOW 6
 static double         g_v92_rn_resid[V92_RN_RESID_WINDOW];
 static int            g_v92_rn_resid_n = 0;
@@ -11106,6 +11106,7 @@ static void me_v92_rn_check_locked(void)
     const v92_p3_eq_t *eq;
     double design, allowed, mean = 0.0, lu;
     uint64_t rejected;
+    unsigned recent_rejected;
     bool by_resid, by_rejects;
 
     if (!g_v92_active || !g_v90 || g_v92_rn_rx_active || !me_v92_rn_enabled()
@@ -11134,11 +11135,16 @@ static void me_v92_rn_check_locked(void)
     mean /= V92_RN_RESID_WINDOW;
     design = v90_get_v92_upstream_design_sigma(g_v90);
     rejected = g_v92_upstream_rx.rejected_frames;
+    /* Count recent errors on the same ~3-second symbol window as the
+     * residuals, not isolated historical errors accumulated over minutes.
+     * The lifetime tally remains available to diagnostics. */
+    recent_rejected = v92_upstream_recent_rejects(&g_v92_upstream_rx,
+                             V92_RN_RESID_WINDOW * V92_DATA_REFIT_SYMBOLS);
     /* The sigma the CPd's spacing holds at the least margin. */
     allowed = design*v90_get_v92_upstream_design_margin(g_v90)
             / v90_get_v92_upstream_min_margin();
     by_resid = allowed > 0.0 && mean > me_v92_rn_ratio()*allowed;
-    by_rejects = rejected >= V92_RN_REJECTS;
+    by_rejects = recent_rejected >= V92_RN_REJECTS;
     if (!by_resid && !by_rejects)
         return;
     /* Rejected frames with a residual under the design figure: the margin
@@ -11147,11 +11153,11 @@ static void me_v92_rn_check_locked(void)
     if (!v90_request_rate_renegotiation(g_v90))
         return;
     ME_LOG("[ME] V.92 9.8: requesting rate renegotiation %d -- data-mode refit residual "
-           "%.2f DS0 against a CPd designed on %.2f, %llu frames rejected; new CPd "
+           "%.2f DS0 against a CPd designed on %.2f, %u recent / %llu total frames rejected; new CPd "
            "floored at %.2f DS0\n",
-           g_v92_rn_count + 1, mean, design, (unsigned long long)rejected, g_v92_rn_floor);
-    trace_phase("V92 9.8 reneg requested resid=%.2f design=%.2f rejected=%llu",
-                mean, design, (unsigned long long)rejected);
+           g_v92_rn_count + 1, mean, design, recent_rejected, (unsigned long long)rejected, g_v92_rn_floor);
+    trace_phase("V92 9.8 reneg requested resid=%.2f design=%.2f rejected=%u total=%llu",
+                mean, design, recent_rejected, (unsigned long long)rejected);
 }
 
 /* V.92 9.8.1.1.1: Rd has started.  Condition the receiver for Ru, R-bar-u

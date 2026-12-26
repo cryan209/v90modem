@@ -380,6 +380,24 @@ static void test_erasure_bit_clock(void)
               && rx->rejected_frames == 1 && rx->decoded_frames == 8,
               "erasure deleted bits at drn %d", drns[d]);
         for (int i = 0; i < sink.nbits; i++) CHECK(sink.bits[i] == 1, "erasure/recovery bit");
+        CHECK(v92_upstream_recent_rejects(rx, 96) == 1 &&
+              v92_upstream_recent_rejects(rx, 95) == 0,
+              "erasure timestamp window at drn %d", drns[d]);
+        /* Exercise sparse versus clustered errors without decoding minutes
+         * of audio: the same symbol-clock positions as real rejected frames.
+         * The actual erasure test above also checks reception records them. */
+        rx->rejected_frames = 4;
+        rx->input_symbols = 1040000;
+        rx->reject_symbols[0] = 4000; rx->reject_symbols[1] = 6000;
+        rx->reject_symbols[2] = 1028000; rx->reject_symbols[3] = 1040000;
+        CHECK(v92_upstream_recent_rejects(rx, 24000) == 2,
+              "old errors falsely counted at drn %d", drns[d]);
+        rx->reject_symbols[0] = 1016000; rx->reject_symbols[1] = 1024000;
+        CHECK(v92_upstream_recent_rejects(rx, 24000) == 4,
+              "cluster failed to trigger at drn %d", drns[d]);
+        rx->input_symbols++;
+        CHECK(v92_upstream_recent_rejects(rx, 24000) == 3,
+              "oldest cluster boundary at drn %d", drns[d]);
         free(rx);
     }
 }

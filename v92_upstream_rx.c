@@ -12,6 +12,26 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+static void note_reject(v92_upstream_rx_t *rx)
+{
+    rx->reject_symbols[rx->rejected_frames % 4] = rx->input_symbols;
+    rx->rejected_frames++;
+}
+
+unsigned v92_upstream_recent_rejects(const v92_upstream_rx_t *rx,
+                                    uint64_t window_symbols)
+{
+    if (!rx) return 0;
+    unsigned n = rx->rejected_frames < 4 ? (unsigned)rx->rejected_frames : 4;
+    unsigned recent = 0;
+    for (unsigned j = 0; j < n; j++) {
+        uint64_t at = rx->reject_symbols[j];
+        if (at <= rx->input_symbols && rx->input_symbols - at <= window_symbols)
+            recent++;
+    }
+    return recent;
+}
+
 /* V92_UP_BIT_DUMP=<path>: every decoded upstream frame as a line of 0/1
  * characters (one line per frame, after the GPA descrambler), so the stream
  * can be compared with what the peer's DTE sent. */
@@ -310,7 +330,7 @@ static int deliver_frame(v92_upstream_rx_t *rx)
             &rx->wave_rx, &rx->cpd, rx->frame, bits, (int)sizeof(bits));
     }
     if (!ok) {
-        rx->rejected_frames++;
+        note_reject(rx);
         return 0;
     }
 
@@ -587,7 +607,7 @@ int v92_upstream_b1_rx_feed_values(v92_upstream_rx_t *rx,
                     /* Invalid numerical input was not consumed by the
                      * trellis. Fail closed rather than associate subsequent
                      * decisions with a shifted equaliser-ring timeline. */
-                    rx->rejected_frames++;
+                    note_reject(rx);
                     rx->locked = false;
                     rx->trellis.initialized = false;
                     rx->decision_end_symbol = 0;
@@ -604,14 +624,14 @@ int v92_upstream_b1_rx_feed_values(v92_upstream_rx_t *rx,
                 if (result > 0)
                     rx->decoded_frames++;
                 else
-                    rx->rejected_frames++;
+                    note_reject(rx);
                 deliver_bits(rx, bits, k); /* also preserve erasure bit timing */
             } else if (decode_frame_with(rx, &rx->wave_rx, rx->frame, bits)) {
                 rx->decision_end_symbol = rx->input_symbols;
                 rx->decoded_frames++;
                 deliver_bits(rx, bits, k);
             } else
-                rx->rejected_frames++;
+                note_reject(rx);
             continue;
         }
 
