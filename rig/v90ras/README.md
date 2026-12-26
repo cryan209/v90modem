@@ -3334,3 +3334,21 @@ D-Modem callers afterwards, one at a time, 60 LCP echoes and 60 pings of 1400 by
 | Intel | 2959 (x2 line) | 31200, 120 of 120, 0 bad frames |
 
 v90isdn is not call-tested.
+
+## Deployed 22885922 (2026-12-26 22:37)
+
+V.34 data starts on the peer's clock (docs/dmodem_interop.md, "33600 entered data white").
+md5 `0035cd0c…`; previous binary `/opt/v90ras/sip_v90_modem.pre-22885922`. Restarted idle;
+all 14 processes run the new file.
+
+D-Modem callers, one at a time, 60 LCP echoes and 60 pings of 1400 bytes. All 120 of 120,
+0 bad frames, no late ticks:
+
+| Caller | Number | Result |
+|---|---|---|
+| SM56 | 2959 (x2 line) | 31200 V.42bis after 22.7 s |
+| SM56, `AT+MS=V34` | 2950 | 31200 V.42bis after 15.7 s |
+| SM56 | 2950 | 52000 V.42bis |
+| Intel | 2950 | 54666 |
+| HSF, `AT+MS=V34`, two calls | 2950 | connected after 18.1 s (it reports the port speed only) |
+| Intel | 2959 (x2 line) | 31200 |

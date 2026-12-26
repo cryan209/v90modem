@@ -215,7 +215,7 @@ or the makefile, `s` a script, `d` a current doc, `h` `docs/project_history.md`
 | `ME_V91_TRANSPARENT` | modem_engine.c |  | tsd | 28 unless a step-down lowered it |
 | `ME_V92_B1U_DEADLINE_MS` | modem_engine.c | 5000 | d | acknowledgement.  ME_V92_B1U_DEADLINE_MS (diagnostic): 0 disables. |
 | `ME_V92_CPD_DEADLINE_MS` | modem_engine.c | 5000 | d | the analogue modem answer our first SUVd. |
-| `ME_V92_DROP_SUVU` | modem_engine.c | 0 | t | ME_V92_DROP_SUVU=1: test hook, the digital side never hears the SUVu or |
+| `ME_V92_DROP_SUVU` | modem_engine.c | 0 | td | ME_V92_DROP_SUVU=1: test hook, the digital side never hears the SUVu or |
 | `ME_V92_ENABLE` | modem_engine.c | 0 | td | under the ME_V92_ENABLE compatibility alias.  False for an unknown name. |
 | `ME_V92_JD_EXTRA_REPS` | v90.c |  | d | to move everything after Jd without changing the upstream path. |
 | `ME_V92_JD_SKIP_REPS` | v90.c |  | d | reps (ME_V92_JD_EXTRA_REPS) with no shift in time. |
