@@ -5505,6 +5505,38 @@ arms at 28000, whose replay reads about 80% trusted even when healthy. Between t
 our engines a retrain asked for in mid-transfer resumes and delivers 32 KB
 exactly each way on both laws (`tests/fast.list`). v90d has not yet been asked.
 
+**Whole calls through the modem's own loopback (2026-12-26).** `hwcall.sh`
+(`APPLE_BENCH_HWLOOP=down|up`, `hwloop.h`) runs the bench program against a
+second v90modem engine as the digital modem, on hook and with no line. One
+direction goes through the Apple's USB audio and the Si3056's digital loopback
+(5.30, register 10 bit 0), the other through software, with a chosen clock
+offset. Everything ran at 45333 down with a -44 ppm offset.
+
+| Call | Result |
+|---|---|
+| Upstream through the modem, 10 s, two calls | all frames exact, 31200 up |
+| Downstream, clock drifting 0.5 ppm per 100 s, loop timing on, 120 s | 770 of 770 frames |
+| Same, 0.2 ppm per 100 s, 300 s | 1923 of 1923 frames, trusted 100% |
+| Same as the first, loop timing off, two calls | downstream lost at 36 and 40 s, never recovered |
+| One USB packet dropped at 31 s, 3700 Hz line edge, three calls | loss trigger 2 s later, first 9.5.2.1 retrain back in data about 10 s after it, LAPM kept: 159/159, 158/158 and 152/152 frames |
+
+The first four rows used a line flat to 4 kHz (below).
+
+So loop timing, matched USB pacing and the loss trigger work in real time on
+the real USB audio. This does not test the hybrid, echo, line noise, the
+HT802's codec or v90d, and the peer is our own engine.
+
+Two properties of the harness look like modem faults:
+- The far engine's slowest receive callback (the CP solve) took 225 ms on the
+  bench's Celeron. With 80 or 200 ms of bearer delay the bearer ran dry and
+  start-up failed; the default is now 320 ms. The far engine must also run with
+  `ENGINE_PEER_REALTIME=1`, or it waits for its workers.
+- A line flat to 4 kHz makes the receiver take Sd by its waveform fit, which only
+  2 of 616 saved bench logs did. On that path Phase 3 often went straight back
+  from Sd to hunting and missed the Ja deadline, with the bearer intact. The
+  harness now cuts the downstream at 3700 Hz (`HWLOOP_BAND_HZ`). The fault on the
+  flat path is not explained, and no saved analogue call depends on it.
+
 **Live check blocked: the Apple's line has no loop current.** Off hook it now
 reads status 64, sense 0, where every good call read 75 and 249-250. It was
 good on 2026-12-19 10:03 UTC and dead by 2026-12-20 14:04 UTC. The CX93001 on

@@ -22,6 +22,8 @@
  * ENGINE_PEER_LINEAR_TX=1 tests just the me_tx_audio transmit API, encoding
  * its output onto the ordinary deterministic G.711 test bearer.
  * ENGINE_PEER_LINEAR_RX=1 expands that bearer into the me_rx_audio API.
+ * ENGINE_PEER_REALTIME=1: the frames come from a real clock (the Apple's USB
+ * audio, tools/ht802_bench/hwloop.h), so never wait for background workers.
  * ENGINE_PEER_V90A_RETRAIN_AFTER_MS=n: the V.90 analogue role asks for a
  * retrain (9.5.2.1) once, n ms after it first reached data.
  *
@@ -52,6 +54,7 @@ static void interactive_answer(void *p) {(void)p; events|=PEER_EV_ANSWER;}
 /* ATH: let the engine send cleardown and report ME_HANGUP, even when
    the harness provides dial/answer itself. */
 static void hangup(void *p) {(void)p; me_hangup();}
+static int realtime;
 static me_law_t law=ME_LAW_ULAW;
 static const char *source_path;
 static unsigned long source_at=120000, count, capture_flushed;
@@ -62,6 +65,7 @@ int peer_setup(int argc,char **argv) {
  const char *pty="/tmp/x2-loop-pty", *data_pty=NULL;
  const char *linear_tx_env=getenv("ENGINE_PEER_LINEAR_TX");
  linear_tx=linear_tx_env && !strcmp(linear_tx_env,"1");
+ const char *rt=getenv("ENGINE_PEER_REALTIME"); realtime=rt && !strcmp(rt,"1");
  const char *linear_rx_env=getenv("ENGINE_PEER_LINEAR_RX");
  linear_rx=linear_rx_env && !strcmp(linear_rx_env,"1");
  for(int i=1;i<argc;i++){
@@ -123,7 +127,7 @@ int peer_frame(int n, const uint8_t *rx, const int16_t *rx8_in, const int16_t *r
     in v90_engine_replay --sync, so a run is repeatable and the WebAssembly
     build (no threads: the work is done right here) runs the same receiver
     at the same point. */
- me_replay_wait_workers();
+ if(!realtime)me_replay_wait_workers();
  /* Diagnostic source injection through the normal byte ring. This does
   * not synthesize CONNECT or lift any protocol qualification gate. */
  if(source_path && count>=source_at && source_pos<source_len){
@@ -145,12 +149,12 @@ int peer_frame(int n, const uint8_t *rx, const int16_t *rx8_in, const int16_t *r
    (void)me_tx_g711(tx,n); /* diagnostic writers drain at shutdown */
   }
  }
- me_replay_wait_workers();
+ if(!realtime)me_replay_wait_workers();
  count+=n;
  /* Offline control only: batch barriers keep even cheap, unpaced simulated
     bearers lossless without reinstating a disk wait after every frame.
     Live SIP media callbacks never perform this drain. */
- if(count-capture_flushed>=ASYNC_CAPTURE_DEFAULT_CAPACITY/4){
+ if(!realtime && count-capture_flushed>=ASYNC_CAPTURE_DEFAULT_CAPACITY/4){
   me_flush_diagnostic_captures();capture_flushed=count;
  }
  { /* V.90 9.5.2.1 on the host's judgement, as the Apple bench asks for it. */

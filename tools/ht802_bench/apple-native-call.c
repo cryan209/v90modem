@@ -114,6 +114,8 @@ static void bench_clock_feed(int16_t x) {
  }
 }
 
+#include <errno.h>
+#include "hwloop.h"
 typedef struct {struct libusb_transfer *t; unsigned char buf[24*N]; int rx,live;} slot;
 static slot slots[2*SLOTS];
 static double seconds(void){struct timespec a;clock_gettime(CLOCK_MONOTONIC,&a);return a.tv_sec+1e-9*a.tv_nsec;}
@@ -206,7 +208,7 @@ static void fill(slot *s){
   else{count=(rfpos+rate)/1000; rfpos=(rfpos+rate)%1000; if(fb_on)fb_fallback++;}
   s->t->iso_packet_desc[k].length=2*count;
   int16_t samples[12];
-  for(unsigned j=0;j<count;j++){samples[j]=next();uint16_t v=(uint16_t)samples[j];if(rc_on==1&&rc_tx<RCN)v=(uint16_t)rc_pat[rc_tx++];s->buf[bytes++]=v&255;s->buf[bytes++]=v>>8;}
+  for(unsigned j=0;j<count;j++){samples[j]=next();if(hw_mode==1&&dial_ready)samples[j]=hw_xchg(samples[j]);uint16_t v=(uint16_t)samples[j];if(rc_on==1&&rc_tx<RCN)v=(uint16_t)rc_pat[rc_tx++];s->buf[bytes++]=v&255;s->buf[bytes++]=v>>8;}
   if(ec)near_echo_tx(ec,samples,count);
   if(tx_tap)fwrite(samples,2,count,tx_tap);
  }
@@ -412,6 +414,9 @@ static void LIBUSB_CALL cb(struct libusb_transfer *t){
    fb_push(count);
    for(int j=0;j<count;j++)b[j]=(int16_t)(p[j*2]|p[j*2+1]<<8);
    if(rc_on)for(int j=0;j<count;j++){if(rc_on==1&&rc_rx<RCN+960)rc_in[rc_rx++]=b[j];b[j]=0;}
+  if(hw_mode==2&&dial_ready)for(int j=0;j<count;j++)b[j]=hw_xchg(b[j]);
+  if(hw_mode&&dial_ready){static double at=-1;static unsigned from;if(at<0){const char *e=getenv("HWLOOP_DROP_AT");at=e?atof(e):0;from=rx_total;}
+   if(at>0&&rx_total-from>at*rate){at=0;fprintf(stderr,"[HWLOOP] dropped one %d-sample packet at %.3f s\n",count,rx_total/(double)rate);continue;}}
   if(audio)fwrite(b,2,count,audio);
    rx_native(b,count);
   }
@@ -485,6 +490,7 @@ static void stream_wait(double s){
  while(!interrupted&&!fail&&seconds()<until){struct timeval tv={0,5000};libusb_handle_events_timeout(NULL,&tv);}
 }
 
+static int hw_r10=-1;
 int main(int argc,char **argv){
  if(argc<2||argc>3)return 2;
  signal(SIGINT,sig);signal(SIGTERM,sig);setenv("ME_V90_ROLE","analogue",1);
@@ -509,12 +515,17 @@ int main(int argc,char **argv){
  /* The echo canceller is the default since 2026-12-10: without it our data-mode
     decisions err on clean signal at 36000 and above (APPLE_BENCH_EC=0 turns it off).
     After the replay branch: a replay refuses the canceller, which is live-only. */
+ if(getenv("APPLE_BENCH_HWLOOP")){ /* no echo path in the loopback, and no line to judge bursts on */
+  setenv("APPLE_BENCH_EC","0",0);setenv("APPLE_BENCH_DUPLEX_GUARD","99",1);
+ }
  setenv("APPLE_BENCH_EC","1",0);
  if(libusb_init(NULL)<0)return 2;
  h=libusb_open_device_with_vid_pid(NULL,VID,PID);
  if(!h){libusb_exit(NULL);return 2;}
  int result=2,p=-1,engine=0,v=-1,dte=0;unsigned char hz[]={0x80,0x25,0};
  init_rates();hz[0]=rate&255;hz[1]=rate>>8;
+ /* Before the audio opens: the far end takes seconds to start. */
+ if(hw_start()<0){fprintf(stderr,"[HWLOOP] set-up failed\n");goto done;}
  if(claim_command_path()<0)goto done;
  apple_modem_line_t a=health();v=a.hook;p=reg_read(17);
  if(!apple_line_valid(&a)||v<0||(v&1)||p<0)goto done;
@@ -597,6 +608,14 @@ int main(int argc,char **argv){
   if(!fail){fprintf(stderr,"USB transmit ring bad at start; no call placed (exit 4: reset the device and retry)\n");result=4;}
   goto done;
  }
+
+ {
+  if(hw_mode){
+   hw_r10=reg_read(10);
+   if(hw_r10<0||reg_write(10,(unsigned char)(hw_r10|1))<0||reg_read(10)!=(hw_r10|1)){fprintf(stderr,"[HWLOOP] loopback did not latch\n");goto done;}
+   fprintf(stderr,"[HWLOOP] on hook, digital loopback, %s leg through the modem\n",hw_mode==1?"downstream":"upstream");
+   goto connected;
+  }}
  changed=1;
  if(reg_write(17,p&~8)<0||reg_write(5,v|9)<0)goto done;
  {int r=reg_read(5);if(r<0||!(r&1))goto done;}
@@ -606,6 +625,7 @@ int main(int argc,char **argv){
  a=health();
  fprintf(stderr,"Off hook: hook=%d, status=%d, sense=%d, aux=%d\n",a.hook,a.status,a.sense,a.auxiliary);
  if(!apple_line_seized(&a))goto done;
+connected:
  dial_ready=1;
 
  double begin=seconds(),last=begin,hit=0,lcp_next=0;
@@ -617,7 +637,7 @@ int main(int argc,char **argv){
   double now=seconds();
   if(probe_seg>0&&now-begin>10*probe_seg+0.5)break;
   if(now-begin>1.5&&!rx_total){fprintf(stderr,"USB did not start RX; no valid call\n");break;}
-  if(now-last>1.0){last=now;a=health();{static int ph=-1,ps=-1,pse=-1,pa=-1,pr=-1;if(a.hook!=ph||a.status!=ps||a.sense!=pse||a.auxiliary!=pa||a.revision!=pr){fprintf(stderr,"[LINE] %.2fs hook=%d status=%d sense=%d aux=%d rev=%d\n",now-begin,a.hook,a.status,a.sense,a.auxiliary,a.revision);ph=a.hook;ps=a.status;pse=a.sense;pa=a.auxiliary;pr=a.revision;}}if(!apple_line_seized(&a)){fprintf(stderr,"Loop lost\n");fail=1;break;}}
+  if(now-last>1.0){last=now;a=health();{static int ph=-1,ps=-1,pse=-1,pa=-1,pr=-1;if(a.hook!=ph||a.status!=ps||a.sense!=pse||a.auxiliary!=pa||a.revision!=pr){fprintf(stderr,"[LINE] %.2fs hook=%d status=%d sense=%d aux=%d rev=%d\n",now-begin,a.hook,a.status,a.sense,a.auxiliary,a.revision);ph=a.hook;ps=a.status;pse=a.sense;pa=a.auxiliary;pr=a.revision;}}if(hw_dead){fail=1;break;}if(!hw_mode&&!apple_line_seized(&a)){fprintf(stderr,"Loop lost\n");fail=1;break;}}
   if(dg_hangup){result=5;break;}
   if(sit_hangup){result=6;break;}
   int state=me_get_state();
@@ -643,6 +663,8 @@ done:
  dying=1;
  for(int i=0;i<2*SLOTS;i++)if(slots[i].live)libusb_cancel_transfer(slots[i].t);
  while(active){struct timeval t={0,30000};libusb_handle_events_timeout(NULL,&t);}
+ if(hw_r10>=0)fprintf(stderr,"Loopback register restored: %s\n",reg_write(10,(unsigned char)hw_r10)==0&&reg_read(10)==hw_r10?"yes":"NO");
+ hw_finish();
  if(changed){int r=apple_line_release(reg_read,reg_write);fprintf(stderr,"On-hook confirmed: %s\n",r==0?"yes":"no");if(r!=0)result=2;}
  if(dte)bench_dte_close();
  if(engine)me_destroy();

@@ -18,6 +18,8 @@ None of this is built by the main `makefile` or run by the test tiers.
 | `phaseprobe.c` | On-hook USB OUT packet-phase probe (inconclusive: IN is constant on-hook) |
 | `loopprobe.c` | On-hook digital loopback check of the USB transmit path; needs no phone line. `gcc -O2 -I. -I/usr/include/libusb-1.0 loopprobe.c -lusb-1.0 -lm` |
 | `ecpost.c` | Applies the echo canceller to saved taps, for replays of calls recorded without it |
+| `hwloop.h`, `hwcall.sh` | A whole V.90 call through the modem's digital loopback against `v90_engine_peer`; no phone line. `bash hwcall.sh <name> <down\|up> <seconds> [HWLOOP_PPM=-44 HWLOOP_DRIFT_PPM=-0.5 HWLOOP_DROP_AT=30]`; needs the bulk PPP build, which is not in the repo |
+| `lcp_responder.py` | The PPP LCP peer on the far engine's PTY for `hwcall.sh` |
 | `usbreset.py` | `USBDEVFS_RESET` on the modem, rarely needed now |
 
 ## Build (on the bench host, from the repo root)
