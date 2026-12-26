@@ -807,3 +807,43 @@ alphabet capacity, sigma, LU, coefficients) to distinguish the next failure.
 A two-law unit sweep verifies legal candidates and refusal at LC8: the three
 LC/2 parity moduli reduce capacity from 36 to 33 bits; minimum even LC=10.
 All eight offline regression rows passed after the diagnostic addition.
+
+### 38.7/40 kbit/s wired boundary (2026-12-27)
+
+Same isolated CT 128/100 SmartLink/Asterisk path, same 64-state PCMU
+and two additional whole Jd repetitions with retrained Jp=38969c. The
+CPd diagnostic-only patch was now included in the Linux executable
+(SHA256 bf691d8de306b96f87ba06f051c1c2799384f5f5d51e9c5b63deb50f98643b6c);
+startup fixture passed before the calls. This is the vendor DSP in a
+software test rig, not an analogue hardware/ATA qualification.
+
+| Forced DRN | Actual rate D/U | CPd LC | Exact each way | Sustained PCM | Upstream receive time |
+|---|---|---:|---:|---|---:|
+| 12 | 48000/38666 | 36 | 256 KiB | yes | 66.314 s |
+| 13 | 48000/40000 → V.90 48000/31200 | 44 | 256 KiB | no | 113.178 s |
+
+DRN12: both endpoints reported 38666 PCM upstream; TRN2u sigma 25.66 DS0,
+B1u reference 0.9995 correlation and 0.0164 LU residual. Two rejected frames
+in first 10 s, none additional through 70 s, 140 accepted equaliser refits.
+No data retrain. Measured upstream payload 31.62 kbit/s; faster than the
+37.333-kbit/s arm but still limited by full-duplex link/payload overhead.
+
+DRN13: actual 40000 upstream accepted and B1u decoded all ones (reference
+0.9992, residual 0.0151 LU), but 44-point alphabet produced 12 rejected frames
+before the first rate-renegotiation request. Data refit residual 23.96 DS0,
+TRN2u design 25.66 DS0; 9.8 request correctly raised the sigma floor to 34.21
+DS0. Peer retrained via Tone A rather than completing renegotiation, then
+failed to supply SUVu/CPu by the deadline and fell to V.90 (31200 upstream).
+Both 256 KiB payloads still completed byte-exact with no DTE carrier loss,
+but took 113 s instead of 66 s. This is **not** a sustained 40k qualification.
+In particular, increasing the forced DRN is not a fix: the override ignores
+noise-based rate choice, including a renegotiation floor. Keep default
+adaptive design; do not deploy a forced rate. 38.666 kbit/s is now the highest
+sustained PCM upstream measured on this test path. The next real improvement
+is a better noise/constellation margin decision and peer renegotiation—not a
+higher forced rate.
+
+One MiB additional exact payload aggregate; all payloads compared independently.
+Updated the local repeat harness to distinguish exact delivery from sustained
+PCM and record every reported startup rate. Both test sessions completed;
+no ATA/PBX changes, no production processes stopped.
