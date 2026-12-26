@@ -3252,3 +3252,34 @@ Mac's disk filled during the first.
 - After, PPP into 2950, one at a time: Intel 54666, ESS 50666 twice, SM56 52000;
   each 20/20 echoes and pings, no bad frame, no late packet.
 - v90isdn runs the same binary and is not call-tested (Cisco and Diva off).
+
+## Deployed c0f69b8b (2026-12-26 18:42)
+
+Adds the x2 server's V.34 fallback for a caller without x2 and the x2 rate-record
+length (docs/x2_implementation.md); the rest since c23be8a8 is analogue-role and
+bench work. md5 `eb61a426…`; previous binary
+`/opt/v90ras/sip_v90_modem.pre-c0f69b8b`. Built in `/root/dep-c0f69b8b`, sources
+checked against the commit. v90ras and v90isdn restarted idle, 20 registrations.
+e2d4e984 (V.91) is not in it.
+
+Tests: fast tier 925 of 925. Slow tier 34 of 35, run on the tree with e2d4e984:
+the Courier-emulator x2 server retrain (`slow.list:115`) got no data under the
+parallel run. Alone it passes with the same output on c23be8a8, c0f69b8b and
+e2d4e984. The failed run's log was not kept, so load is only the likely cause.
+
+Afterwards, D-Modem callers one at a time, 120 LCP echoes and 120 pings of 1400
+bytes (about 336 kB each way); no `TX send late`:
+
+| Caller | Number | Result |
+|---|---|---|
+| Intel | 2950 | 54666/31200, V.42bis, 240 of 240, 0 bad frames |
+| ESS | 2950 | connected at 50666, V.42bis, 240 of 240, 0 bad frames, through its rate changes |
+| SM56 | 2950 | 52000/31200, V.42bis, 240 of 240, 0 bad frames |
+| Intel | 2959 (x2 line) | no connection in 60 s |
+
+- On the x2 line the server fell back to V.34 after 3 s, then retrained three
+  times for want of INFO1c. Before this build it hung up after 10 s, so it is no
+  worse. 2950 hunts to the x2 lines last.
+- The Diva transfers planned for this build were not run: the TopRouter
+  (192.168.88.62) did not answer from CT 117 and eicon420 did not resolve. v90isdn
+  is not call-tested.

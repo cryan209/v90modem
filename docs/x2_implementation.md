@@ -2416,4 +2416,9 @@ hung up, so Courier 6.5.4, which has no x2, got NO CARRIER.
 
 Checked: 6.5.4 connects at 33600/V.34 with exact data, 150,000 bytes each way;
 our V.34 caller with 0 to 500 ms of delay each way, mu-law and A-law, at 31200
-or 33600. Not tried on real hardware, or with other makes of modem.
+or 33600. Not tried on real hardware.
+
+**Open: the Intel caller does not connect.** D-Modem's Intel (`AT+MS=V90`, INFO0
+`21ff`) into the live x2 line 2959 on c0f69b8b, 26 December: the fallback came
+after 3 s, then "no INFO1c, retraining as V34 again" every 10.9 s, three times, until
+the caller's 60 s ran out. One call; the cause is not known.
