@@ -311,6 +311,37 @@ static void check_spec_encoder(v34_state_t *s)
     }
 }
 
+/* 10.1.3.9: "Prior to receiving the first MP sequence in Phase 4, the
+   precoding coefficients are initialized to 0.  If a Type 0 sequence is
+   received, the precoding coefficients are unaffected."  A peer may send MP1
+   at startup and MP0 in an 11.6 renegotiation, opened by either end. */
+static void check_reneg_keeps_precoder(void)
+{
+    int bits = 0;
+
+    for (int answering = 0; answering <= 1; answering++)
+    {
+        v34_state_t *s = v34_init(NULL, 3429, 28800, false, true,
+                                  count_primary_bit, &bits, NULL, NULL);
+        assert(s);
+        s->tx.precoder_coeffs[0].re = 597;
+        s->tx.precoder_coeffs[2].im = 718;
+        s->rx.last_rx_mp_valid = true;
+        s->rx.stage = V34_RX_STAGE_DATA;
+        assert((answering ? v34_answer_rate_renegotiation(s)
+                          : v34_start_rate_renegotiation(s)) == 0);
+        mp_or_mph_baud_init(s);
+        assert(s->tx.precoder_coeffs[0].re == 597);
+        assert(s->tx.precoder_coeffs[2].im == 718);
+        /* Startup and an 11.5 retrain begin from zero. */
+        s->tx.reneg_active = false;
+        s->rx.last_rx_mp_valid = false;
+        mp_or_mph_baud_init(s);
+        assert(s->tx.precoder_coeffs[0].re == 0 && s->tx.precoder_coeffs[2].im == 0);
+        v34_free(s);
+    }
+}
+
 static void check_v90_nominal_power_declaration(void)
 {
     /* Table 7/V.90: the nominal-power declaration must follow the selected
@@ -746,6 +777,8 @@ int main(void)
     check_hdx_primary_s_sequence();
     check_low_rate_mapping_bit_count();
     check_native_nonlinear_power();
+    check_reneg_keeps_precoder();
+    puts("PASS: 11.6 keeps the startup precoder until an MP1 replaces it (10.1.3.9)");
     puts("PASS: 8.2/9.3.2 low-rate mapping consumes the normative bit count");
     puts("PASS: 10.2.4.5 PPh preserves nominal control-channel power");
     puts("PASS: Table 23 note 2 source MPh bits 29:32 are zero in both call roles");

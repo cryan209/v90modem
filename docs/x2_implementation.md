@@ -2446,8 +2446,13 @@ One Broadcom call with no delay, on the Intel change alone, stopped in V.8 befor
 any retrain; it did not recur. Courier 6.5.4 connects at 33600/V.34 at three start phases, and 7.3.14 still
 connects as x2 (46666).
 
-**Open: SM56 gets no carrier from an x2 answerer**, before and after this. It never
-answers our x2 JM, `c1 45 13 10 8d`, so the call ends in V.8. The V.34 JM (no
-`8d`) and the V.90 one (`65 .. 47 8d`) both take it on. `8d` without the PCM offer is what
-it seems to refuse, but x2 callers need that octet. On the pilot number it only
-meets this when lines 1 to 7 are busy.
+**Fixed 26 December 2026: SM56 got no carrier from an x2 answerer.** It never
+answered our x2 JM, so the call ended in V.8. The cause is the carrier inversions
+an x2 JM has at each message's preamble (`v8_x2_phase_reversal`), not the `8d`
+octet, as this note first said: with the inversions off it connects at 33600 with
+`8d` still there, and a V.34 JM with the inversions and no `8d` fails the same
+way. Genuine x2 callers need them. When no CJ has come after 3 s of the JM
+(`V8_X2_JM_PLAIN_MS`), we now send it without them. SM56 into `AT+MS=X2,1` at
+line delays 0, 25, 40, 55, 70, 90, 115 and 140 ms: 8 of 8 at 33600 with LAPM and
+exact data, 0 before. This also needed the two V.34 fixes in
+`dmodem_interop.md` ("SM56 on V.34").

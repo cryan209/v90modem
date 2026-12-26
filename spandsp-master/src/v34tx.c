@@ -11016,10 +11016,14 @@ static void mp_or_mph_baud_init(v34_state_t *s)
         s->tx.negotiated_rates_valid = false;
         s->tx.negotiated_rate_a_to_c = 0;
         s->tx.negotiated_rate_c_to_a = 0;
-        /* Before the first MP, 10.1.3.9 initializes precoding coefficients
-           to zero.  A later MP0 leaves them unaffected; process_rx_mp only
-           replaces them when a valid MP1 arrives. */
-        if (!s->rx.last_rx_mp_valid)
+        /* Before the first MP in Phase 4, 10.1.3.9 initializes precoding
+           coefficients to zero.  A later MP0 leaves them unaffected;
+           process_rx_mp only replaces them when a valid MP1 arrives.  A rate
+           renegotiation (11.6) is later, though it clears last_rx_mp_valid
+           for its own exchange: the SM56 (D-Modem rig, 2026-12-26) sends MP1
+           at startup and MP0 from then on.  Zeroed here, our data went out
+           unprecoded and it retrained after every renegotiation. */
+        if (!s->rx.last_rx_mp_valid  &&  !s->tx.reneg_active)
         {
             memset(s->tx.precoder_coeffs, 0, sizeof(s->tx.precoder_coeffs));
             memset(s->rx.h, 0, sizeof(s->rx.h));

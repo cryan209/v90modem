@@ -69,6 +69,9 @@
 #include "spandsp/private/modem_connect_tones.h"
 #include "spandsp/private/v8.h"
 
+/* How long an answerer sends JM with the x2 inversions before trying without. */
+#define V8_X2_JM_PLAIN_MS               3000
+
 enum
 {
     /* Start point when sending CI */
@@ -1720,6 +1723,7 @@ SPAN_DECLARE(int) v8_rx(v8_state_t *s, const int16_t *amp, int len)
                        they answer with CJ; 5s loses the race, so allow 10s. */
                     s->negotiation_timer = milliseconds_to_samples(10000);
                     s->state = V8_JM_ON;
+                    s->jm_on_samples = 0;
                     conditionally_send_v92(s);
                     send_cm_jm(s);
                     s->modem_connect_tone_tx_timer = milliseconds_to_samples(75);
@@ -1751,6 +1755,7 @@ SPAN_DECLARE(int) v8_rx(v8_state_t *s, const int16_t *amp, int len)
                             fsk_tx_init(&s->v21tx, &preset_fsk_specs[FSK_V21CH2], get_bit, s);
                             s->negotiation_timer = milliseconds_to_samples(5000);
                             s->state = V8_JM_ON;
+                            s->jm_on_samples = 0;
                             conditionally_send_v92(s);
                             send_cm_jm(s);
                             s->modem_connect_tone_tx_timer = milliseconds_to_samples(75);
@@ -1778,6 +1783,7 @@ SPAN_DECLARE(int) v8_rx(v8_state_t *s, const int16_t *amp, int len)
                 /* Set the timeout for JM */
                 s->negotiation_timer = milliseconds_to_samples(5000);
                 s->state = V8_JM_ON;
+                s->jm_on_samples = 0;
                 conditionally_send_v92(s);
                 send_cm_jm(s);
                 s->modem_connect_tone_tx_timer = milliseconds_to_samples(75);
@@ -1828,6 +1834,22 @@ SPAN_DECLARE(int) v8_rx(v8_state_t *s, const int16_t *amp, int len)
                 s->result.status = V8_STATUS_FAILED;
                 report_event(s);
                 break;
+            }
+            /*endif*/
+            /* The x2 inversions are not V.8's, and the SM56 (D-Modem rig,
+               2026-12-26) never answers a JM that has them: it repeated its CM
+               for the whole JM, and took the same octets without inversions.
+               An x2 caller sends CJ about a second in, so after
+               V8_X2_JM_PLAIN_MS without one, go on with the plain JM.  The x2
+               server then falls back to V.34 for want of the x2 marker. */
+            if (s->x2_phase_reversal
+                &&
+                (s->jm_on_samples += len) >= milliseconds_to_samples(V8_X2_JM_PLAIN_MS))
+            {
+                span_log(&s->logging, SPAN_LOG_FLOW,
+                         "No CJ for the x2 JM in %d ms; sending it without the inversions\n",
+                         V8_X2_JM_PLAIN_MS);
+                s->x2_phase_reversal = false;
             }
             /*endif*/
             if (queue_contents(s->tx_queue) < 10)

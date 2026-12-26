@@ -3452,3 +3452,35 @@ on all nine peers using SM56 and PCTel V.90 and the other seven V.34.
 SM56 V.34 separately failed twice during establishment. These are offline
 emulations. Recheck ESS with
 `CHECK=1 bash tools/dmodem_matrix.sh "$out" '^ess_v34_v44_ulaw'`.
+
+### SM56 on V.34: a lost precoder and an early §11.6 (2026-12-26)
+
+SM56 into our V.34 answerer connected but got garbled data, or retrained until the
+call was lost. Two faults, both ours, both in our own optional §11.6 speed-up:
+
+- *Precoder zeroed.* V.34 10.1.3.9: the coefficients are 0 before the first MP of
+  Phase 4, and "If a Type 0 sequence is received, the precoding coefficients are
+  unaffected." SM56 sends MP1 with coefficients at startup and MP0 in a
+  renegotiation. `start_rate_renegotiation()` clears `last_rx_mp_valid` for its
+  own exchange, and `mp_or_mph_baud_init()` took that for a new Phase 4 and zeroed
+  them. Our data then went out unprecoded, and SM56 retrained after every §11.6.
+  They are now kept while `reneg_active`; startup and an §11.5 retrain still begin
+  from 0. Test: `v34_phase4_16pt_test` (`check_reneg_keeps_precoder`, which fails
+  without the fix).
+- *Asked too early.* The speed-up went out as soon as V.42 detection ended, in the
+  middle of XID/SABME. SM56 then gave up on V.42 and connected without it while we
+  went on sending LAPM. `v34_fall_forward_check_locked()` now waits for the data
+  link to be ready. Lowering the rate does not wait.
+
+`half_sm56` into `half_v90modem`, line delays 0, 25, 40, 55, 70, 90, 115 and 140 ms:
+
+| Build | `AT+MS=V34` | `AT+MS=X2,1` |
+|---|---|---|
+| Before | 0 of 4 | 0 (no carrier) |
+| Speed-up waits for the link, x2 JM fallback | 8 of 8 | 5 of 8 |
+| Precoder kept as well | 8 of 8 | 8 of 8 |
+
+Of the last 16 calls, 15 had no retrain, and all 11 speed-ups that were asked for on
+those calls were confirmed. The exception is `AT+MS=V34` at 70 ms: it started at
+33600 without LAPM, stopped decoding, and settled at 28800 after four retrains with
+exact data. Its later speed-up to 31200 still ended in a retrain. **Open.**

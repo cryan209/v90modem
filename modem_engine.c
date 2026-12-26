@@ -8720,6 +8720,13 @@ static bool v34_fall_forward_check_locked(void)
         g_v34_fb_low_since_ms = 0;
     }
 
+    /* A higher rate can wait for the link.  Detection is followed by XID and
+       SABME (V.42 7.2, 8.2), and an ask in between lands on them.  The SM56
+       (D-Modem rig, plain V.34, 2026-12-26) answers the ask with an 11.5
+       retrain, gives up on V.42 meanwhile and connects without it, so its DTE
+       got our LAPM flags as data.  The fall-back above is not held. */
+    if (!ds_link_is_ready(&g_data_stack))
+        return false;
     if (g_v34_ff_attempts >= me_v34_ff_param("ME_V34_FALL_FORWARD_MAX", 3))
         return false;
     if (g_v34_b1_up_n) {

@@ -69,6 +69,8 @@ struct v8_state_s
        V.8, whose CM a marginal answering detector may simply not hear. */
     float v21_tx_power;
     bool x2_phase_reversal;
+    /* Answering role: samples since JM began. */
+    int jm_on_samples;
     fsk_rx_state_t v21rx;
     queue_state_t *tx_queue;
     modem_connect_tones_tx_state_t ansam_tx;
