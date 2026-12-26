@@ -847,3 +847,64 @@ One MiB additional exact payload aggregate; all payloads compared independently.
 Updated the local repeat harness to distinguish exact delivery from sustained
 PCM and record every reported startup rate. Both test sessions completed;
 no ATA/PBX changes, no production processes stopped.
+
+### Minimal-alphabet CPd experiment and recent-error renegotiation (2026-12-27)
+
+The 38.666k CPd was 36 points; 40k (K=60) needs at least 40 even
+positive points with the three LC/2 parity intervals, but the discrete
+G.711 greedy spacing stepped from 36 to 44. The actual minimum gap dropped
+from about 128 to 96 DS0. The new opt-in `ME_V92_CPD_OPTIMIZE=1` searches
+exactly the minimum legal LC for the forced DRN. A bounded fixed-length
+path search on the codec grid minimizes a Gaussian adjacent-error proxy
+with a power penalty, then rejects solutions over the existing
+smaller-representative mean-square power surrogate, below the previous
+minimum gap, or above the previous maximum magnitude. It retains the old
+set if it cannot improve the proxy. This is not a BER prediction or a
+change to the default adaptive design; the optimizer only runs with the
+forced-rate experiment enabled.
+
+Measured-profile unit regression (sigma 25.66, LU 1441.45, 8 feedback taps,
+DRN13): PCMU LC44→40, decision-error proxy 0.019219→0.013448 (30% lower),
+normalized mean square 0.883003, minimum gap 193→194 in CPd coordinates.
+PCMA already had LC40 and remained unchanged. Both have legal product of
+moduli, power/spacing bounds, deterministic repeated builds. Mac/Linux
+spec-only and optimizer tests pass; both laws' default paired 56000/48000
+64-state calls exchange 32 KiB in each direction exactly. Code a7885360.
+
+Live isolated SmartLink/SIP PCMU 64-state, same two whole Jd repetitions
+and Jp settings as the previous failed forced DRN13 test. Linux optimizer
+build SHA256 43902eaf2563b76bff132b4af44e6515fe80e1ab3e853d6c19670d50db9a036b.
+First 256 KiB test: actual 48000/40000, 40 points, B1u correlation 0.9991,
+residual 0.0155 LU; 2 rejected frames in first 10 s and no further rejects
+through 70 s, no in-data retrain. Both payloads exact. Upstream 70.697 s
+(29.66 kbit/s), so higher negotiated speed did not establish higher net
+throughput than the preceding 38.666k arm.
+
+512 KiB repeat: same startup, two early rejected frames, then residual
+crept upward from 23.3 to 25.6 DS0 by 130 s. Four *lifetime* rejected frames
+triggered 9.8 even though the most recent residual (27.12) was below the
+28.23 DS0 trigger threshold. SmartLink stalled after SIP retrain/fallback;
+server verified 455809-byte prefix, client 517936 bytes, not full transfers.
+
+Code d04239c4 timestamps rejected frames with receive symbol clocks and
+counts four within the existing 6×4000-symbol (~3 s) residual window,
+while preserving the full lifetime counter. This avoids using old isolated
+errors as evidence of current line deterioration and does not disable the
+residual trigger. The erasure tests confirm exact receive-clock boundary,
+sparse four errors (two recent only), and clustered four (trigger); full
+B1u lock test on Mac and Linux passed. The existing forced residual 9.8
+paired-loop regression also completes renegotiation with no Tone A/no-E
+fallback. Tested isolated Linux SHA256
+df883cdc04cc6c9ab1ca5b0b96d2c829933a3792734d5273dba5b83e39d579bf.
+
+512 KiB retest: identical rise in residual, but no premature trigger at
+130 s. Actual residual criterion invoked at about 140 s (28.50 DS0, 3
+recent / 7 lifetime rejects). SmartLink retransmission/retrain recovered
+**V.92 48000/40000 again**, with no V.90 fallback; 524288 bytes each way
+received and peer-verified, independently compared on the Mac. Upstream
+179.678 s, downstream 133.077 s; both payloads exact, one in-data retrain
+and one startup retrain. This is not a continuous 512 KiB 40k qualification;
+clock/receiver residual drift and 9.8 peer interoperability are unresolved.
+One and a half MiB complete exact payloads across these successful 40k
+calls; no production or ATA configuration changes. Prefer adaptive rates
+until longer wire testing is reliable.
