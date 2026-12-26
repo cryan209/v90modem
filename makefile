@@ -210,7 +210,7 @@ V34_GARDNER_TEST_OBJS = v34_gardner_test.o
 V34_CARRIER_GRADIENT_TEST_OBJS = v34_carrier_gradient_test.o
 V90_UPSTREAM_HOLD_TEST_OBJS = v90_upstream_hold_test.o
 V90_UPSTREAM_SLIP_TEST_OBJS = v90_upstream_slip_test.o
-TEST_TARGETS += v34_carrier_gradient_test v90_upstream_hold_test v90_upstream_slip_test
+TEST_TARGETS += v34_carrier_gradient_test v90_upstream_hold_test v90_upstream_slip_test v92_refit_guard_test
 # The Apple coupler links CoreAudio/AVFoundation; its --rx-replay rows in
 # tests/fast.list run only on macOS.
 ifeq ($(UNAME_S),Darwin)
@@ -771,6 +771,9 @@ pcm-procedure-test: vpcm_loopback_test v92_proc_eval_test v92_mh_test v92_mh_lin
 # Diagnostic, not in `make test`: our V.92 upstream receiver against a model
 # of slmodemd's transmit chain (EQ_TAPS=63 locks it).
 v92_slm_chain_test: v92_slm_chain_test.o v92_p3_eq.o v92_upstream_rx.o v92_upstream_data.o
+	$(CC) $^ -o $@ -lm
+
+v92_refit_guard_test: v92_refit_guard_test.o v92_p3_eq.o
 	$(CC) $^ -o $@ -lm
 
 v92_b1u_lock_test: $(V92_B1U_LOCK_TEST_OBJS)

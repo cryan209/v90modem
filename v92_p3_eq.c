@@ -415,7 +415,7 @@ static void refit_finish(v92_p3_eq_t *eq)
     double atd[LS_MAX];
 
     eq->retime_hold = false;   /* the taps are solved for the instant */
-    track_held_frequency(eq);
+    const int accepted_before = eq->refits;
 
     static double mff[LS_MAX][LS_MAX + 1];
     double wff[LS_MAX];
@@ -436,12 +436,12 @@ static void refit_finish(v92_p3_eq_t *eq)
         /* Feedback is off: the feed-forward solution is the solve. */
         double fitff = 0.0;
 
+        if (!ff_ok)
+            goto rejected;
         for (int i = 0; i < n; i++)
             fitff += wff[i]*atd[i];
         eq->refit_resid = sqrt(fmax(eq->refit_dd - fitff, 0.0)/eq->refit_n);
-        if (!ff_ok) {
-            eq->refits_rejected++;
-        } else if (eq->refit_base > 0.0 && eq->refit_resid > 2.0*eq->refit_base) {
+        if (eq->refit_base > 0.0 && eq->refit_resid > 2.0*eq->refit_base) {
             eq->refits_rejected++;
         } else {
             if (eq->refit_base == 0.0)
@@ -453,11 +453,11 @@ static void refit_finish(v92_p3_eq_t *eq)
     } else {
         memcpy(eq->joint_m, eq->refit_m, sizeof(eq->joint_m));
         if (!solve_normal(eq->refit_m, dim, w))
-            return;
+            goto rejected;
         if (eq->fb_gain_max > 0.0
             && fb_peak_gain(w + n, eq->cfg.nfb, eq->fb_scale) > eq->fb_gain_max
             && !solve_fb_limited(eq, w))
-            return;
+            goto rejected;
         eq->refit_resid = joint_residual(eq, w);
         if (eq->refit_base > 0.0 && eq->refit_resid > 2.0*eq->refit_base) {
             eq->refits_rejected++;
@@ -475,6 +475,21 @@ static void refit_finish(v92_p3_eq_t *eq)
             eq->refits++;
         }
     }
+    /* V.92 9.6/9.8: the slope and new taps describe the same fit
+     * window. A burst can contaminate the slope even when its normal
+     * equations are rejected; re-timing the old taps then creates errors
+     * on a clean line. Commit frequency and sampling instant only with a
+     * fit that actually landed. Preserve the last good clock otherwise. */
+    if (eq->refits != accepted_before)
+        track_held_frequency(eq);
+    else
+        track_reset(eq);
+    return;
+
+rejected:
+    eq->refits_rejected++;
+    eq->have_joint = false;
+    track_reset(eq);
 }
 
 bool v92_p3_eq_step(v92_p3_eq_t *eq)

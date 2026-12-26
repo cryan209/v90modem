@@ -701,3 +701,32 @@ so we CONNECT anyway, but there was nothing to connect to.
 
 The same fall to V.34 was the whole of ESS's V.90 row. That one was ours;
 see row 12 of `docs/v90_phase3_4_spec_audit.md`.
+
+### Rejected equaliser refits must not change the clock (2026-12-27)
+
+The [libv90modem linear-receive work](https://github.com/v9x-labs/libv90modem/pull/182)
+motivated checking our independent held-frequency estimator (above). Our SIP
+path is byte-exact G.711, not the HT802's linear ADC, so its results are not
+directly interchangeable. In §9.6/§9.8 data/renegotiation refits, the slope and
+new tap solution represent the same window. We applied the slope before
+testing the fit's residual and displaced the old taps' sampling instant even
+when the fit was rejected.
+
+`v92_refit_guard_test`: four seeds, 64 equally spaced linear PCM levels, 20 ms
+noise burst late in a 4000-symbol refit, feed-forward-only and two-feedback-tap
+variants. All eight noisy fits rejected, but old code made 831 errors across
+the following 32,000 clean symbols; the matched control with frequency held
+made none. Commit the timing change only with an accepted fit: zero subsequent
+errors in all eight, and the eight matched clean fits still update the clock.
+The patch also checks normal-equation solve success before reading coefficients.
+
+Four full digital/analogue paired calls at 56000/48000, 32 KiB each way; eight
+more at that CONNECT rate with 20 ms of upstream substituted silence at 2.3
+or 5.1 seconds into data, 64 KiB each way; both laws, 16/64-state setting.
+All byte-exact (1.25 MiB total), plus startup, line-fixture and B1u lock tests.
+No live physical ATA test; no claims about real 48k performance yet.
+
+A matched rebuild with the original equaliser (same remaining objects) also
+passed all eight full-call gap rows, with identical simulated transfer times.
+These rows guard against regression; the demonstrated improvement is the
+post-burst receiver-level error count, not an observed throughput gain.

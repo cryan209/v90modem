@@ -230,8 +230,9 @@ bool v92_p3_eq_step(v92_p3_eq_t *eq);
 void v92_p3_eq_hold(v92_p3_eq_t *eq, bool hold);
 
 /* Held, but not on the frequency: the interpolator still advances at the
- * learned frequency, and every refit (v92_p3_eq_refit()) that finishes
- * corrects it by the drift the timing detector saw across its window.  For
+ * learned frequency, and every accepted refit (v92_p3_eq_refit())
+ * corrects it by the drift the timing detector saw across its window.
+ * Rejected windows leave the last good sampling instant and frequency intact.  For
  * V.92 data mode and the 9.8 renegotiations, where the equaliser is held for
  * good and refits are its only adaptation: a frequency frozen 1.5 ppm off
  * (ESS, whose clock slews through Phase 3) walks the sampling instant 0.02

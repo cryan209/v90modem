@@ -1149,6 +1149,7 @@ sh -c './engine_pair_test --both-env ME_V90_UPSTREAM_3429=0 --expect V90 --call-
 ./engine_pair_test --expect-hangup --both-env ME_MODE=v22 --seconds 60 --answer-env ME_DATA_FRAMING=v14 --call-at "AT+ES=3,2" --call-absent CONNECT --call-after ATI6 --call-expect "NO CARRIER|Originate, failed before data mode|Modem (protocol or training failure)"
 ./v92_startup_test
 ./v92_p3_rx_line_test
+./v92_refit_guard_test
 ./v92_proc_eval_test
 ./v92_mh_test
 ./v92_mh_line_test
