@@ -1081,6 +1081,10 @@ sh -c './engine_pair_test --both-env ME_V90_UPSTREAM_3429=0 --expect V90 --call-
 # data and then hears digital silence for S10 (1.4 s) hangs up instead of
 # retraining into nothing.  A 40 ms gap holds.
 ./engine_pair_test --expect V34 --both-env ME_MODE=v34 --payload-printable X --payload-reps 128 --hold-seconds 30 --gap-ms 40 --gap-after-ms 0 --seconds 60
+# Short periodic noise bursts (20 ms, carrier-relative SNR), not missing samples.
+# These must still deliver the complete binary stream without PHY reacquisition.
+./engine_pair_test --expect V34 --expect-connect 33600 --both-env ME_MODE=v34 --both-env ME_V34_BAUD=3429 --both-at ATS2=255 --both-at "AT\N4" --payload-random-bytes 16384 --payload-exact --seconds 60 --burst-to-call 20 --burst-period-ms 740 --call-nolog "data mode has stopped decoding" --both-nolog "retrain attempt="
+./engine_pair_test --expect V90 --alaw --both-env ME_MODE=v90 --call-env ME_V90_ROLE=analogue --both-at ATS2=255 --both-at "AT\N4" --both-at AT+PIG=1 --payload-random-bytes 16384 --payload-exact --seconds 60 --burst-to-answer 26 --burst-period-ms 500 --both-nolog "retrain attempt="
 # The PCM analogue receiver also observes S10. On A-law, idle decodes to
 # +/-8; S10=5 still clears after 500 ms, while 255 holds through a 2 s gap.
 ./engine_pair_test --expect-hangup --seconds 35 --both-env ME_MODE=v90 --both-env ME_V90_UPSTREAM_3429=0 --both-at AT+DS=0 --payload-printable RR --payload-reps 128 --call-env ME_V90_ROLE=analogue --answer-env ME_TX_DISRUPT_AFTER_MS=1600 --answer-env ME_TX_DISRUPT_MS=5000 --call-log 'no line signal for 1400 ms' --call-expect 'CONNECT 31200|NO CARRIER'
