@@ -18,7 +18,7 @@
  *                    [--both-after CMD] [--call-after CMD] [--answer-after CMD]
  *                    [--expect-hangup] [--expect-no-connect] [--payload-lines N]
  *                    [--payload-printable PREFIX] [--payload-reps N]
- *                    [--payload-random-bytes N] [--payload-first]
+ *                    [--payload-random-bytes N] [--payload-first | --payload-exact]
  *                    [--max-connect-gap-ms MS]
  *                    [--delay-frames N] [--delay-to-call N] [--delay-to-answer N]
  *
@@ -67,6 +67,8 @@
  * somewhere in the stream, which passes a V.14 call that delivers junk
  * characters ahead of it (multi_line_test, 2026-11-12).
  *
+ * --payload-exact additionally forbids trailing bytes after the payload.
+ * Use it for binary data-mode tests without post-transfer AT commands.
  * --delay-frames N makes each direction of the line N whole 20 ms frames
  * longer (--delay-to-call / --delay-to-answer set one direction), as a SIP
  * path's packetisation and playout do; the bare pair has almost none.
@@ -76,6 +78,11 @@
  * --loop-noise-to-call X / --loop-noise-to-answer X to one direction only, as
  * the lab's Terminals line does for a single analogue loop.
  *
+ * --burst-to-call DB / --burst-to-answer DB inserts frame-aligned 20 ms
+ * Gaussian hits at DB dB below that frame's pre-codec RMS, every 500 ms
+ * (--burst-period-ms N), beginning one period after payload starts.
+ * Only the selected receiver hears the impairment; no samples are inserted
+ * or removed; reports the actual number of hits and pre-codec SNR.
  * --loop-echo-db X returns each end's own transmit signal to its receiver,
  * using the three-tap hybrid from v34_duplex_test. X is nominal return loss.
  * --loop-echo-to-call X and --loop-echo-to-answer X set one path at a time.
@@ -209,6 +216,11 @@ static int fdm_open(int alaw, int slot, int fs, int taps, int bank_slots,
    2500 x 10^(-X/20) added to each direction's expanded G.711 and requantised,
    as the codec at each end of an analogue loop does.  Same generator (an LCG,
    twelve uniforms), seeded per direction. */
+static double g_burst_ratio[2];
+static int g_burst_period = 25;  /* 500 ms, frames */
+static long g_burst_age = -1;
+static unsigned g_burst_count[2];
+static double g_burst_signal_power[2], g_burst_noise_power[2];
 static double g_loop_noise_rms[2];   /* [k]: noise into side k */
 static uint32_t g_loop_state[2] = { 1234u ^ 0x1b873593u, 1234u ^ 0x5bd1e995u };
 
@@ -256,10 +268,27 @@ static size_t bearer(int k, const uint8_t *from, const uint8_t *local_tx, uint8_
     float x[2*FRAME + 4];
     int nw, n;
 
-    if (!g_fdm.on && (g_loop_noise_rms[k] > 0.0 || g_loop_echo[k].gain > 0.0)) {
+    double burst_rms = 0.0;
+    if (!g_fdm.on && g_burst_ratio[k] > 0.0 &&
+        g_burst_age >= g_burst_period && g_burst_age % g_burst_period == 0) {
+        double sum = 0.0;
+        for (int i = 0; i < FRAME; ++i) {
+            double v = g_fdm.alaw ? alaw_to_linear(from[i]) : ulaw_to_linear(from[i]);
+            sum += v*v;
+        }
+        burst_rms = sqrt(sum/FRAME)*g_burst_ratio[k];
+        g_burst_signal_power[k] += sum;
+        ++g_burst_count[k];
+    }
+    if (!g_fdm.on && (burst_rms > 0.0 || g_loop_noise_rms[k] > 0.0 || g_loop_echo[k].gain > 0.0)) {
         for (int i = 0; i < FRAME; i++) {
             double v = g_fdm.alaw ? alaw_to_linear(from[i]) : ulaw_to_linear(from[i]);
 
+            if (burst_rms > 0.0) {
+                double noise = burst_rms*loop_gaussian(k);
+                g_burst_noise_power[k] += noise*noise;
+                v += noise;
+            }
             if (g_loop_noise_rms[k] > 0.0)
                 v += g_loop_noise_rms[k]*loop_gaussian(k);
             if (g_loop_echo[k].gain > 0.0) {
@@ -587,6 +616,7 @@ int main(int argc, char **argv)
     const char *payload_printable = NULL;
     int payload_reps = 4;
     int payload_first = 0;
+    int payload_exact = 0;
     int payload_random_bytes = 0;
     int payload_start_frame = -1;
     int fax_hdlc = 0;
@@ -690,6 +720,28 @@ int main(int argc, char **argv)
             if (strcmp(argv[i], "--loop-noise-to-call"))
                 g_loop_noise_rms[1] = rms;
             i++;
+        } else if ((!strcmp(argv[i], "--burst-to-call") ||
+                    !strcmp(argv[i], "--burst-to-answer")) && i + 1 < argc) {
+            int k = !strcmp(argv[i], "--burst-to-answer");
+            char *end;
+            const char *arg = argv[++i];
+            double db = strtod(arg, &end);
+            if (end == arg || *end || !isfinite(db) || db < 0.0 || db > 80.0) {
+                fprintf(stderr, "burst SNR must be 0..80 dB\n");
+                return 2;
+            }
+            g_burst_ratio[k] = pow(10.0, -db/20.0);
+        } else if (!strcmp(argv[i], "--burst-period-ms") && i + 1 < argc) {
+            char *end;
+            const char *arg = argv[++i];
+            long ms = strtol(arg, &end, 10);
+            if (end == arg || *end || ms < 40 || ms > 60000 || ms % 20) {
+                fprintf(stderr, "burst period must be 40..60000 ms, multiple of 20\n");
+                return 2;
+            }
+            g_burst_period = (int)(ms/20);
+        } else if (!strcmp(argv[i], "--payload-exact")) {
+            payload_first = payload_exact = 1;
         } else if (!strcmp(argv[i], "--payload-first")) {
             payload_first = 1;
         } else if ((!strcmp(argv[i], "--loop-echo-db")
@@ -815,6 +867,7 @@ int main(int argc, char **argv)
                     "       [--both-at CMD] [--call-at CMD] [--answer-at CMD]\n"
                     "       [--both-after CMD] [--call-after CMD] [--answer-after CMD] [--fax-hdlc]\n"
                     "       [--loop-echo-db DB | --loop-echo-to-call DB | --loop-echo-to-answer DB]\n"
+                    "       [--burst-to-call DB | --burst-to-answer DB] [--burst-period-ms N]\n"
                     "       [--loop-echo-delay SAMPLES] [--max-connect-gap-ms MS]\n"
                     "       [--fdm-slot K [--fdm-rate HZ] [--fdm-taps P] [--fdm-bank-slots N]\n"
                     "        [--fdm-level-dbfs L] [--fdm-tap PATH] [--fdm-call-linear]]\n", argv[0]);
@@ -822,6 +875,14 @@ int main(int argc, char **argv)
         }
     }
 
+    if (payload_exact && (side[0].n_after || side[1].n_after || expect_hangup || no_connect)) {
+        fprintf(stderr, "--payload-exact needs a connected transfer with no post-transfer AT commands\n");
+        return 2;
+    }
+    if ((g_burst_ratio[0] || g_burst_ratio[1]) && fdm_slot >= 0) {
+        fprintf(stderr, "burst impairment needs the direct G.711 bearer\n");
+        return 2;
+    }
     if (gap_ms > 0.0 && fdm_slot >= 0) {
         fprintf(stderr, "--gap-ms needs a byte-exact bearer, not --fdm-slot\n");
         return 2;
@@ -924,6 +985,7 @@ int main(int argc, char **argv)
     for (int f = 0; f < frames; f++) {
         uint8_t next[2][2*FRAME];
 
+        g_burst_age = payload_start_frame < 0 ? -1 : f - payload_start_frame;
         /* --gap-ms: the destination hears digital silence instead;
            with --gap-insert the transmitter's audio after the gap stays
            delayed by its length for the rest of the call. */
@@ -1021,6 +1083,17 @@ int main(int argc, char **argv)
             usleep(1000);
     }
 
+    g_burst_age = -1; /* no further hits during post-transfer commands */
+    for (int k = 0; k < 2; ++k) {
+        if (g_burst_ratio[k] > 0.0) {
+            printf("  burst %s: %u hits (%u samples), measured %.2f dB SNR before codec\n",
+                   side[k].name, g_burst_count[k], FRAME*g_burst_count[k],
+                   g_burst_noise_power[k] > 0.0 ?
+                       10.0*log10(g_burst_signal_power[k]/g_burst_noise_power[k]) : -1.0);
+            if (!g_burst_count[k] || g_burst_noise_power[k] <= 0.0)
+                failed = 1;
+        }
+    }
     if (payload_random_bytes && payload_start_frame >= 0) {
         for (int k = 0; k < 2; ++k) {
             if (side[1-k].payload_received_frame < 0) continue;
@@ -1261,6 +1334,10 @@ int main(int argc, char **argv)
 
                 printf("  %-6s FAIL: %zd octets reached the %s DTE between CONNECT and its text\n",
                        s->name, hit ? (ssize_t)(hit - (f->dte + at)) : -1, f->name);
+                failed = 1;
+            } else if (payload_exact && at + s->payload_len != f->dte_len) {
+                printf("  %-6s FAIL: %zu trailing octets reached the %s DTE\n",
+                       s->name, f->dte_len - at - s->payload_len, f->name);
                 failed = 1;
             }
         }

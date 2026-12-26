@@ -2070,3 +2070,84 @@ only reaches on some receivers (33.4-34.5); 2800 already reached 26400 at 48
 dB live (35.4-36.6 against 35.4), so there the refit mainly moves the 38-44 dB
 lines up. The fast-tier 2400/35 dB row, which asked 19200, now asks 21600 both
 ways (1M bits clean) and moves to 33 dB for the 19200 rung.
+
+## Short noise bursts and carrier tracking (2026-12-26)
+
+Independent libv90modem 0.10.2 (62865eb, 25 December) reports that a
+20 ms burst could disrupt its V.34 receive carrier loop until a subsequent
+renegotiation. Its own implementation (`modem/v34up.c`, `hit_held`)
+saves the settled frequency and recent phase estimate, then coasts on
+that estimate for a bounded interval (100 symbols). See
+[release 0.10.2](https://github.com/v9x-labs/libv90modem/releases/tag/v0.10.2)
+and its `docs/limits.md`.
+
+The receiver here is different: in the plain V.34 T/2 path, the
+decision-directed derotator only integrates a sufficiently close lattice
+decision (squared distance < 0.35), and its LMS has an additional
+whole-receiver health gate. In the V.90 V.34-upstream T/3 path, erased
+symbols already coast the carrier and the dense-data fourth-power
+frequency estimator can be held. These mechanisms are not equivalent to
+a saved-phase rollback, but they make a blind transplant unjustified.
+
+The new `engine_pair_test --burst-to-call DB` or `--burst-to-answer DB`
+injects exactly a 160-sample Gaussian burst relative to the expanded
+frame's RMS, once every 500 ms (configurable with `--burst-period-ms`),
+starting after payload begins. Unselected and non-burst frames preserve
+the direct G.711 bearer; the tool reports injected samples and measured
+pre-codec SNR and fails if no hit occurred. `--payload-exact` additionally
+rejects extra or missing DTE bytes before or after the known payload.
+
+Matched tests (each 65,536 independent pseudorandom bytes in each
+direction; V.42 LAPM; 20 ms bursts, 14/20/26 dB SNR) used seven V.34
+cases at 33,600 both ways, both G.711 laws and both receiver roles,
+plus three V.90 upstream cases at 56,000/31,200 (PCMU). **All ten
+stock-engine calls passed, 527 total bursts, no PHY stops or retrains.**
+Repeating all ten with `ME_V42_SREJ=1` on both sides also passed, with
+379 total bursts (the transfers finished sooner). Average goodput
+toward the impaired receiver improved from 19.642 to 27.313 kbit/s
+(+39.1%); aggregate retransmitted I-frame counts in the logged complete
+two-second statistics windows fell from 2,718 to 579. Both arms had
+zero reported T401 expiries. The larger count in the slower arm partly
+reflects the longer exposure; no claim of equal burst counts. SREJ
+remains opt-in. These are two-engine simulated G.711 tests, not real-line
+results, and do not justify a default carrier-loop change. Two shorter
+exact-payload regressions are in `tests/fast.list`.
+
+### Independent peer and the periodic LAPM timer trap
+
+Rebuilt the 0.10.2 independent library for macOS and used the existing
+public-API G.711 interop wrapper. With actual 20 ms Gaussian bursts
+26 dB below signal into our receiver, all four V.34 calls (both laws,
+both roles) passed 65,536 bytes each direction, 56 hits per call.
+Library reports 33,600 transmit / 31,200 receive. In reverse V.90,
+noise into the independent library's V.34 upstream receiver also passed
+both laws at 56,000/28,800. V.90 PCMU with noise into our answerer passed
+at 42,666/31,200.
+
+A different failure was reproducible in the independent V.90 PCMA
+caller at 41,333/31,200: our answerer received the first 65,413 of
+65,536 bytes exactly, then `NO CARRIER`. The other direction was exact.
+The remaining 123 octets were queued in the final unacknowledged
+I-frame. The peer's public EC status reported 245 retransmitted I-frames,
+then one outstanding frame with no subsequent retransmissions. Its
+T401 polls fell at 43.280, 44.280, ... 53.280 simulated seconds, precisely
+on the 500 ms burst cadence (first payload 15.780 s). No PHY loss of
+lock before the link failure: the receiver's residual carrier stayed
+near zero, with normal lattice error and zero shell-index errors in
+the final diagnostic windows. A clean control and a 520 ms hit cadence
+both passed. A host-side test wrapper config changing **only the peer's**
+T401 from 1000 to 1020, 1087, or 1100 ms allowed the missing I-frame to
+be retransmitted once, and all three 64 KiB duplex calls finished
+exactly with no retrain. This points to timer phase rather than a
+carrier-loop runaway. The independent library does not negotiate SREJ.
+
+The old wrapper called `v90m_ec_tick`; the newer paired
+`v90m_ec_tick_modem` API instead requested a retrain on the same
+unanswered polls. With the default timer and that API the failing
+500 ms cadence passed: one retrain at 46.280–54.700 s restored
+42,666/28,800 and the 123-byte tail arrived intact by 55.580 s,
+64 KiB in each direction. This qualifies recovery of the current
+API, not a bug in the deployed ATA. Changing a test timer avoids the
+retrain, but is not a product change or a universal noise remedy.
+No modifications to either receiver were justified by the traces,
+and none were made.
