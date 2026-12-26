@@ -701,3 +701,64 @@ so we CONNECT anyway, but there was nothing to connect to.
 
 The same fall to V.34 was the whole of ESS's V.90 row. That one was ours;
 see row 12 of `docs/v90_phase3_4_spec_audit.md`.
+
+## Independent Sippymodem PCM upstream (2026-12-26)
+
+Peer aa3d8c515bc44e5fb0dde58a9985a887e44d16fe. The initial V.92-only
+connection failures were not a trellis-64 issue. Three separate problems
+were identified:
+
+1. As analogue modem, our CPd validator rejected a compact 48 kbit/s
+   constellation with 39 positive points. V.92 §6.4.2 uses signed indices
+   [-LC, LC). Ordinary intervals require LC >= ceil(Mi/2); the fourth
+   interval requires LC >= Mi for both convolutional parity values. The
+   unconditional old LC >= Mi check was too tight. Corrected in e9819417.
+2. After that correction, we sent B1u but the peer did not enter its B1u
+   receiver. The actual upstream recording located the first B1u symbol at
+   sample 105628 (correlation 0.999904 across four frames), so E2u was at
+   105616..105627. The peer's E2u eligibility gate was still false until
+   sample 105650; it had already received 22 B1u symbols. The initial
+   marker was never eligible, rather than mistrained or decoded with
+   incorrect trellis. One extra complete acknowledged SUVu (36 symbols
+   in the 4-point TRN2u case) lets the gate open. The option preserves the
+   continuous coder and the actual negotiated CPd; no manufactured E2u,
+   B1u or forced CONNECT. It is confined to initial training, not §9.8
+   renegotiation or §9.11 cleardown.
+3. As digital modem, the peer received our SUVd and rejected every CPd as
+   invalid (not CRC mismatch). Its CPd magnitude representation is signed
+   int16_t; our positive values reached 60991. Using a 32767 magnitude
+   bound in the design and recomputing G keeps the same physical codec
+   targets with smaller coordinate values. The peer accepted CPd with 108
+   positive points, maximum 31319 and gain 37 instead of 19 (4G in Q0.16).
+   The received B1u decoded to known ones with correlation 1.000000.
+   The independent receiver also completed a §9.8 renegotiation and
+   preserved the LAPM payload.
+
+The two peer accommodations are opt-in via `ME_V92_SIPPY_COMPAT=1`. They
+do not modify default V.92 operation, declared trellis, rate ceiling,
+or error-control protocol. Tests additionally verify the signed-bound
+CPd retains the same point count, rate and physical levels within two
+DS0 units on both laws, and reject missing ordinary/trellis equivalence
+classes. Existing core/spec tests pass with default and compatibility
+settings.
+
+Four offline G.711 calls (both roles, both laws) negotiated genuine
+56,000/48,000 bit/s V.92 PCM, LAPM/V.42bis, and transferred 65,536
+pseudorandom bytes each direction exactly (512 KiB total). Analogue
+v90modem also passed raw async 64 KiB each way on both laws. Live
+localhost SIP calls in each direction passed 64 KiB each way with LAPM
+and clean ATH, confirming genuine bidirectional PCM on the peer. These
+are digital-path tests, not analogue-loop or physical ATA qualification.
+Use `tools/v91_sippy_sip_test.py --mode v92` with the two executable
+paths, caller/law options and a fresh output directory; the harness checks
+the peer's explicit PCM-upstream and directional rate report before
+testing the payload.
+
+The final live matrix also covered the other law/role combinations:
+PCMA v90modem caller (two calls including redial without restarting,
+131,072 bytes each direction in 23.985/23.965 s) and PCMU Sippymodem
+caller (131,072 each direction in 23.525 s). All five live calls negotiated
+56,000/48,000 PCM, transferred an aggregate 1 MiB byte-perfect and cleared
+down. The additional acknowledged SUVu occurred once on each of the two
+successive analogue calls. Full default V.92 startup suite: 76 PASS lines;
+opt-in core suite exit 0.

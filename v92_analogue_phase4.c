@@ -24,6 +24,7 @@ struct v92a4_s {
      * transmitter stays in repeated-CPu mode until E; ed_seen is 9.6.2.1.4's
      * alternative to an acknowledged CPd/SUVd. */
     bool cpu_repeat, ed_seen;
+    bool confirm_suvu, confirmation_sent;
     unsigned symbols, stage_symbols, cpu_end, round_trip_symbols;
     bool peer_cleardown, cpd_ack_seen, local_cleardown;
     unsigned cleardown_at;            /* 0 = not scheduled */
@@ -147,6 +148,8 @@ v92a4_t *v92a4_init(const v90_analogue_phase4_config_t *cfg,
     s->law = (v91_law_t)cfg->law;
     s->rate_mask = rate_mask;
     s->round_trip_symbols = round_trip_symbols;
+    const char *confirm = getenv("ME_V92_SIPPY_COMPAT");
+    s->confirm_suvu = confirm && !strcmp(confirm, "1");
     v90_analogue_phase4_set_control_receiver(s->rx, control, s);
     uint8_t cw = v91_ucode_to_codeword((v91_law_t)cfg->law, cfg->u_info, true);
     v90a_linear_set_reference(s->linear, cfg->u_info,
@@ -375,8 +378,20 @@ static int16_t sample(v92a4_t *s)
             }
             if (s->ack_sent && (s->remote_ack || s->ed_seen) && s->cpd_seen
                 && s->cpu.drn != 0 && !s->peer_cleardown) {
-                s->stage = V92A4_E;
-                s->stage_symbols = 0;
+                /* Optional peer timing accommodation: one complete SUVu'
+                 * before initial E2u. Some digital receivers gate E2u
+                 * until their estimated round trip after the last ACK.
+                 * Keep the real CPd and continuous TRN2u coder; never
+                 * change 9.8/9.11 or repeat confirmation indefinitely. */
+                if (s->confirm_suvu && !s->confirmation_sent && !s->rn) {
+                    s->confirmation_sent = true;
+                    fprintf(stderr, "[V92A] extra acknowledged SUVu before E2u\n");
+                    if (!message(s, false))
+                        fail(s, "cannot encode confirmation SUVu");
+                } else {
+                    s->stage = V92A4_E;
+                    s->stage_symbols = 0;
+                }
             } else if (!message(s, s->suvd && (!s->cpu_sent
                          || s->cpu_retry || s->cpu_repeat))) {
                 fail(s, "cannot encode Phase-4 control message");
