@@ -814,6 +814,42 @@ static void test_su(bool alaw)
     printf("PASS: Su transitions, phase ambiguity and silence rejection %s\n", alaw ? "PCMA" : "PCMU");
 }
 
+/* §6.4.1 / Table 30: a candidate's twelve actual modulus values,
+ * including the three parity intervals, decide whether even the minimum
+ * negotiated PCM rate is feasible. Failure leaves a candidate available for
+ * the timeout diagnostic but does not authorize its transmission. */
+static void test_cpd_minimum_alphabet(void)
+{
+    static const double sigmas[] = {10, 25, 50, 100, 200, 400, 800};
+    for (int law = 0; law < 2; law++) {
+        int valid = 0, refused = 0;
+        for (size_t i = 0; i < sizeof(sigmas)/sizeof(sigmas[0]); i++) {
+            v90_state_t *digital = v90_init_data_pump(law ? V90_LAW_ALAW : V90_LAW_ULAW);
+            v92_cpd_frame_t cp;
+            assert(digital);
+            v90_enable_v92_mode(digital);
+            assert(v90_set_v92_upstream_noise(digital, sigmas[i], 1440.0));
+            bool ok = v90_build_v92_cpd_frame(digital, &cp);
+            __uint128_t product = 1;
+            for (int j = 0; j < 12; j++)
+                product *= cp.moduli[j];
+            if (ok) {
+                assert(cp.selected_upstream_drn >= 1);
+                assert(product >= ((__uint128_t)1 << (2*(cp.selected_upstream_drn + 17))));
+                assert(cp.set_sizes[0] >= 10);
+                valid++;
+            } else {
+                assert(product < ((__uint128_t)1 << 36));
+                refused++;
+            }
+            printf("CPd %s sigma %.0f candidate LC %u %s\n", law ? "PCMA" : "PCMU",
+                   sigmas[i], (unsigned)cp.set_sizes[0], ok ? "valid" : "refused");
+            v90_free(digital);
+        }
+        assert(valid > 0 && refused > 0);
+    }
+}
+
 static void test_filter_baseline(void)
 {
     v90_state_t *digital = v90_init_data_pump(V90_LAW_ULAW);
@@ -1207,6 +1243,7 @@ int main(int argc, char **argv)
         test_spec_scr(false);
         test_spec_scr(true);
         test_spec_trn2u_contexts();
+        test_cpd_minimum_alphabet();
         test_filter_baseline();
         return 0;
     }
@@ -1309,6 +1346,7 @@ int main(int argc, char **argv)
     test_phase3_line(true, true, 0.5, 25.0);
     test_sd_onset_sweep(false);
     test_sd_onset_sweep(true);
+    test_cpd_minimum_alphabet();
     test_filter_baseline();
     test_su(false);
     test_su(true);

@@ -9462,11 +9462,32 @@ static bool v92_cpd_deadline_expired_locked(void)
                "(+5 x %d ms round trip); initiating a §9.5.1.1 retrain "
                "without the PCM upstream (%d of %d)\n", deadline_ms, rtd/8,
                g_v90_abandon_retrains, ME_V90_MAX_ABANDON_RETRAINS);
-    else
+    else {
         ME_LOG("[ME] V.92 9.6.1.1.2: no CPd designable from the TRN2u %d ms after "
                "SUVu (+5 x %d ms round trip); initiating a §9.5.1.1 retrain "
                "(%d of %d)\n", deadline_ms, rtd/8, g_v90_abandon_retrains,
                ME_V90_MAX_ABANDON_RETRAINS);
+        /* Separate a noise/power-limited constellation from an encoder
+         * failure. One diagnostic at timeout, never per media callback.
+         * The frame builder uses const state and cannot change the offer. */
+        v92_cpd_frame_t cp;
+        bool designable = v90_build_v92_cpd_frame(g_v90, &cp);
+        double alphabet_bits = 0.0;
+        for (int i = 0; i < 12; i++) {
+            if (cp.moduli[i] == 0) {
+                alphabet_bits = 0.0;
+                break;
+            }
+            alphabet_bits += log2((double)cp.moduli[i]);
+        }
+        ME_LOG("[ME] V.92 CPd design timeout: candidate=%s LC=%u alphabet=%.2f bits "
+               "(min 36), TRN2u sigma=%.2f DS0 (DFE %.2f), LU=%.1f DS0, "
+               "feedback taps=%u; no unsupported CPd emitted\n",
+               designable ? "valid" : "invalid", (unsigned)cp.set_sizes[0],
+               alphabet_bits, g_v92_trn2u_sigma, g_v92_trn2u_sigma_dfe,
+               g_v92_trn2u_npow ? sqrt(g_v92_trn2u_pow/g_v92_trn2u_npow) : 0.0,
+               (unsigned)cp.lp1);
+    }
     trace_phase("V92 CPd deadline -> retrain");
     return true;
 }

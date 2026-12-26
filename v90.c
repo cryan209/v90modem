@@ -1519,8 +1519,12 @@ bool v90_build_v92_cpd_frame(const v90_state_t *s, v92_cpd_frame_t *out)
      * 16-unit step at the bottom of the set against a measured TRN2u noise
      * of ~30-60 units (slmodemd, slm-r7-v92-in-1), and its 41333 bit/s
      * could not be decoded at any equaliser.  Keep the points at least
-     * 2 x margin x sigma apart; never fewer than 8 (drn 1 needs 8^12 >= 2^36),
-     * relaxing the spacing if the noise would leave fewer. */
+     * 2 x margin x sigma apart; the initial spacing loop counts at least
+     * eight codec points, relaxing that preliminary spacing if necessary.
+     * The final modulus/power check below is authoritative: with the three
+     * parity intervals using LC/2, drn 1 requires LC^12/8 >= 2^36, so an
+     * even LC of at least ten is needed (eight points cannot carry it).
+     * Do not transmit a CPd if the final alphabet cannot meet the minimum. */
     double spacing = 0.0;
     double scale;                 /* DS0 linear level -> CPd point */
 
