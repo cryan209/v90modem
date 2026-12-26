@@ -730,3 +730,26 @@ A matched rebuild with the original equaliser (same remaining objects) also
 passed all eight full-call gap rows, with identical simulated transfer times.
 These rows guard against regression; the demonstrated improvement is the
 post-burst receiver-level error count, not an observed throughput gain.
+
+### Reject a grossly inconsistent B1u reference solve (2026-12-27)
+
+Wired SmartLink call on vmhost CT 128 (server), CT 100 (caller), through
+Asterisk on tinyprox, 64-state V.92. The initial clock-only build hit a normal
+Phase 3 retrain, then negotiated 34666 upstream and did not find B1u with the
+old whole-sample rounding (correlation 0.496). Combining the in-progress
+main-checkout timing/capture and precoder corrections in an isolated build
+preserved the fractional timing; now a B1u candidate correlated at 0.7297,
+but its least-squares fit had a residual of **0.8247 LU** (the CPd-constrained
+previous fit 0.0239 LU). The candidate replaced the good TRN2u taps, B1u failed
+and the call fell to V.90. Correlation alone is not proof that the known
+reference fit is valid. In §9.6.1, keep the prior trained taps if the residual
+energy exceeds 25% of the reference energy (grossly inconsistent fit; a
+conservative 6 dB bound). The existing outlier rejection still handles rare
+alternate precoder class members. The failure is signalled as -2, leaving
+the tap, feedback and timing state unchanged.
+
+A separate 576-symbol, 7-tap synthetic test reaches correlation 0.7673 with
+0.6533 LU residual: old code committed the bad fit, new code rejects and
+preserves the previous taps. Matched clean reference (correlation 1.0,
+0.0009 LU residual) still installs the new taps. This is not a physical modem
+qualification by itself.

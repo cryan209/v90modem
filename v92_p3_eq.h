@@ -321,7 +321,8 @@ int v92_p3_eq_captured(const v92_p3_eq_t *eq);
  * correlation, then solve the feed-forward taps by least squares against it
  * over ref[skip..nref) and switch to them (feedback off, as
  * v92_p3_eq_use_ff()).  Returns the solve's rms residual, or a negative value
- * if the reference was not found (*corr below min_corr) or the solve failed;
+ * if the reference was not found (*corr below min_corr), the solve failed,
+ * or a correlated candidate has a gross residual (return -2);
  * *at is ref[0]'s index in the capture.  Targets more than six rms residuals
  * off (a precoder class member the peer chose differently) are left out and
  * the solve repeated, at most 1 in 16 of them; v92_p3_eq_ref_outliers() says

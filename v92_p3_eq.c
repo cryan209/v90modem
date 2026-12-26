@@ -884,6 +884,16 @@ double v92_p3_eq_train_on_reference(v92_p3_eq_t *eq, const double *ref, int nref
         }
         eq->ref_outliers = (nref - skip) - kept;
     }
+    /* §9.6.1 B1u: correlation locates a candidate, not a valid
+     * channel fit. Reject a grossly inconsistent reference (less
+     * than 6 dB target-to-residual energy) before replacing trained
+     * TRN2u taps. A live SmartLink fit at correlation 0.730 left
+     * 0.825 LU residual, more than 30 times the prior fit's error.
+     * The outlier pass handles isolated alternate precoder members;
+     * this gate only protects against a globally wrong solve. */
+    if (!isfinite(dd) || !isfinite(fit) || dd <= 0.0
+        || dd - fit > 0.25*dd)
+        return -2.0;
     memcpy(eq->taps, w, (size_t)n*sizeof(double));
     memcpy(eq->taps_ff, w, (size_t)n*sizeof(double));
     memset(eq->fb, 0, sizeof(eq->fb));

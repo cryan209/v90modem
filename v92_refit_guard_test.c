@@ -100,9 +100,59 @@ static int run(unsigned seed, int ff)
            seed,ff,rejects,df,dt,wrong,reference_wrong);
     return clean_fail || rejects!=1 || fabs(df)>1e-9 || fabs(dt)>1e-9 || wrong!=0 || reference_wrong!=0 || eq.tf_updates!=0;
 }
+/* A B1u reference correlation peak does not prove the fit is usable.
+ * Construct 576 target symbols with a correlated but badly noisy
+ * equaliser output, then a clean counterpart. */
+static int reference_guard(void)
+{
+    enum { M = 576, TAPS = 7 };
+    static v92_p3_eq_t eq;
+    static double capture[M*(TAPS+1)], ref[M];
+    double old_taps[TAPS], old_fb[V92_P3_EQ_MAX_FB], old_taps_ff[TAPS];
+    v92_p3_eq_config_t cfg;
+    int fail = 0;
+
+    v92_p3_eq_default_config(&cfg);
+    cfg.ntaps = TAPS; cfg.nfb = 2;
+    rng = 123;
+    for (int j = 0; j < M; j++)
+        ref[j] = ((int)(rand32()%64)*2 - 63)/37.0;
+    for (int clean = 0; clean < 2; clean++) {
+        if (!v92_p3_eq_init(&eq, &cfg)) abort();
+        eq.taps[3] = 1.0;
+        eq.taps_ff[3] = 0.75;
+        eq.fb[0] = -0.1;
+        eq.refit_base = 0.02;
+        memcpy(old_taps, eq.taps, sizeof(old_taps));
+        memcpy(old_taps_ff, eq.taps_ff, sizeof(old_taps_ff));
+        memcpy(old_fb, eq.fb, sizeof(old_fb));
+        for (int j = 0; j < M; j++) {
+            double y = ref[j] + (clean ? 0.001 : 1.5)
+                       *((int)(rand32()%2001)-1000)/1000.0;
+            for (int k = 0; k < TAPS; k++)
+                capture[j*(TAPS+1)+k] = k == 3 ? y :
+                    ((int)(rand32()%2001)-1000)/1000.0;
+            capture[j*(TAPS+1)+TAPS] = y;
+        }
+        v92_p3_eq_set_capture(&eq, capture, M);
+        eq.cap_count = M;
+        int at = -1;
+        double corr=0.0;
+        double resid=v92_p3_eq_train_on_reference(&eq,ref,M,24,0.5,&at,&corr);
+        bool same=memcmp(old_taps,eq.taps,sizeof(old_taps))==0
+            && memcmp(old_taps_ff,eq.taps_ff,sizeof(old_taps_ff))==0
+            && memcmp(old_fb,eq.fb,sizeof(old_fb))==0
+            && eq.refit_base==0.02 && !eq.ff_only && !eq.have_ff;
+        printf("B1u reference clean=%d corr=%.4f residual=%.4f preserved=%d\n",
+               clean,corr,resid,same);
+        fail += at!=0 || corr<=0.5 || (clean ? !(resid>=0 && resid<0.01 && !same)
+                                                : !(resid<0 && same));
+    }
+    return fail;
+}
 int main(void)
 {
-    int fail=0;
+    int fail=reference_guard();
     for(unsigned s=1;s<=4;s++) for(int ff=0;ff<2;ff++) fail+=run(s,ff);
     printf("%d failing cases\n",fail);return !!fail;
 }
