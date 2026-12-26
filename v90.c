@@ -1499,6 +1499,128 @@ static int v92_forced_up_drn(void)
     return (drn >= 1 && drn <= 19) ? drn : 0;
 }
 
+/* Experimental forced-rate CPd search. The uniformly spaced greedy builder
+ * can jump from LC=36 to LC=44 even when LC=40 carries the specified DRN.
+ * On the actual G.711 grid, choose precisely the minimum legal even LC;
+ * trade adjacent Gaussian decision-error proxy against Table 30's existing
+ * smaller-representative mean-square surrogate. Keep the old maximum and
+ * minimum gap. No change to default/adaptive designs. */
+typedef struct {
+    double gap[V92_CPD_MAX_POINTS][V92_CPD_MAX_POINTS];
+    int16_t parent[V92_CPD_MAX_POINTS][V92_CPD_MAX_POINTS];
+    double first[V92_CPD_MAX_POINTS], power[V92_CPD_MAX_POINTS];
+    uint16_t pt[V92_CPD_MAX_POINTS];
+} v92_cpd_search_t;
+
+/* A fixed-length increasing path with additive gap cost and a Lagrange
+ * penalty on the lower LC/2 representatives. Return the unpenalized score
+ * and power of the selected path. Ties are deterministic. */
+static bool v92_cpd_search_path(v92_cpd_search_t *w, int n, int count,
+                                double lambda, uint16_t *out,
+                                double *score, double *power)
+{
+    double prev[V92_CPD_MAX_POINTS], next[V92_CPD_MAX_POINTS];
+    int index[V92_CPD_MAX_POINTS];
+    for (int j = 0; j < n; j++)
+        prev[j] = w->first[j] + lambda*w->power[j];
+    for (int k = 1; k < count; k++) {
+        for (int j = 0; j < n; j++) {
+            double best = INFINITY;
+            int from = -1;
+            for (int i = k - 1; i < j; i++) {
+                double cost = prev[i] + w->gap[i][j];
+                if (cost < best) { best = cost; from = i; }
+            }
+            next[j] = best + (k < count/2 ? lambda*w->power[j] : 0.0);
+            w->parent[k][j] = (int16_t)from;
+        }
+        memcpy(prev, next, (size_t)n*sizeof(*prev));
+    }
+    double best = INFINITY;
+    int jbest = -1;
+    for (int j = 0; j < n; j++)
+        if (prev[j] < best) { best = prev[j]; jbest = j; }
+    if (jbest < 0) return false;
+    for (int k = count - 1, j = jbest; k >= 0; k--) {
+        if (j < 0) return false;
+        index[k] = j;
+        out[k] = w->pt[j];
+        if (k) j = w->parent[k][j];
+    }
+    *score = w->first[index[0]];
+    *power = 0.0;
+    for (int k = 0; k < count; k++) {
+        if (k) *score += w->gap[index[k - 1]][index[k]];
+        if (k < count/2) *power += w->power[index[k]];
+    }
+    *score /= count;
+    *power /= count/2;
+    return true;
+}
+
+static int v92_cpd_optimize(const v90_state_t *s, double scale, double sigma,
+                           int drn, int old_count, uint16_t *pts)
+{
+    const char *enable = getenv("ME_V92_CPD_OPTIMIZE");
+    if (!enable || strcmp(enable, "1") || !drn || sigma <= 0.0
+        || s->v92_upstream_lu_rx <= 1.0)
+        return old_count;
+    int count = 10;
+    while (count < old_count && v92_cpd_max_drn(count) < drn) count += 2;
+    if (count >= old_count) return old_count;
+    int min_gap = 2*pts[0];
+    for (int j = 1; j < old_count; j++)
+        if (pts[j] - pts[j-1] < min_gap) min_gap = pts[j] - pts[j-1];
+    const double denom = 2.0*sigma*sqrt(2.0)*scale;
+    double baseline = erfc(2.0*pts[0]/denom);
+    for (int j = 1; j < old_count; j++)
+        baseline += erfc((pts[j] - pts[j-1])/denom);
+    baseline /= old_count;
+    v92_cpd_search_t *w = malloc(sizeof(*w));
+    if (!w) return old_count;
+    int n = 0;
+    for (int ucode = 1; ucode < 128; ucode++) {
+        int linear = v90_pcm_to_linear(s->law, ucode_to_pcm_positive(s->law, ucode));
+        if (linear <= 0) continue;
+        long p = lround(linear*scale);
+        if (p > pts[old_count-1]) break;
+        if (p <= 0 || (n && p <= w->pt[n-1])) continue;
+        w->pt[n] = (uint16_t)p;
+        w->first[n] = 2*p >= min_gap ? erfc(2.0*p/denom) : INFINITY;
+        double a = p/(scale*s->v92_upstream_lu_rx);
+        w->power[n++] = a*a;
+    }
+    for (int j = 0; j < n; j++)
+        for (int i = 0; i < j; i++) {
+            int gap = w->pt[j] - w->pt[i];
+            w->gap[i][j] = gap >= min_gap ? erfc(gap/denom) : INFINITY;
+        }
+    /* Deterministic bounded search. Preserve the old set if no legal row
+     * improves the decision-error proxy. A feasible solution alone is not
+     * evidence that the live peer will sustain this rate. */
+    uint16_t trial[V92_CPD_MAX_POINTS], best_pts[V92_CPD_MAX_POINTS];
+    double low = 0.0, high = 1.0, best_score = baseline;
+    bool found = false;
+    if (n >= count) for (int iteration = 0; iteration < 17; iteration++) {
+        double lambda = iteration == 0 ? 0.0 : iteration == 1 ? 1.0 : (low+high)*0.5;
+        double score, power;
+        if (!v92_cpd_search_path(w, n, count, lambda, trial, &score, &power)) break;
+        if (power <= 1.0) {
+            if (score < best_score) {
+                best_score = score;
+                memcpy(best_pts, trial, (size_t)count*sizeof(*trial));
+                found = true;
+            }
+            high = lambda;
+            if (lambda == 0.0) break;
+        } else low = lambda;
+    }
+    free(w);
+    if (!found) return old_count;
+    memcpy(pts, best_pts, (size_t)count*sizeof(*pts));
+    return count;
+}
+
 bool v90_build_v92_cpd_frame(const v90_state_t *s, v92_cpd_frame_t *out)
 {
     int points = 0;
@@ -1607,6 +1729,7 @@ bool v90_build_v92_cpd_frame(const v90_state_t *s, v92_cpd_frame_t *out)
                     sp *= 0.99;
             }
             points = v92_cpd_points(s, scale, out->gain_q0_16, sp, out->points[0]);
+            points = v92_cpd_optimize(s, scale, design_sigma, forced, points, out->points[0]);
             out->selected_upstream_drn = (uint8_t)forced;
         }
     }
