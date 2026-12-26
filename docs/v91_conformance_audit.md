@@ -682,3 +682,30 @@ The descriptor-only rate heuristic recommended DRN 19 (52 kbps) even with an exa
 `ME_V91_FULL_DIL=1` enables the complete probe without Sippymodem's other conventions; `ME_V91_SIPPY_COMPAT=1` also enables it. The default DIL startup remains unchanged (52 kbps framed). Full DIL still uses normal non-transparent V.91 coding and control channel, not transparent DS0 bypass.
 
 Both caller roles and both G.711 laws against unmodified Sippymodem passed at 64,000/64,000, four calls each transferring 262,144 independent pseudorandom bytes per direction (2 MiB total) without retraining. Control channel was enabled in both directions; 64 kbps is the gross modulation rate. The bench uses offline codeword pipes, not SIP/hardware. Engine pair tests: default 52k, full-only and compatibility-enabled 64k (32 KiB each way, both laws), compatibility with alternating robbed bit at slot 2 safely selected 52k (16 KiB each way). Robbed-bit suite exercises incomplete probes, descriptor-only analysis, a single altered bit, robbed cadence, and hard corruption.
+
+### Independent live SIP/RTP qualification (2026-12-26)
+
+The 64k implementation at 02b5eaf0 and Sippymodem
+aa3d8c515bc44e5fb0dde58a9985a887e44d16fe were run as separate SIP
+processes through real localhost UDP, with 20 ms G.711 RTP, 120 ms
+jitter buffers, required LAPM and no compression. All four combinations
+of caller role and G.711 law passed; two combinations also redialled
+without restarting either daemon. Six clean calls transferred 65,536
+pseudorandom bytes each way, exactly; simultaneous payload goodput was
+44.4–47.2 kbit/s per direction, versus 64 kbit/s gross modulation.
+All calls cleared down after guarded escape and ATH.
+
+A separate lab-only Sippymodem build discarded one accepted incoming
+RTP datagram during a 256 KiB duplex transfer. The 160 concealed samples
+caused control-channel sync loss; the engine completed one retrain in
+1.90 s and returned to DRN 28 both ways. The full 262,144 bytes each
+direction matched in 48.193 s. No changes to the deployed peer or ATA
+were needed. Total across the seven calls: 1,310,720 exact bytes.
+This tests direct digital SIP, not an analogue path or an actual WAN.
+
+Reproduce clean calls with `tools/v91_sippy_sip_test.py --v90 ABSOLUTE_BINARY
+--sippy ABSOLUTE_BINARY --caller v90 --law PCMU --size 65536 --calls 2
+--out FRESH_DIRECTORY` and repeat both roles/laws. Use a separate
+instrumented peer for `--drop`: discard one 160-octet RTP payload after
+source/type validation when the file `drop-one-rtp` appears in the working
+directory. Do not use that switch with an unmodified peer.
