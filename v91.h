@@ -122,6 +122,7 @@ typedef struct {
     bool frame_aligned;
     bool rx_robbed_bit_detected;
     bool rx_dil_ulaw_zero_sign_changed;
+    bool rx_dil_full_clean; /* all 256 wire codewords observed unchanged in all six slots */
     uint8_t rx_robbed_slot_mask;
     bool retrain_requested;
     bool retrain_timer_active;

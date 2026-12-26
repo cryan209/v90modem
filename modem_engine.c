@@ -2720,12 +2720,20 @@ static bool v91_live_begin_startup_locked(bool keep_clock)
     /* Both call and answer enter here after V.8 selects V.91 (8.2.1).
      * ME_V91_SPECIFY_DIL=1 requests a specified DIL (7.8 Table 6 bit 26,
      * 8.2.1.5-8.2.1.7: J, optional PHIL, Em).
-     * The descriptor is the default one, so the receive side stays comparable;
-     * what changes is the start-up sequence (Figures 2 and 3/V.91). */
+     * SPECIFY_DIL uses the default descriptor; FULL_DIL adds the three
+     * omitted Ucodes (Figures 2 and 3/V.91). */
     env = getenv("ME_V91_SPECIFY_DIL");
-    if ((env && atoi(env) > 0) || parse_env_int("ME_V91_SIPPY_COMPAT", 0)) {
+    if ((env && atoi(env) > 0) || parse_env_int("ME_V91_SIPPY_COMPAT", 0)
+        || parse_env_int("ME_V91_FULL_DIL", 0)) {
         g_v91_local_specify = true;
         g_v91_local_dil = g_v91_default_dil;
+        /* Default DIL exercises Ucodes 0..124. For an independently
+         * verified 64k bearer, explicitly probe the remaining three. */
+        if (parse_env_int("ME_V91_SIPPY_COMPAT", 0) || parse_env_int("ME_V91_FULL_DIL", 0)) {
+            g_v91_local_dil.n = 128;
+            for (int i = V91_DEFAULT_DIL_SEGMENTS; i < 128; ++i)
+                g_v91_local_dil.train_u[i] = (uint8_t) i;
+        }
         g_v91_rx_dil_expect = &g_v91_local_dil;
     }
     g_v91_we_want_cc = me_v91_control_channel();
@@ -3632,8 +3640,8 @@ static void v91_live_rx_training_codeword_locked(uint8_t cw, long long abs_pos)
         trace_phase("V91 DIL analysed: selected drn=%u (%d bps)%s",
                     g_v91_local_drn,
                     (int)vpcm_cp_drn_to_bps(g_v91_local_drn),
-                    g_v91_rx.rx_robbed_bit_detected
-                        ? " robbed-bit detected" : "");
+                    g_v91_rx.rx_robbed_bit_detected ? " robbed-bit detected"
+                    : (g_v91_rx.rx_dil_full_clean ? " full codeword coverage" : ""));
         g_v91_cp_local.drn = g_v91_local_drn;
         v91_rx_diff_reset(&g_v91_rx);
         g_v91_scr_ones_run = 0;

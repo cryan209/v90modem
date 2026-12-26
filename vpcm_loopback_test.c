@@ -10791,6 +10791,56 @@ static bool test_v91_robbed_bit_detection(v91_law_t law)
         return false;
     }
 
+    /* A descriptor is not a measurement. To select 64k in framed mode,
+     * all 256 codewords must match in each of the six frame slots. */
+    {
+        vpcm_cp_frame_t full_cp;
+        uint8_t full[128 * 12];
+        uint8_t changed[sizeof(full)];
+        v91_state_t rx;
+        vpcm_cp_init(&full_cp);
+        full_cp.drn = 28;
+        vpcm_cp_enable_all_ucodes(full_cp.masks[0]);
+        v91_init(&rx, law, V91_MODE_TRANSPARENT);
+        if (!v91_rx_dil_codewords(&rx, buf, len, &dil)
+            || rx.rx_dil_full_clean || v91_select_drn(&rx, &full_cp, false) != 19)
+            return false;
+        dil.n = 128;
+        for (int i = V91_DEFAULT_DIL_SEGMENTS; i < 128; ++i)
+            dil.train_u[i] = (uint8_t)i;
+        len = v91_tx_dil_codewords(&tx, full, sizeof(full), &dil);
+        if (len != (int)sizeof(full)
+            || !v91_note_received_dil(&rx, &dil, NULL)
+            || rx.rx_dil_full_clean || v91_select_drn(&rx, &full_cp, false) == 28
+            || !v91_rx_dil_codewords(&rx, full, len, &dil)
+            || !rx.rx_dil_full_clean || v91_select_drn(&rx, &full_cp, false) != 28)
+            return false;
+        memcpy(changed, full, len);
+        changed[100] ^= 1;
+        if (!v91_rx_dil_codewords(&rx, changed, len, &dil)
+            || rx.rx_dil_full_clean || v91_select_drn(&rx, &full_cp, false) == 28)
+            return false;
+        if (law == V91_LAW_ULAW) {
+            memcpy(changed, full, len);
+            for (int i = 0; i < len; ++i)
+                if (changed[i] == 0x7f)
+                    changed[i] = 0xff;
+            if (!v91_rx_dil_codewords(&rx, changed, len, &dil)
+                || !rx.rx_dil_ulaw_zero_sign_changed || rx.rx_dil_full_clean
+                || v91_select_drn(&rx, &full_cp, false) == 28)
+                return false;
+        }
+        vpcm_transport_robbed_bit_codewords(changed, full, len);
+        if (!v91_rx_dil_codewords(&rx, changed, len, &dil)
+            || rx.rx_dil_full_clean || !rx.rx_robbed_bit_detected
+            || v91_select_drn(&rx, &full_cp, false) > vpcm_cp_recommended_robbed_bit_drn())
+            return false;
+        changed[100] ^= 0x40;
+        if (v91_rx_dil_codewords(&rx, changed, len, &dil) || rx.rx_dil_full_clean)
+            return false;
+        vpcm_log("PASS: V.91 full-codeword DIL 64k proof and negative controls (%s)", vpcm_law_to_str(law));
+    }
+
     vpcm_log("PASS: V.91 robbed-bit detection from received DIL (%s, slot mask=0x20, transparent demoted to drn=%u)",
              vpcm_law_to_str(law), drn);
     return true;
