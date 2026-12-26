@@ -1150,6 +1150,7 @@ sh -c './engine_pair_test --both-env ME_V90_UPSTREAM_3429=0 --expect V90 --call-
 ./v92_startup_test
 ./v92_startup_test --cpd-optimize
 
+env ME_V92_SIPPY_COMPAT=1 ./v92_startup_test --core-only
 ./v92_p3_rx_line_test
 ./v92_refit_guard_test
 ./v92_proc_eval_test

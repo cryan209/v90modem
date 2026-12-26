@@ -1396,7 +1396,7 @@ bool v90_set_v92_upstream_precoder(v90_state_t *s, const double *p1, int lp1)
  * trimmed to the Table 30 power and to an even count.  Returns the count. */
 static int v92_cpd_points(const v90_state_t *s, double scale,
                           uint16_t gain_q0_16, double spacing,
-                          uint16_t *pts)
+                          unsigned max_point, uint16_t *pts)
 {
     int16_t prev_linear = 0;
     int points = 0;
@@ -1421,7 +1421,7 @@ static int v92_cpd_points(const v90_state_t *s, double scale,
          * reconstruction level. Sending the G.711 levels themselves
          * attenuated low points into the same ADC cell (often zero). */
         double point = (double)linear * scale;
-        if (point > 65535.0) break;
+        if (point > max_point) break;
         pts[points++] = (uint16_t)lround(point);
     }
     /* Table 30: the design assumes G x (prefilter output) at mean square 1
@@ -1649,6 +1649,11 @@ bool v90_build_v92_cpd_frame(const v90_state_t *s, v92_cpd_frame_t *out)
      * Do not transmit a CPd if the final alphabet cannot meet the minimum. */
     double spacing = 0.0;
     double scale;                 /* DS0 linear level -> CPd point */
+    /* Some peers store the positive CPd magnitude in a signed int16_t.
+     * Keep the physical codec targets, but raise G so all positive
+     * magnitudes fit their narrower representation. Default unchanged. */
+    const char *sippy = getenv("ME_V92_SIPPY_COMPAT");
+    unsigned max_point = sippy && !strcmp(sippy, "1") ? 32767u : 65535u;
 
     if (!out->gain_q0_16)
         return false;
@@ -1662,7 +1667,7 @@ bool v90_build_v92_cpd_frame(const v90_state_t *s, v92_cpd_frame_t *out)
     if (s->v92_upstream_lu_rx > 1.0) {
         double top = (double)v90_pcm_to_linear(s->law,
                                                ucode_to_pcm_positive(s->law, 127));
-        long gq = (long)ceil(4.0*65536.0*top/(65535.0*s->v92_upstream_lu_rx));
+        long gq = (long)ceil(4.0*65536.0*top/((double)max_point*s->v92_upstream_lu_rx));
 
         if (gq < 1) gq = 1;
         if (gq > 65535) gq = 65535;
@@ -1691,7 +1696,7 @@ bool v90_build_v92_cpd_frame(const v90_state_t *s, v92_cpd_frame_t *out)
 
             if (linear <= 0)
                 continue;
-            if ((double)linear * scale > 65535.0)
+            if ((double)linear * scale > max_point)
                 break;
             if (n == 0 ? (double)linear < spacing/2.0
                        : (double)(linear - prev) < spacing)
@@ -1707,7 +1712,7 @@ bool v90_build_v92_cpd_frame(const v90_state_t *s, v92_cpd_frame_t *out)
         const int forced = v92_forced_up_drn();
 
         points = v92_cpd_points(s, scale, out->gain_q0_16, spacing,
-                                out->points[0]);
+                                max_point, out->points[0]);
         if (forced && spacing > 0.0) {
             /* Widen while the set still carries the forced drn (capping), or
              * narrow until it does (forcing up); 1% steps. */
@@ -1716,7 +1721,7 @@ bool v90_build_v92_cpd_frame(const v90_state_t *s, v92_cpd_frame_t *out)
 
             if (v92_cpd_max_drn(points) >= forced) {
                 for (int i = 0; i < 400; i++) {
-                    int n = v92_cpd_points(s, scale, out->gain_q0_16, sp*1.01, trial);
+                    int n = v92_cpd_points(s, scale, out->gain_q0_16, sp*1.01, max_point, trial);
 
                     if (v92_cpd_max_drn(n) < forced)
                         break;
@@ -1725,10 +1730,10 @@ bool v90_build_v92_cpd_frame(const v90_state_t *s, v92_cpd_frame_t *out)
             } else {
                 while (sp > 1.0
                        && v92_cpd_max_drn(v92_cpd_points(s, scale, out->gain_q0_16,
-                                                         sp, trial)) < forced)
+                                                         sp, max_point, trial)) < forced)
                     sp *= 0.99;
             }
-            points = v92_cpd_points(s, scale, out->gain_q0_16, sp, out->points[0]);
+            points = v92_cpd_points(s, scale, out->gain_q0_16, sp, max_point, out->points[0]);
             points = v92_cpd_optimize(s, scale, design_sigma, forced, points, out->points[0]);
             out->selected_upstream_drn = (uint8_t)forced;
         }

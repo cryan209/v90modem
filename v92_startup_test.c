@@ -948,6 +948,44 @@ static void test_compact_cpd_constellation(void)
     puts("PASS: V.92 compact CPd signed constellation covers all equivalence classes");
 }
 
+/* CPd Table 30: change coordinate scale, not the physical constellation. */
+static void test_signed_peer_cpd(void)
+{
+    const char *old = getenv("ME_V92_SIPPY_COMPAT");
+    char *saved = old ? strdup(old) : NULL;
+    for (int alaw = 0; alaw <= 1; alaw++) {
+        v90_state_t *digital = v90_init_data_pump(alaw ? V90_LAW_ALAW : V90_LAW_ULAW);
+        v90_enable_v92_mode(digital);
+        assert(v90_set_v92_cpd_profile(digital, 19, 0, 0x8000));
+        assert(v90_set_v92_upstream_lu(digital, 7000.0, 2.75));
+        v92_cpd_frame_t full, compact, decoded;
+        unsetenv("ME_V92_SIPPY_COMPAT");
+        assert(v90_build_v92_cpd_frame(digital, &full));
+        setenv("ME_V92_SIPPY_COMPAT", "1", 1);
+        assert(v90_build_v92_cpd_frame(digital, &compact));
+        assert(full.set_sizes[0] == compact.set_sizes[0]);
+        assert(full.points[0][full.set_sizes[0]-1] > 32767);
+        assert(compact.gain_q0_16 > full.gain_q0_16);
+        assert(compact.selected_upstream_drn == full.selected_upstream_drn);
+        for (int i = 0; i < compact.set_sizes[0]; i++) {
+            assert(compact.points[0][i] <= 32767);
+            double a = full.points[0][i]*full.gain_q0_16*7000.0/262144.0;
+            double b = compact.points[0][i]*compact.gain_q0_16*7000.0/262144.0;
+            assert(fabs(a-b) <= 2.0);
+        }
+        uint8_t bits[V92_CPD_MAX_BITS];
+        int length;
+        v92_cpd_diag_t diag;
+        assert(v92_cpd_encode(&compact, 12, bits, sizeof(bits), &length));
+        assert(v92_cpd_decode(bits, length, &decoded, &diag));
+        assert(v92_upstream_wave_tx_profile_validate(&decoded));
+        v90_free(digital);
+    }
+    if (saved) { setenv("ME_V92_SIPPY_COMPAT", saved, 1); free(saved); }
+    else unsetenv("ME_V92_SIPPY_COMPAT");
+    puts("PASS: signed-peer CPd preserves physical constellation on both laws");
+}
+
 static void test_filter_baseline(void)
 {
     v90_state_t *digital = v90_init_data_pump(V90_LAW_ULAW);
@@ -1347,6 +1385,7 @@ int main(int argc, char **argv)
         test_spec_trn2u_contexts();
         test_cpd_minimum_alphabet();
         test_compact_cpd_constellation();
+        test_signed_peer_cpd();
         test_filter_baseline();
         return 0;
     }
@@ -1451,6 +1490,7 @@ int main(int argc, char **argv)
     test_sd_onset_sweep(true);
     test_cpd_minimum_alphabet();
     test_compact_cpd_constellation();
+    test_signed_peer_cpd();
     test_filter_baseline();
     test_su(false);
     test_su(true);
