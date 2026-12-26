@@ -1543,3 +1543,7 @@ sh -c 'VPCM_ME_VERBOSE=1 ME_V34_SPAN_FLOW_LOG=1 ./v90_engine_replay reference-da
 sh -c 'VPCM_ME_VERBOSE=1 ME_V34_SPAN_FLOW_LOG=1 ./v90_engine_replay reference-data/v34-reneg-clock-offset/mp1-relock/live-rx.g711 ulaw --pty-link "$TMPDIR/pty" --fast --sync --at "AT+MS=V34" > "$TMPDIR/r.log" 2>&1; test "$(grep -a -c "MP1 frame accepted" "$TMPDIR/r.log")" -ge 2'
 # The SM56 ends its 11.6 TRN after ~2500 bauds, not the 4800 of a start-up.
 sh -c 'VPCM_ME_VERBOSE=1 ME_V34_SPAN_FLOW_LOG=1 ./v90_engine_replay reference-data/v34-reneg-clock-offset/sm56-trn-end/live-rx.g711 ulaw --pty-link "$TMPDIR/pty" --fast --sync --at "AT+MS=V34" > "$TMPDIR/r.log" 2>&1; grep -a -q "11.6 TRN over at baud" "$TMPDIR/r.log" && grep -a -q "MP0 frame accepted" "$TMPDIR/r.log"'
+# V.92 9.6.1.1.2: SUVd that no SUVu or CPu ever answers must end in a 9.5.1.1
+# retrain without the PCM upstream, not run until the peer hangs up (HSF, A-law).
+./engine_pair_test --expect V90 --both-env ME_MODE=v92 --call-env ME_V90_ROLE=analogue --both-at AT+PIG=0 --answer-env ME_V92_DROP_SUVU=1 --seconds 70 --answer-expect "CONNECT 56000" --answer-log "no SUVu or CPu received" --answer-log "V92 CPd deadline -> retrain"
+./engine_pair_test --alaw --expect V90 --both-env ME_MODE=v92 --call-env ME_V90_ROLE=analogue --both-at AT+PIG=0 --answer-env ME_V92_DROP_SUVU=1 --seconds 70 --answer-expect "CONNECT 56000" --answer-log "no SUVu or CPu received" --answer-log "V92 CPd deadline -> retrain"

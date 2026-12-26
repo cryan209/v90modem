@@ -3536,7 +3536,23 @@ the start and gets LAPM, which the rows expect instead.
   the last, 0 of 7 on it). We decode one MP0 and send E; the SM56 then breaks off. It
   recovers at the old rate. Not explained.
 - One HSF speed-up in the same rounds went to 4800 bauds with no TRN seen (3.2 dB).
-- `hsf_v92_alaw` fails intermittently: 5 of 50 calls on 69e71202 and 19 of 82 on this
-  build. The samples do not show whether the rates differ. In the 8 logs kept, both sides stay in Phase 4,
-  repeating SUVd after TRN2d. None of them reached data mode, an MP or a
-  renegotiation, which is all the code changed here.
+
+### V.92: SUVd that nothing answers had no end (2026-12-26)
+
+`hsf_v92_alaw` failed intermittently: 5 of 50 calls on 69e71202, 19 of 82 on 22885922
+(the samples do not show whether the rates differ, and none of the 8 logs kept reached
+code that commit changed). In all 8 the HSF's three pairs of CPt decoded, then nothing:
+no SUVu and no CPu, at a steady 3467 RMS. This is the third form of the wait in "our CPd
+went unacknowledged forever" and "retrain when no CPd can be designed" above. Both
+deadlines count from something received or sent after SUVu, so neither started, and we
+sent SUVd about 11,900 times until the HSF hung up.
+
+`v90_v92_awaiting_first_suvu()` puts the same deadline (5 s plus 5 round trips) on it,
+counted from our first SUVd. 9.6.2.1.2 has the analogue modem answer that one. The
+retrain drops the PCM upstream offer, as the other two do. Test: two `fast.list` rows with
+the hook `ME_V92_DROP_SUVU=1`, which fail with the deadline disabled.
+
+`hsf_v92_alaw`, 40 calls each, run together: 33 of 40 before, 40 of 40 after. D-Modem
+matrix 27 of 27 offline rows.
+
+Why the HSF's TRN2u is sometimes unreadable to us is not explained by this.

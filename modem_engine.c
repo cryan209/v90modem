@@ -9390,8 +9390,13 @@ static uint64_t g_v92_cpu_wait_from_samples = 0;
  * 2026-11-28, sent 22 SUVu with ack=0, then nothing we framed at a steady
  * level, and we sent SUVd for 50 s until it hung up.  A Phase 4 exchange
  * takes well under a second, so the deadline counts from the first moment
- * either wait holds and is not reset by repeated CPds or unacknowledged
- * SUVu. */
+ * any of these waits holds and is not reset by repeated CPds or
+ * unacknowledged SUVu.
+ *
+ * And it follows a SUVu or CPu that never decodes: the same HSF row, 8 of 32
+ * calls on 2026-12-26, sent TRN2u at a steady level of which we framed
+ * nothing, and we sent SUVd ~11,900 times until it hung up.  9.6.2.1.2 has
+ * the analogue modem answer our first SUVd. */
 static uint64_t g_v92_cpd_wait_from_samples = 0;
 
 static bool v92_cpd_deadline_expired_locked(void)
@@ -9426,7 +9431,8 @@ static bool v92_cpd_deadline_expired_locked(void)
     }
     g_v92_cpu_wait_from_samples = 0;
     if (deadline_ms <= 0 || !g_v90
-        || !(v90_v92_awaiting_cpd_design(g_v90) || v90_v92_awaiting_cpd_ack(g_v90))) {
+        || !(v90_v92_awaiting_cpd_design(g_v90) || v90_v92_awaiting_cpd_ack(g_v90)
+             || v90_v92_awaiting_first_suvu(g_v90))) {
         g_v92_cpd_wait_from_samples = 0;
         return false;
     }
@@ -9440,7 +9446,7 @@ static bool v92_cpd_deadline_expired_locked(void)
         return false;
     g_v92_cpd_wait_from_samples = 0;
     if (g_v90_abandon_retrains >= ME_V90_MAX_ABANDON_RETRAINS) {
-        ME_LOG("[ME] V.92 9.6.1.1.2: no CPd designable %d ms after SUVu; "
+        ME_LOG("[ME] V.92 9.6.1.1.2: no CPd exchange %d ms after SUVu or our SUVd; "
                "retrain cap (%d) reached\n", deadline_ms, ME_V90_MAX_ABANDON_RETRAINS);
         return false;
     }
@@ -9448,6 +9454,11 @@ static bool v92_cpd_deadline_expired_locked(void)
     g_v92_cpd_undesignable = true;
     if (v90_v92_awaiting_cpd_ack(g_v90))
         ME_LOG("[ME] V.92 9.6.1.1.3: our CPd unacknowledged %d ms on "
+               "(+5 x %d ms round trip); initiating a §9.5.1.1 retrain "
+               "without the PCM upstream (%d of %d)\n", deadline_ms, rtd/8,
+               g_v90_abandon_retrains, ME_V90_MAX_ABANDON_RETRAINS);
+    else if (v90_v92_awaiting_first_suvu(g_v90))
+        ME_LOG("[ME] V.92 9.6.1.1.2: no SUVu or CPu received %d ms after our SUVd began "
                "(+5 x %d ms round trip); initiating a §9.5.1.1 retrain "
                "without the PCM upstream (%d of %d)\n", deadline_ms, rtd/8,
                g_v90_abandon_retrains, ME_V90_MAX_ABANDON_RETRAINS);
@@ -11346,6 +11357,12 @@ static void v92_live_p4u_frame(void *user_data,
 
     (void)user_data;
     if (!g_v90 || g_mod != ME_MOD_V90 || !g_v92_active)
+        return;
+
+    /* ME_V92_DROP_SUVU=1: test hook, the digital side never hears the SUVu or
+       CPu that answers its SUVd (9.6.1.1.2). */
+    if ((kind == V92_P4U_KIND_SUVU || kind == V92_P4U_KIND_CPU)
+        && parse_env_int("ME_V92_DROP_SUVU", 0) > 0)
         return;
 
     if ((kind == V92_P4U_KIND_CPT || kind == V92_P4U_KIND_CPU) && cp) {
