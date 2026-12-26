@@ -3352,3 +3352,13 @@ D-Modem callers, one at a time, 60 LCP echoes and 60 pings of 1400 bytes. All 12
 | Intel | 2950 | 54666 |
 | HSF, `AT+MS=V34`, two calls | 2950 | connected after 18.1 s (it reports the port speed only) |
 | Intel | 2959 (x2 line) | 31200 |
+
+## Deployed dfa50dd1 (2026-12-26 23:00)
+
+V.92: retrain when nothing answers our SUVd (docs/dmodem_interop.md, "SUVd that nothing
+answers had no end"). md5 `9fe553ca…`; previous binary
+`/opt/v90ras/sip_v90_modem.pre-dfa50dd1`. Restarted idle; all 14 processes run the new file.
+
+Same probe, 120 of 120 and 0 bad frames each: HSF `AT+MS=V92` on 2950 (connected after
+23.1 s), Intel on 2950 (54666), SM56 on 2959 (31200 V.42bis). None of these calls needed
+the new retrain. v90isdn is not call-tested.
