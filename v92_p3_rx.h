@@ -180,6 +180,7 @@ typedef struct {
     int      trn1u2_start;   /* where it does (DS0 sample), or -1 */
     int      trn1u2_score_x1000; /* raw-sign correlation at that start */
     int      trn1u2_agree_x10;   /* equalised agreement after retraining */
+    int      trn1u2_direct_lu;   /* measured constant raw G.711 level, or zero */
     int      trn1u2_state;   /* 0 not expected, 1 searching, 3 retraining,
                                 2 trained, -1 refused */
     int      follow_sample;  /* DS0 sample of the newest codeword followed */
@@ -315,6 +316,11 @@ void v92_p3_rx_expect_trn1u2(v92_p3_rx_t *rx, int sample_index);
  * step 5's gate, applied to the second TRN1u.  -1 if refused, 0 while
  * undecided. */
 int v92_p3_rx_trn1u2_state(const v92_p3_rx_t *rx);
+
+/* Confirm the raw TRN2u codec clusters match a measured direct TRN1u LU.
+ * No estimate is authorized by an unbalanced, noisy, or short window. */
+bool v92_p3_rx_confirm_grid_lu(int lu, bool alaw, const double *samples, int count);
+
 
 /*
  * Query current state.

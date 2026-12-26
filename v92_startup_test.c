@@ -855,6 +855,30 @@ static void test_compact_cpd_constellation(void)
 }
 
 /* CPd Table 30: change coordinate scale, not the physical constellation. */
+static void test_direct_grid_lu(void)
+{
+    for (int alaw=0; alaw<2; alaw++) {
+        int lu = alaw ? 7040 : 6908;
+        int16_t a=(int16_t)lround(lu/sqrt(5.0));
+        int16_t b=(int16_t)lround(3.0*lu/sqrt(5.0));
+        double inner=alaw ? alaw_to_linear(linear_to_alaw(a))
+                          : ulaw_to_linear(linear_to_ulaw(a));
+        double outer=alaw ? alaw_to_linear(linear_to_alaw(b))
+                          : ulaw_to_linear(linear_to_ulaw(b));
+        double samples[256];
+        for (int i=0; i<256; i++)
+            samples[i]=(i%3 ? outer : inner)*(i%2 ? -1 : 1);
+        assert(v92_p3_rx_confirm_grid_lu(lu, alaw, samples, 256));
+        assert(!v92_p3_rx_confirm_grid_lu(lu, alaw, samples, 255));
+        assert(!v92_p3_rx_confirm_grid_lu(0, alaw, samples, 256));
+        for (int i=0; i<6; i++) samples[i]=0;
+        assert(!v92_p3_rx_confirm_grid_lu(lu, alaw, samples, 256));
+        for (int i=0; i<256; i++) samples[i]=outer;
+        assert(!v92_p3_rx_confirm_grid_lu(lu, alaw, samples, 256));
+    }
+    puts("PASS: direct TRN1u LU requires corroborated raw TRN2u codec clusters");
+}
+
 static void test_signed_peer_cpd(void)
 {
     const char *old = getenv("ME_V92_SIPPY_COMPAT");
@@ -1286,6 +1310,7 @@ int main(int argc, char **argv)
         test_spec_scr(true);
         test_spec_trn2u_contexts();
         test_compact_cpd_constellation();
+        test_direct_grid_lu();
         test_signed_peer_cpd();
         test_filter_baseline();
         return 0;
@@ -1390,6 +1415,7 @@ int main(int argc, char **argv)
     test_sd_onset_sweep(false);
     test_sd_onset_sweep(true);
     test_compact_cpd_constellation();
+    test_direct_grid_lu();
     test_signed_peer_cpd();
     test_filter_baseline();
     test_su(false);

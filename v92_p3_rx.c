@@ -687,6 +687,7 @@ static void enter_trn1u(v92_p3_rx_t *rx, uint8_t codeword, int sample_index)
     rx->ja_from_eq = false;
     rx->follow_started = false;
     rx->trn1u2_state = 0;
+    rx->trn1u2_direct_lu = 0;
     rx->trn1u2_start = -1;
     /* Enough history for the alignment to look TRN1U_ALIGN_SPAN symbols back,
      * plus the 24 the Ja search's differential/GPA decode reaches behind. */
@@ -798,9 +799,10 @@ static bool run_ja_search(v92_p3_rx_t *rx, bool force_hard_min)
                             rx->trn1u_start - rx->ja_buf_base + trn_min_t - 50);
     if (found >= 0) {
         rx->ja_from_eq = false;
-    rx->follow_started = false;
-    rx->trn1u2_state = 0;
-    rx->trn1u2_start = -1;
+        rx->follow_started = false;
+        rx->trn1u2_state = 0;
+        rx->trn1u2_direct_lu = 0;
+        rx->trn1u2_start = -1;
         rx->ja_result.start_sample = rx->ja_buf_base + found;
         return true;
     }
@@ -1562,6 +1564,22 @@ static void trn1u2_gate(v92_p3_rx_t *rx)
         return;
     rx->trn1u2_agree_x10 = v92_p3_eq_agree_x10(eq);
     rx->trn1u2_state = rx->trn1u2_agree_x10 >= TRN1U_AGREE_MIN_X10 ? 2 : -1;
+    /* A digital peer can choose LU as an exact G.711 reconstruction
+     * level. Retain evidence only when a raw held-out TRN1u window has
+     * one magnitude (both polarities), not just a good equaliser fit. */
+    rx->trn1u2_direct_lu = 0;
+    if (rx->trn1u2_state == 2 && eq->written >= 256) {
+        double level = fabs(v92_p3_eq_sample(eq, eq->written - 128));
+        int positive = 0, negative = 0;
+        for (int i = 1; i <= 256; i++) {
+            double x = v92_p3_eq_sample(eq, eq->written - i);
+            positive += x == level;
+            negative += x == -level;
+        }
+        if (level >= 512 && level <= 12000 && positive >= 32 && negative >= 32
+            && positive + negative >= 252)
+            rx->trn1u2_direct_lu = (int)level;
+    }
     if (p3rx_debug_enabled())
         fprintf(stderr, "[P3RX] trn1u2 agree=%d.%d%% %s\n",
                 rx->trn1u2_agree_x10/10, rx->trn1u2_agree_x10%10,
@@ -1623,6 +1641,26 @@ void v92_p3_rx_expect_trn1u2(v92_p3_rx_t *rx, int sample_index)
         return;
     rx->trn1u2_expect = sample_index + TRN1U2_AFTER_FINAL;
     rx->trn1u2_state = 1;
+}
+
+bool v92_p3_rx_confirm_grid_lu(int lu, bool alaw, const double *samples, int count)
+{
+    if (!samples || count < 256 || lu < 512 || lu > 12000)
+        return false;
+    int16_t a = (int16_t)lround(lu/sqrt(5.0));
+    int16_t b = (int16_t)lround(3.0*lu/sqrt(5.0));
+    int inner = alaw ? alaw_to_linear(linear_to_alaw(a))
+                     : ulaw_to_linear(linear_to_ulaw(a));
+    int outer = alaw ? alaw_to_linear(linear_to_alaw(b))
+                     : ulaw_to_linear(linear_to_ulaw(b));
+    int ni = 0, no = 0;
+    for (int i = 0; i < count; i++) {
+        double magnitude = fabs(samples[i]);
+        ni += magnitude == inner;
+        no += magnitude == outer;
+    }
+    return ni >= count/8 && no >= count/8
+        && (uint64_t)(ni + no)*100 >= (uint64_t)count*98;
 }
 
 int v92_p3_rx_trn1u2_state(const v92_p3_rx_t *rx)
