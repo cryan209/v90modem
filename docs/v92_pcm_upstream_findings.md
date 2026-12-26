@@ -753,3 +753,22 @@ A separate 576-symbol, 7-tap synthetic test reaches correlation 0.7673 with
 preserves the previous taps. Matched clean reference (correlation 1.0,
 0.0009 LU residual) still installs the new taps. This is not a physical modem
 qualification by itself.
+
+Wired retest with both guards plus the same in-progress main source delta
+(SHA256 d6f5bfe2c5ab43ecf7dd98aa81de2966350c2c5d3cebae464892ec5debdf1e1b)
+on isolated CT 128. Reproduced the same precoded 26-point 34666-bps upstream
+profile and -0.537 sample timing; correlation 0.730 again. The gross reference
+candidate was refused, old TRN2u fit/timing stayed active, and B1u decoded to
+100% ones after 204 alignments. CONNECT 48000/ARQ/V92/LAPM/V42BIS, 34666 PCM
+upstream. Independent SmartLink DSP and native engine over Asterisk passed
+131072 bytes each direction, mutually acknowledged and independently compared
+with the original deterministic data. 34.7 s payload interval (~30.7 kbit/s
+verified upstream payload, ~30.3 kbit/s downstream on this symmetric test),
+0 rejected upstream frames at 10/20/30 s, 60 accepted data equaliser solves,
+0 refused. One retrain before CONNECT, none established during the payload.
+The physical CX93001 call separately returned CONNECT 49333 on local v90d
+with no INVITE to the registered SIP server; it cannot qualify this change.
+No ATA configuration changed. Test-only processes stopped and account
+unregistered. The offline suite (8 rows, including four 56/48 paired calls)
+also passed. The in-progress checkout was read only; this branch contains
+only the two independently developed guard changes.
