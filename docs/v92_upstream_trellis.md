@@ -422,3 +422,63 @@ are tested.
 
 Evidence retained locally under
 `artifacts/trellis64-rig-20261225/` and in the isolated rig directories.
+
+## 7. Wider trellis against Sippymodem (26 December 2026)
+
+With `ME_V92_SIPPY_COMPAT=1` and the previous signed-coordinate CPd
+fix, the 32- and 64-state receive choices achieved 56,000/48,000 on A-law,
+but both fell back to V.34 upstream on µ-law after two B1u timeouts.
+Reducing the upstream cap to DRN 14 (41,333 bit/s) made both pass 256 KiB
+duplex on µ-law. Simply widening the constellation spacing while keeping
+DRN 19 did **not** fix the 48k case. A clean data transfer after fallback
+does not count as V.92 PCM success.
+
+A scratch peer transmitter trace (64-state CPd confirmed) recorded the
+signed indices and linear samples for all 48 B1u frames. Correlation of
+available received equalized samples with peer samples was very close to
+one: for example 0.99999991 across frames 4–7. Nine of the 566 captured
+B1u points nevertheless sliced to an adjacent index, all at two specific
+magnitude levels. The nominal peer LU was 6908 DS0; the engine's
+finite-window RMS estimate varied (e.g. 7020 DS0) because TRN2u's inner and
+outer pairs are not exactly equally represented in a finite training
+window. The small amplitude error put these points into adjacent µ-law
+cells. This was not a different V.34 convolutional state machine.
+
+### Direct grid evidence
+
+Retain a candidate LU only from the successfully trained second TRN1u:
+at least 252 of the last 256 **raw** samples must have a single exact
+nonzero G.711 magnitude, including at least 32 of each polarity. Require
+at least 256 raw TRN2u samples with ≥98% membership in the two G.711
+reconstruction levels predicted by that LU (inner LU/sqrt(5), outer
+3*LU/sqrt(5)); each must account for at least one eighth. Otherwise use the
+existing RMS-based design unchanged. This test is part of the opt-in
+Sippymodem compatibility profile, not unconditional analogue/gain
+calibration. The digital receiver's equalizer retains its actual
+normalization and applies the design-unit conversion already present.
+No changes to trellis transitions, CPd rate, B1u threshold or line error
+flags.
+
+Peer TRN1u LU measured 6908 on µ-law (TRN2u clusters 3132/9340) and 7040
+on A-law (3136/9472). All four final offline calls with the wider trellis
+at 56,000/48,000, LAPM/V.42bis, delivered independently generated
+262,144 bytes in **each** direction, exactly (2 MiB aggregate).
+B1u locked with all ones. Both roles had already been qualified at
+16 states; these calls specifically validate the digital receiver
+selecting the wider trellis from CPd. Live localhost SIP PCMU with
+64-state selection carried 131,072 bytes each way in 23.452 s, clean
+hangup. No physical/WAN claim.
+
+Unit checks cover confirmed raw clusters, insufficient count, missing
+LU, corrupted samples and one-level-only input. Existing full startup,
+core and Phase 3 fixture/modelled-loop suites run independently of the
+external peer; the compatibility core test guards the optional path.
+
+Final 16-state controls still negotiated PCM 56,000/48,000 and transferred
+64 KiB each way on both laws. The final 64-state A-law live SIP call
+explicitly logged trellis=64, DRN 19, zero B1u errors and transferred
+262,144 bytes each way exactly in 46.938 s (44.68 kbit/s simultaneous
+payload goodput), followed by clean ATH. Together with the PCMU live
+test, 768 KiB exact over actual SIP. Full default startup suite logged
+77 PASS rows; default/compatibility core, spec and physical-capture
+Phase 3 line-model regression all exited zero.

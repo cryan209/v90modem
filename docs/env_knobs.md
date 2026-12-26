@@ -227,7 +227,7 @@ or the makefile, `s` a script, `d` a current doc, `h` `docs/project_history.md`
 | `ME_V92_RN` | modem_engine.c |  | t | ME_V92_RN=0: no digital-initiated V.92 9.8 rate renegotiation. |
 | `ME_V92_RN_MAX` | modem_engine.c | 2 | td | ME_V92_RN_MAX: digital-initiated V.92 9.8 renegotiations per call. |
 | `ME_V92_RN_RATIO` | modem_engine.c |  | td | ME_V92_RN_RATIO: test hook replacing the 1.10 (0.5 forces 9.8 on noise). |
-| `ME_V92_SIPPY_COMPAT` | v90.c, v92_analogue_phase4.c | 0 | sd | Opt-in Sippymodem PCM upstream: signed-positive CPd magnitude limit with compensated gain; one additional acknowledged SUVu before initial E2u. Defaults and 9.8/9.11 timing unchanged. |
+| `ME_V92_SIPPY_COMPAT` | v90.c, v92_analogue_phase4.c | 0 | sd | Opt-in Sippymodem PCM upstream: signed-positive CPd magnitude limit with compensated gain; one additional acknowledged SUVu before initial E2u; direct TRN1u LU only when raw TRN2u confirms both codec clusters. Default behaviour and 9.8/9.11 confirmation timing unchanged. |
 | `ME_V92_TRELLIS` | v90.c |  | d | The analogue transmitter always honours the received CPd. |
 | `ME_V92_UP_DRN` | v90.c |  | d | from it to force a higher one.  0/unset = the noise rule. |
 | `ME_X2_CLIENT_DEAF_MS` | modem_engine.c | 1000 | td | ME_X2_CLIENT_DEAF_AFTER_MS=<a>, ME_X2_CLIENT_DEAF_MS=<d>: a TEST |

@@ -11030,11 +11030,12 @@ static void me_v92_arm_b1u_locked(void)
     g_v92_ru_watch_on = g_v92_ru_heard = g_v92_rn_responding = false;
         g_v92_upstream_lock_logged = false;
         ME_LOG("[ME] V.92 PCM-upstream B1u receiver armed (%s): drn=%u rate=%d bps, "
-               "%u points (largest %u), 4G=%u/65536, TRN2u error %.3f LU over %llu, rx rms %.0f, "
+               "trellis=%d, %u points (largest %u), 4G=%u/65536, TRN2u error %.3f LU over %llu, rx rms %.0f, "
                "noise sigma %.2f DS0 (feed-forward only; %.2f with feedback)\n",
                eq_mode ? "equalised, decoded lock" : "raw, correlator",
                (unsigned)cpd.selected_upstream_drn,
                ((int)cpd.selected_upstream_drn + 17)*8000/6,
+               16 << cpd.trellis_select,
                (unsigned)cpd.set_sizes[0],
                cpd.set_sizes[0] ? (unsigned)cpd.points[0][cpd.set_sizes[0] - 1] : 0u,
                (unsigned)cpd.gain_q0_16,
@@ -25754,7 +25755,25 @@ static void me_rx_g711_impl(const uint8_t *codewords, int count)
                         me_v92_pf_design_log_locked(eq);
                     }
 
-                    (void)v90_set_v92_upstream_noise(g_v90, sigma, lu_rx);
+                    /* A verified direct G.711 peer's TRN1u magnitude
+                     * gives LU without the finite-window TRN2u population
+                     * bias. Require raw TRN2u to corroborate both expected
+                     * quantized magnitudes before using that coordinate
+                     * scale. Otherwise retain the regular analogue rule. */
+                    double design_lu = lu_rx;
+                    const char *compat = getenv("ME_V92_SIPPY_COMPAT");
+                    int direct_lu = g_v92_p3_rx.trn1u2_direct_lu;
+                    if (compat && !strcmp(compat, "1") && direct_lu > 0) {
+                        int captured = g_v92_pf_n < V92_PF_CAPTURE ? g_v92_pf_n : V92_PF_CAPTURE;
+                        if (v92_p3_rx_confirm_grid_lu(direct_lu,
+                                    g_law == ME_LAW_ALAW, g_v92_pf_r, captured)) {
+                            design_lu = direct_lu;
+                            if (!v90_v92_cpd_designed(g_v90))
+                                ME_LOG("[ME] V.92 direct TRN1u LU=%d, TRN2u codec grid confirmed (%d samples); RMS %.0f\n",
+                                       direct_lu, captured, lu_rx);
+                        }
+                    }
+                    (void)v90_set_v92_upstream_noise(g_v90, sigma, design_lu);
                     g_v92_trn2u_pushed = g_v92_trn2u_nerr;
                 }
                 if (n > 0 && v92_eq_feeds_b1u) {
