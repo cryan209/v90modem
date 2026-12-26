@@ -171,6 +171,7 @@ bool v91_note_received_dil(v91_state_t *s,
     if (!v91_analyse_dil_descriptor(desc, &analysis))
         return false;
 
+    s->rx_dil_full_clean = false;  /* descriptors alone are not bearer measurements */
     s->last_rx_dil = *desc;
     s->last_rx_dil_valid = true;
     s->last_rx_dil_analysis = analysis;
@@ -1312,6 +1313,8 @@ bool v91_rx_dil_codewords(v91_state_t *s,
                           const v91_dil_desc_t *desc)
 {
     int flips[VPCM_CP_FRAME_INTERVALS];
+    uint8_t seen[256] = {0};
+    bool exact = true;
     int n;
     int lsp;
     int ltp;
@@ -1321,6 +1324,8 @@ bool v91_rx_dil_codewords(v91_state_t *s,
     uint8_t slot_mask;
     bool ulaw_zero_sign_changed = false;
 
+    if (s)
+        s->rx_dil_full_clean = false;
     if (!s || !g711_in || !desc || g711_len <= 0)
         return false;
     n = desc->n;
@@ -1353,6 +1358,10 @@ bool v91_rx_dil_codewords(v91_state_t *s,
             ucode = tp_bit ? training_ucode : (desc->ref[uchord_idx] & 0x7F);
             expected = v91_ucode_to_codeword(s->law, ucode, sp_bit != 0);
             uint8_t diff = g711_in[in_pos] ^ expected;
+            if (diff == 0)
+                seen[expected] |= (uint8_t) (1U << (in_pos % VPCM_CP_FRAME_INTERVALS));
+            else
+                exact = false;
             if (diff == 0x01)
                 flips[in_pos % VPCM_CP_FRAME_INTERVALS]++;
             /* V.90 Table 1: mu-law Ucode 0 has two signs at zero voltage. */
@@ -1373,7 +1382,12 @@ bool v91_rx_dil_codewords(v91_state_t *s,
     if (slot_mask != 0)
         s->rx_robbed_bit_detected = true;
     s->rx_dil_ulaw_zero_sign_changed = ulaw_zero_sign_changed;
-    return v91_note_received_dil(s, desc, NULL);
+    if (!v91_note_received_dil(s, desc, NULL))
+        return false;
+    for (int i = 0; i < 256 && exact; ++i)
+        exact = seen[i] == ((1U << VPCM_CP_FRAME_INTERVALS) - 1);
+    s->rx_dil_full_clean = exact;
+    return true;
 }
 
 int v91_tx_startup_dil_sequence_codewords(v91_state_t *s,
@@ -1548,7 +1562,7 @@ uint8_t v91_select_drn(const v91_state_t *s,
         return cp_template->drn;
 
     drn = cp_template->drn;
-    if (s && s->last_rx_dil_analysis_valid
+    if (s && s->last_rx_dil_analysis_valid && !s->rx_dil_full_clean
         && (int) s->last_rx_dil_analysis.recommended_downstream_drn < drn)
         drn = s->last_rx_dil_analysis.recommended_downstream_drn;
     if (robbed && drn > (int) vpcm_cp_recommended_robbed_bit_drn())
