@@ -2263,6 +2263,8 @@ static v90_cp_live_rx_counters_t g_v90_cp_live_rx_baseline;
  * ones-run, and verifies Es/B1.  The final rate is the minimum of both
  * sides' selections. */
 #define V91_LIVE_STARTUP_MAX 4096
+/* V.91 7.9 / V.90 Table 12: 255 segments, 7-bit H, six intervals each. */
+#define V91_LIVE_TX_MAX (255 * 128 * 6 + V91_LIVE_STARTUP_MAX)
 #define V91_LIVE_DATA_FRAMES 8
 #define V91_LIVE_DATA_CODEWORDS (V91_LIVE_DATA_FRAMES * VPCM_CP_FRAME_INTERVALS)
 #define V91_LIVE_SCR_FIRST_SYMBOLS 18
@@ -2328,7 +2330,7 @@ static int g_v91_rx_phil_count;
 static int g_v91_tx_phil_sent;
 static uint8_t g_v91_local_drn;
 static uint8_t g_v91_peer_drn;
-static uint8_t g_v91_startup_tx[V91_LIVE_STARTUP_MAX];
+static uint8_t g_v91_startup_tx[V91_LIVE_TX_MAX];
 static int g_v91_startup_tx_len;
 static int g_v91_startup_tx_pos;
 static v91_live_tx_stage_t g_v91_tx_stage;
@@ -2472,19 +2474,14 @@ static int v91_live_build_startup(v91_law_t law,
 static int v91_live_build_em_dil(v91_state_t *state, const v91_dil_desc_t *dil,
                                  uint8_t *out, int out_cap)
 {
-    uint8_t tmp[2048];
-    int pos = 0;
+    int pos = v91_tx_em_codewords(state, out, out_cap);
     int len;
-
-#define V91_APPEND_EXPR(expr) do { \
-        len = (expr); \
-        if (len <= 0 || (pos = v91_live_append(out, out_cap, pos, tmp, len)) < 0) \
-            return 0; \
-    } while (0)
-    V91_APPEND_EXPR(v91_tx_em_codewords(state, tmp, sizeof(tmp)));
-    if (dil->n > 0)
-        V91_APPEND_EXPR(v91_tx_dil_codewords(state, tmp, sizeof(tmp), dil));
-#undef V91_APPEND_EXPR
+    if (pos <= 0) return 0;
+    if (dil->n > 0) {
+        len = v91_tx_dil_codewords(state, out + pos, out_cap - pos, dil);
+        if (len <= 0) return 0;
+        pos += len;
+    }
     return pos;
 }
 
@@ -2726,7 +2723,7 @@ static bool v91_live_begin_startup_locked(bool keep_clock)
      * The descriptor is the default one, so the receive side stays comparable;
      * what changes is the start-up sequence (Figures 2 and 3/V.91). */
     env = getenv("ME_V91_SPECIFY_DIL");
-    if (env && atoi(env) > 0) {
+    if ((env && atoi(env) > 0) || parse_env_int("ME_V91_SIPPY_COMPAT", 0)) {
         g_v91_local_specify = true;
         g_v91_local_dil = g_v91_default_dil;
         g_v91_rx_dil_expect = &g_v91_local_dil;
@@ -2738,6 +2735,7 @@ static bool v91_live_begin_startup_locked(bool keep_clock)
                                                   sizeof(g_v91_startup_tx),
                                                   keep_clock);
     v91_init(&g_v91_rx, law, V91_MODE_TRANSPARENT);
+    g_v91_tx.sippy_compat = g_v91_rx.sippy_compat = parse_env_int("ME_V91_SIPPY_COMPAT", 0) != 0;
     if (g_v91_startup_tx_len <= (keep_clock ? 0 : V91_PHASE1_SILENCE_SYMBOLS)
         || g_v91_cp_total_bits <= 0
         || g_v91_cp_total_bits > VPCM_CP_MAX_BITS)

@@ -983,7 +983,12 @@ int v91_tx_b1_codewords(v91_state_t *s,
         return 0;
     d = (int) cp->drn + 20;
     memset(ones, 1, sizeof(ones));
-    /* The scrambler and differential encoder run on from the end of Es. */
+    /* V.91 7.1 does not specify the initial data coder state. The
+     * established implementation continues from Es; sippymodem resets. */
+    if (s->sippy_compat) {
+        s->scramble_reg = 0;
+        s->diff_sign = 0;
+    }
     for (frame = 0; frame < V91_B1_SYMBOLS / VPCM_CP_FRAME_INTERVALS; frame++) {
         if (v90_map_sr0_frame((v90_law_t) s->law, cp, d, &s->scramble_reg,
                               &s->diff_sign, ones,
@@ -1616,7 +1621,11 @@ static void v91_cc_build_sequence(v91_state_t *s)
     s->cc_tx_seq[17] = s->cc_tx_retrain ? 1 : 0;
     for (int i = 0; i < 54; i++)
         s->cc_tx_seq[24 + i] = s->cc_tx_secondary[i] & 1U;
-    crc = v91_crc_bits(s->cc_tx_seq, 78);
+    /* V.91 6.4 invokes V.34 10.1.2.3.2, which excludes frame sync.
+     * sippymodem interprets the slip pattern as sync; preserve the
+     * earlier, deployed CRC convention unless compatibility is enabled. */
+    crc = s->sippy_compat ? v91_crc_bits(s->cc_tx_seq + 16, 62)
+                          : v91_crc_bits(s->cc_tx_seq, 78);
     for (int i = 0; i < 16; i++)
         s->cc_tx_seq[78 + i] = (uint8_t) ((crc >> i) & 1U);
 }
@@ -1636,7 +1645,8 @@ static void v91_cc_accept_bits(v91_state_t *s, const uint8_t six[6])
         s->cc_rx_bad_run++;
         return;
     }
-    crc = v91_crc_bits(s->cc_rx_seq, 78);
+    crc = s->sippy_compat ? v91_crc_bits(s->cc_rx_seq + 16, 62)
+                          : v91_crc_bits(s->cc_rx_seq, 78);
     for (int i = 0; i < 16; i++)
         got |= (uint16_t) ((s->cc_rx_seq[78 + i] & 1U) << i);
     if (crc != got) {

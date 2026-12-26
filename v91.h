@@ -100,6 +100,7 @@ typedef struct {
 typedef struct {
     v91_law_t  law;
     v91_mode_t mode;
+    bool sippy_compat; /* opt-in B1 reset and control CRC excluding slip */
     bool last_tx_info_valid;
     bool last_rx_info_valid;
     v91_info_frame_t last_tx_info;

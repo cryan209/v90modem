@@ -1004,7 +1004,10 @@ static void send_cm_jm(v8_state_t *s)
     offered_modulations = s->result.jm_cm.modulations;
     bytes = 0;
     val = 0x05;
-    if (offered_modulations & V8_MOD_V90)
+    /* V.8 Table 5: V.91 also needs the PCM-category indicator. */
+    if ((offered_modulations & V8_MOD_V90)
+        || ((s->calling_party || s->far_pcm_category)
+            && (s->parms.jm_cm.pcm_modem_availability & V8_PSTN_PCM_MODEM_V91)))
         val |= 0x20;
     /*endif*/
     if (offered_modulations & V8_MOD_V34)

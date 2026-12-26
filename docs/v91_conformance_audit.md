@@ -666,3 +666,10 @@ deadline, both produce NO CARRIER at 10.02 s from the start of the mute
 32 KiB each way through a 1.8 s mute without retraining. The tests check
 §8.5's recovery timer independently of [V.250 S10](carrier_loss.md#s10-on-framed-v91);
 neither test covers live SIP or hardware.
+
+### Independent sippymodem interoperability (2026-12-26)
+
+- V.8 Table 5's PCM indicator must accompany V.91-only PCM offers (CM/JM modulation category `0x65`, not `0x45`). The response still obeys the received CM's PCM category constraint.
+- V.91 §7.9 and V.90 Table 12 permit a peer J requesting far longer DIL than our 2048-byte temporary or 4096-byte TX script allowed; the peer requested 128 segments of 48 samples (6144 codewords). Build Em and DIL directly in a TX buffer sized from the descriptor limits.
+- `ME_V91_SIPPY_COMPAT=1` requests a specified DIL (sippymodem does not accept our default-DIL-only exchange), resets the transmit data coder at B1, and excludes the 16-bit slip detection pattern from the control CRC. V.91 §7.1 defines B1 but does not explicitly define the coder initialization; V.91 §6.4 references V.34 §10.1.2.3.2 (exclude frame sync from CRC), but does not explicitly classify the slip pattern. Preserve the deployed conventions when compatibility is off.
+- Offline codeword pipes, sippymodem `aa3d8c515bc44e5fb0dde58a9985a887e44d16fe`, 32 KiB each direction exact on both caller roles and both G.711 laws; 52 kbps toward this engine, 64 kbps toward sippymodem. No hardware/sip claim. Existing default V.91/V.90/V.34 regression calls passed.

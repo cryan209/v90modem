@@ -1171,6 +1171,9 @@ V91_SIM_ROBBED_LSB=2 ./vpcm_loopback_test --robbed-tests
 # a V.91 call over a robbed trunk at phase 2 with the robbed LSB cleared, set
 # and alternating, both laws, 16 KiB each way.  Without the v91.c odd-only
 # LSB fold the set and alternating rows fail.
+# Compatibility option: alternate B1 initialization and CC CRC span, both laws.
+./engine_pair_test --both-env ME_MODE=v91 --both-env ME_V8_ADVERTISE_V91=1 --both-env ME_V91_SIPPY_COMPAT=1 --payload-random-bytes 32768 --expect V91 --seconds 35
+./engine_pair_test --alaw --both-env ME_MODE=v91 --both-env ME_V8_ADVERTISE_V91=1 --both-env ME_V91_SIPPY_COMPAT=1 --payload-random-bytes 32768 --expect V91 --seconds 35
 ./engine_pair_test --both-env ME_MODE=v91 --both-env ME_V8_ADVERTISE_V91=1 --both-env V91_SIM_ROBBED_RX=2 --both-env V91_SIM_ROBBED_LSB=0 --both-at 'AT\N0' --expect V91 --payload-random-bytes 16384 --seconds 60
 ./engine_pair_test --both-env ME_MODE=v91 --both-env ME_V8_ADVERTISE_V91=1 --both-env V91_SIM_ROBBED_RX=2 --both-env V91_SIM_ROBBED_LSB=1 --both-at 'AT\N0' --expect V91 --payload-random-bytes 16384 --seconds 60
 ./engine_pair_test --both-env ME_MODE=v91 --both-env ME_V8_ADVERTISE_V91=1 --both-env V91_SIM_ROBBED_RX=2 --both-env V91_SIM_ROBBED_LSB=2 --both-at 'AT\N0' --expect V91 --payload-random-bytes 16384 --seconds 60
