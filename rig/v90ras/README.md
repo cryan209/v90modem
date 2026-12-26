@@ -3311,3 +3311,26 @@ D-Modem callers afterwards, 60 LCP echoes and 60 pings of 1400 bytes; no `TX sen
 A pilot call made while the 2959 one was up connected at 54666 but got no PPP
 (`Couldn't create ppp interface v90ras0: File exists`): the lines serve one
 client bundle, so test callers go one at a time. v90isdn is not call-tested.
+
+## Deployed 69e71202 (2026-12-26 21:00)
+
+Connects the SM56 on V.34 and on the x2 lines (docs/dmodem_interop.md, "SM56 on V.34";
+docs/x2_implementation.md, "SM56 got no carrier"). md5 `9f5eb18a…`; previous binary
+`/opt/v90ras/sip_v90_modem.pre-69e71202`. Built in `/root/x2fb`, sources checked against
+the commit. v90ras and v90isdn restarted idle; all 14 processes run the new file.
+
+Tests: fast tier 928 of 928, slow tier 35 of 35 (`slow.list:115` included, now on the
+media clock).
+
+D-Modem callers afterwards, one at a time, 60 LCP echoes and 60 pings of 1400 bytes; no
+`TX send late`:
+
+| Caller | Number | Result |
+|---|---|---|
+| SM56 | 2959 (x2 line) | 31200 V.42bis after 22.9 s, 120 of 120, 0 bad frames (was: no carrier) |
+| SM56, `AT+MS=V34` | 2950 | 31200 V.42bis after 15.7 s, 120 of 120, 0 bad frames |
+| SM56 | 2950 | 52000 V.42bis, 120 of 120, 0 bad frames |
+| Intel | 2950 | 54666, 120 of 120, 0 bad frames |
+| Intel | 2959 (x2 line) | 31200, 120 of 120, 0 bad frames |
+
+v90isdn is not call-tested.
