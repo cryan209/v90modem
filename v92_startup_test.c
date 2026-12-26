@@ -814,6 +814,46 @@ static void test_su(bool alaw)
     printf("PASS: Su transitions, phase ambiguity and silence rejection %s\n", alaw ? "PCMA" : "PCMU");
 }
 
+static void test_compact_cpd_constellation(void)
+{
+    v92_cpd_frame_t cp = {0};
+    cp.modulus_present = cp.constellations_present = true;
+    cp.selected_upstream_drn = 19;
+    cp.gain_q0_16 = 0x8000;
+    for (int i = 0; i < 12; i++)
+        cp.moduli[i] = (i % 4 == 3) ? 39 : 78;
+    memset(cp.dfi, 0, sizeof(cp.dfi));
+    cp.set_sizes[0] = 39;
+    for (int i = 0; i < 39; i++) cp.points[0][i] = 128 + 128*i;
+    assert(v92_upstream_wave_tx_profile_validate(&cp));
+    assert(v92_upstream_wave_profile_validate(&cp));
+    v92_upstream_wave_tx_t tx;
+    v92_upstream_wave_rx_t rx;
+    v92_upstream_wave_tx_init(&tx);
+    v92_upstream_wave_rx_init(&rx);
+    uint32_t rng = 91;
+    for (int frame = 0; frame < 128; frame++) {
+        uint8_t bits[72], received[72];
+        double wave[12];
+        for (int i = 0; i < 72; i++) {
+            rng = rng*1664525u + 1013904223u;
+            bits[i] = rng >> 31;
+        }
+        assert(v92_upstream_wave_encode_frame(&tx, &cp, bits, 72, wave));
+        assert(v92_upstream_wave_decode_frame(&rx, &cp, wave, received, 72));
+        assert(!memcmp(bits, received, 72));
+    }
+    cp.set_sizes[0] = 38;
+    assert(!v92_upstream_wave_tx_profile_validate(&cp));
+    cp.set_sizes[0] = 39;
+    cp.moduli[0] = 79;
+    assert(!v92_upstream_wave_tx_profile_validate(&cp));
+    cp.moduli[0] = 78;
+    cp.moduli[3] = 40;
+    assert(!v92_upstream_wave_tx_profile_validate(&cp));
+    puts("PASS: V.92 compact CPd signed constellation covers all equivalence classes");
+}
+
 static void test_filter_baseline(void)
 {
     v90_state_t *digital = v90_init_data_pump(V90_LAW_ULAW);
@@ -1207,6 +1247,7 @@ int main(int argc, char **argv)
         test_spec_scr(false);
         test_spec_scr(true);
         test_spec_trn2u_contexts();
+        test_compact_cpd_constellation();
         test_filter_baseline();
         return 0;
     }
@@ -1309,6 +1350,7 @@ int main(int argc, char **argv)
     test_phase3_line(true, true, 0.5, 25.0);
     test_sd_onset_sweep(false);
     test_sd_onset_sweep(true);
+    test_compact_cpd_constellation();
     test_filter_baseline();
     test_su(false);
     test_su(true);

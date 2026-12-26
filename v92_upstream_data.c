@@ -307,9 +307,12 @@ static bool wave_profile_validate(const v92_cpd_frame_t *cpd, bool receive)
         if (set < 0 || set >= V92_CPD_MAX_SETS)
             return false;
         points = cpd->set_sizes[set];
-        /* LC >= Mi is sufficient for every §6.4.2 equivalence class to
-         * have representatives, including k=3's 2Mi class. */
-        if (points < profile.moduli[i] || points > V92_CPD_MAX_POINTS)
+        /* V.92 §6.4.2: signed indices span [-LC, LC).  Ordinary
+         * symbols need Mi consecutive indices; every fourth symbol
+         * must cover both parity classes, so needs 2*Mi indices. */
+        int required = (i % 4 == 3) ? profile.moduli[i]
+                                     : (profile.moduli[i] + 1)/2;
+        if (points < required || points > V92_CPD_MAX_POINTS)
             return false;
         for (int p = 0; p < points; p++) {
             if (cpd->points[set][p] == 0
