@@ -16,6 +16,7 @@ None of this is built by the main `makefile` or run by the test tiers.
 | `soak.sh` | `soak.sh <tag> <calls> [gap_s]`: repeated calls, one summary line each |
 | `cx_call.py` | Dials the same number from a CX93001 on `/dev/ttyACM0` (second HT802 port), for comparison |
 | `phaseprobe.c` | On-hook USB OUT packet-phase probe (inconclusive: IN is constant on-hook) |
+| `loopprobe.c` | On-hook digital loopback check of the USB transmit path; needs no phone line. `gcc -O2 -I. -I/usr/include/libusb-1.0 loopprobe.c -lusb-1.0 -lm` |
 | `usbreset.py` | `USBDEVFS_RESET` on the modem, rarely needed now |
 
 ## Build (on the bench host, from the repo root)
@@ -77,15 +78,14 @@ redials.
   whatever the answer tone gave, and downstream decays after 40 s or more.
   `=0` measures only. `[LOOP]` lines report every 5 s.
 
+- `APPLE_BENCH_IMPLICIT_FB=1`: size each USB OUT packet from the oldest
+  unused IN packet (the OUT endpoint is asynchronous with IN as its implicit
+  feedback). `=0` is the fixed 9/10 pattern, which drops 13.5 ms about every
+  90 s and turns any USB stall over 32 ms into transmit bursts. Never sleep while
+  the stream runs: use `stream_wait()`.
+
 A call that ends at once with `Off hook: ... status=64, sense=0` has no loop
 current (a good line reads 75 and about 250): check the cord and HT802 port.
-
-Off by default, for A/Bs:
-
-- `APPLE_BENCH_IMPLICIT_FB=1`: size each USB OUT packet from the oldest
-  unused IN packet (the OUT endpoint is asynchronous with IN as its
-  implicit feedback) instead of the fixed 9/10 pattern of 9.6 samples per
-  ms. The log ends with how many OUT packets were sized each way.
 
 `txlevel_ab.sh` adds the downstream defaults: `DRN=14` (45333) on the
 max-min-gap Ucode list, data level 5500, slow DTMF, and the shared CP6 wide

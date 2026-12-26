@@ -140,7 +140,8 @@ static int16_t next(void){
    packet, as many samples as the device delivered in an IN packet, so the
    DAC is fed at the codec's own rate.  The fixed 9/10 pattern below sends
    exactly 9.6 per ms while IN runs +115 to +215 ppm faster.
-   APPLE_BENCH_IMPLICIT_FB=1 sizes each OUT packet from the oldest IN packet
+   APPLE_BENCH_IMPLICIT_FB=1 (the default since 2026-12-26; 0 = the fixed
+   pattern) sizes each OUT packet from the oldest IN packet
    not yet used; with none queued it falls back to the pattern. */
 static int fb_on; static unsigned char fb_ring[1024]; static unsigned fb_w, fb_r; static unsigned long fb_used, fb_fallback, fb_dropped;
 static void fb_push(int count){if(!fb_on)return;if(fb_w-fb_r==sizeof fb_ring){fb_r++;fb_dropped++;}fb_ring[fb_w++%sizeof fb_ring]=(unsigned char)count;}
@@ -422,6 +423,16 @@ static void ppp_feed(const uint8_t *b,int n)
  }
 }
 
+/* Wait with the USB audio serviced.  Only 32 ms are queued (SLOTS*N packets),
+   and a longer hole leaves the read and write positions of the device's
+   80-sample OUT ring next to each other: seconds later it plays samples from 80
+   earlier, the "TX bursts" (loopprobe.c, 2026-12-26).  A plain usleep here did
+   that on every call. */
+static void stream_wait(double s){
+ const double until=seconds()+s;
+ while(!interrupted&&!fail&&seconds()<until){struct timeval tv={0,5000};libusb_handle_events_timeout(NULL,&tv);}
+}
+
 int main(int argc,char **argv){
  if(argc<2||argc>3)return 2;
  signal(SIGINT,sig);signal(SIGTERM,sig);setenv("ME_V90_ROLE","analogue",1);
@@ -440,7 +451,8 @@ int main(int argc,char **argv){
  if(!number||!*number||strspn(number,"0123456789")!=strlen(number)||strlen(number)>20){fprintf(stderr,"set APPLE_BENCH_NUMBER to the number to dial (digits only)\n");return 2;}
  const char *replay_path=getenv("APPLE_BENCH_REPLAY");
  if(replay_path)return replay(replay_path,argv[1]);
- fb_on=getenv("APPLE_BENCH_IMPLICIT_FB")&&atoi(getenv("APPLE_BENCH_IMPLICIT_FB"))>0;
+ setenv("APPLE_BENCH_IMPLICIT_FB","1",0);
+ fb_on=atoi(getenv("APPLE_BENCH_IMPLICIT_FB"))>0;
  if(fb_on)fprintf(stderr,"[BENCH] OUT packets sized from IN packets (implicit feedback)\n");
  /* The echo canceller is the default since 2026-12-10: without it our data-mode
     decisions err on clean signal at 36000 and above (APPLE_BENCH_EC=0 turns it off).
@@ -531,9 +543,9 @@ int main(int argc,char **argv){
  changed=1;
  if(reg_write(17,p&~8)<0||reg_write(5,v|9)<0)goto done;
  {int r=reg_read(5);if(r<0||!(r&1))goto done;}
- usleep(25000);
+ stream_wait(0.025);
  if(reg_write(17,p|8)<0)goto done;
- usleep(150000);
+ stream_wait(0.150);
  a=health();
  fprintf(stderr,"Off hook: hook=%d, status=%d, sense=%d, aux=%d\n",a.hook,a.status,a.sense,a.auxiliary);
  if(!apple_line_seized(&a))goto done;

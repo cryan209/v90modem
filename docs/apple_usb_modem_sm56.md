@@ -5398,6 +5398,39 @@ none in 15). The 24000 upstream difference (p = 0.14) is not significant.
 that is 0 of 27 against 8 of 35 (Fisher p = 0.008), so feedback pacing does
 reduce the bursting. It stays opt-in on the bench; use it for soaks.
 
+**Burst cause found: our 150 ms stall and a stale 80-sample ring (2026-12-26,
+on-hook loopback; not yet run live).** `tools/ht802_bench/loopprobe.c` sends a
+known pattern through Si3056 5.30 digital loopback with the bench's own USB
+pacing and locates every returned sample. It needs no line.
+
+- **The device plays OUT samples from an 80-sample ring.** When it goes wrong,
+  each wrong sample is the one 80 positions away (296 of 300 inspected in most
+  one-second windows). This also matches the unexplained 1113/1193 lag pair of
+  the 2026-10-16 digital A-law loopback failure.
+- **We put the ring on that edge on every call.** Right after off-hook the
+  bench slept 150 ms with only 32 ms of audio queued. With fixed pacing, a 150 ms
+  stall led to single wrong samples every 1-5 ms, growing to about 4000 a second,
+  in 3 of 3 sessions, starting 0, 16 and 33 s later. With implicit feedback,
+  3 of 3 had only the disturbance at the stall. Stalls of 15 and 25 ms did
+  nothing; 40 ms was enough.
+- **A call log shows the stall** as 24 eleven-sample IN packets instead of 12:
+  24 or 25 on 1215 of about 1300 saved logs.
+- **A recorded bursting call has the same fault.** On p-23's TRN (v90d
+  silent), allowing "the sample 80 earlier" on fixed 5 ms phases takes the
+  held-out echo residual from -6.6/-8.8/-8.0 dB to -11.9/-12.2/-13.1 dB in three
+  windows. The best of 15 other offsets reached -9.7 dB. On clean calls
+  (p-22, r-13 before its onset; -25 dB) no offset helps.
+- **Fixed pacing also fails without a stall.** Over 590 s it lost 130 samples
+  (13.5 ms) every 88-91 s, six times, as the codec clock walked away from
+  9.6 per ms. Implicit feedback: 590 s, 5654315 samples, none wrong.
+
+Fix: `stream_wait()` services USB during the off-hook waits, and
+`APPLE_BENCH_IMPLICIT_FB` is now on by default. On the dead line, the new
+builds show 12 eleven-sample packets in 8 of 10 runs, against 21-25 in 5 of 5 for
+the old one. The other two had one empty IN packet 85 ms after the stream
+opened, before any dialling. The three burst guards stay until a live soak
+shows they no longer fire.
+
 **Sustained data died from sampling drift, and the bench now has loop timing
 (2026-12-26, offline; not yet run live).** Reaching PPP was never the whole
 story: five-minute authenticated PPP calls on 2026-12-13 to 12-19 all lost V.42
