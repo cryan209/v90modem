@@ -772,3 +772,38 @@ No ATA configuration changed. Test-only processes stopped and account
 unregistered. The offline suite (8 rows, including four 56/48 paired calls)
 also passed. The in-progress checkout was read only; this branch contains
 only the two independently developed guard changes.
+
+### Wired repeat and rate sweep (2026-12-27, after the B1u guard)
+
+Same isolated Linux build containing both guards and the in-progress main
+delta, SHA256 fc859de30bace4a4ca9251446cec5481e5673bff5cffe4c63f470be9413ffac7.
+CT 100 SmartLink DSP through Asterisk to CT 128; no ATA changes, PCMU,
+64-state upstream. Every successful row received and mutually SHA-verified
+deterministic binary payloads; the Mac independently compared both receive
+files. Each outgoing call ended and the account unregistered.
+
+| Test | Jp first attempt | Peer Phase 4 ratio first/second | V.92 downstream/upstream | Exact per direction | Upstream rejected frames |
+|---|---|---|---|---|---|
+| Repeat default | 547923 | 1.649/1.196 | 48000/34666 | 256 KiB | 0 over 70 s |
+| No precoder | 547923 | 1.649/1.196 | fell to V.90 | no | n/a |
+| First Jp 38969c | 38969c | 1.564/1.470 | 48000/34666 | 128 KiB | 0 over 30 s |
+| Extra 2 whole Jd repetitions | 382005 | 3.035/1.367 | 48000/34666 | 128 KiB | 0 over 30 s |
+| Extra 2 + diagnostic forced DRN 11 | 382005 | 3.035/1.367 | 48000/37333 | 256 KiB | 0 over 70 s |
+
+All four successful calls still had one startup retrain; the SmartLink's
+first downstream level-map evaluation exceeds its 1.5 ratio threshold
+(see v92_quick_connect.md). Changing only the first Jp state did not remove
+it. Extra two ordinary Jd repetitions on the retrained path produced a
+clean B1u reference (correlation 0.9992/0.9995, 0.0156/0.0143 LU residual)
+rather than the rejected mismatched reference found by the guards. The
+DRN11 arm used 36 points, 25.66 DS0 design noise, 22.8–23.5 DS0 in data.
+Its 256 KiB upstream took 66.92 s versus 68.455 s in the default control.
+Confirmed actual peer upstream rate 37333, not only the offered CPd.
+No data-mode retrains observed. 1.5 MiB exact payload aggregate.
+Keep the existing default; DRN11 was forced using a test-only knob. Disabling
+precoding stalled on no designable CPd, then fell back to V.90; no claim that
+the no-precoder path works. Added CPd timeout telemetry (candidate LC, actual
+alphabet capacity, sigma, LU, coefficients) to distinguish the next failure.
+A two-law unit sweep verifies legal candidates and refusal at LC8: the three
+LC/2 parity moduli reduce capacity from 36 to 33 bits; minimum even LC=10.
+All eight offline regression rows passed after the diagnostic addition.
