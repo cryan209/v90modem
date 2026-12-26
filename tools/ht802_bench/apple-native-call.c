@@ -49,11 +49,26 @@ static void bench_apply_ppm(double ppm) {
    0.1 s readings: about 0.35 rad/s, damping 1; the offset it learns survives a
    renegotiation.  APPLE_BENCH_LOOP_TIMING=0 only reports. */
 static double clk_base, lt_freq; static int lt_mode=-1; static unsigned long lt_n; static double lt_abs, lt_ok;
+/* Downstream lost: a receiver that has held 95% trusted decisions for 0.5 s and
+   then reads under 85% for 2 s asks for a retrain (V.90 9.5.2.1), at most 3
+   times.  One lost USB packet is ten samples, which the frozen equaliser never
+   recovers from.  APPLE_BENCH_RETRAIN_ON_LOSS=0 only reports. */
+static void loss_watch(double ok){
+ static int up,down,armed,n;
+ if(ok>=0.95){down=0;if(up<5&&++up==5)armed=1;}
+ else{up=0;if(ok<0.85)down++;else down=0;}
+ if(!armed||down<20)return;
+ armed=0;down=0;
+ const char *e=getenv("APPLE_BENCH_RETRAIN_ON_LOSS");
+ const int act=(!e||atoi(e)>0)&&n<3;
+ fprintf(stderr,"[LOSS] downstream lost at %.3f s (trusted %.2f for 2 s): %s\n",rx_total/(double)rate,ok,act?"asking for a retrain":"reported only");
+ if(act){n++;if(!me_v90a_request_retrain("downstream lost"))fprintf(stderr,"[LOSS] retrain refused\n");}
+}
 static void loop_timing(void) {
  double late,ok;
  if(lt_mode<0){const char *e=getenv("APPLE_BENCH_LOOP_TIMING");lt_mode=e?atoi(e):1;}
  if(!me_v90a_rx_timing(800,&late,&ok))return;
- lt_abs+=fabs(late);lt_ok+=ok;
+ lt_abs+=fabs(late);lt_ok+=ok;loss_watch(ok);
  if(lt_mode>0&&ok>0.5&&fabs(late)<0.5){
   lt_freq-=late*0.77;
   if(lt_freq>30)lt_freq=30;if(lt_freq< -30)lt_freq=-30;
@@ -145,6 +160,42 @@ static int16_t next(void){
    not yet used; with none queued it falls back to the pattern. */
 static int fb_on; static unsigned char fb_ring[1024]; static unsigned fb_w, fb_r; static unsigned long fb_used, fb_fallback, fb_dropped;
 static void fb_push(int count){if(!fb_on)return;if(fb_w-fb_r==sizeof fb_ring){fb_r++;fb_dropped++;}fb_ring[fb_w++%sizeof fb_ring]=(unsigned char)count;}
+/* Ring check (2026-12-26).  About 1 audio session in 30 opens with the device's
+   80-sample OUT ring already at its wrap: it then plays samples from 80 earlier
+   for as long as the stream runs, however it is paced.  Before going off hook,
+   send 0.4 s of a known pattern through Si3056 5.30 digital loopback (register
+   10 bit 0) and refuse the session if a sample is wrong or the round trip is
+   the bad one (136 samples; good sessions read 83-122).  The echo canceller,
+   the taps and the engine see silence meanwhile.  APPLE_BENCH_RING_CHECK=0
+   skips it. */
+#define RCN 3840
+static int rc_on; static unsigned rc_tx, rc_rx; static int16_t rc_pat[RCN], rc_in[RCN+960];
+static int ring_check(void){
+ const char *e=getenv("APPLE_BENCH_RING_CHECK"); if(e&&atoi(e)==0)return 0;
+ const int r10=reg_read(10); if(r10<0)return 0;
+ uint32_t x=0x6d56a108u^((uint32_t)time(NULL)*2654435761u); if(!x)x=1;
+ for(int i=0;i<RCN;i++){x^=x<<13;x^=x>>17;x^=x<<5;rc_pat[i]=(int16_t)((x&16383)-8192);}
+ /* The stream settles in its first 0.1-0.2 s (an empty IN packet and its
+    catch-up packets), which is not the fault looked for. */
+ {const double until=seconds()+0.5;while(!interrupted&&!fail&&seconds()<until){struct timeval tv={0,5000};libusb_handle_events_timeout(NULL,&tv);}}
+ int lag=-1,wrong=0,ok=reg_write(10,(unsigned char)(r10|1))==0&&reg_read(10)==(r10|1);
+ if(ok){
+  rc_tx=rc_rx=0;rc_on=1;
+  const double until=seconds()+1.0;
+  while(!interrupted&&!fail&&rc_rx<RCN+960&&seconds()<until){struct timeval tv={0,5000};libusb_handle_events_timeout(NULL,&tv);}
+  for(int l=0;l<900&&lag<0;l++){int m=0;for(int k=1000;k<1200;k++)m+=rc_in[k+l]==rc_pat[k];if(m>100)lag=l;}
+  if(lag>=0)for(int k=0;k<RCN;k++)wrong+=rc_in[k+lag]!=rc_pat[k];
+  rc_on=2;
+ }
+ if(reg_write(10,(unsigned char)r10)<0||reg_read(10)!=r10){fprintf(stderr,"[RING] register 10 not restored\n");fail=1;return 1;}
+ {const double until=seconds()+0.08;while(!interrupted&&!fail&&seconds()<until){struct timeval tv={0,5000};libusb_handle_events_timeout(NULL,&tv);}}
+ rc_on=0;
+ if(!ok||rc_rx<RCN+960||lag<0){fprintf(stderr,"[RING] check gave no reading (latched %d, %u samples); carrying on\n",ok,rc_rx);return 0;}
+ lag-=SLOTS*N*(int)rate/1000;   /* our own OUT queue */
+ const int bad=wrong>0||lag>=128;
+ fprintf(stderr,"[RING] transmit check: %d of %d samples wrong, round trip %d: %s\n",wrong,RCN,lag,bad?"BAD":"good");
+ return bad;
+}
 static void fill(slot *s){
  unsigned bytes=0;
  for(int k=0;k<N;k++){
@@ -155,7 +206,7 @@ static void fill(slot *s){
   else{count=(rfpos+rate)/1000; rfpos=(rfpos+rate)%1000; if(fb_on)fb_fallback++;}
   s->t->iso_packet_desc[k].length=2*count;
   int16_t samples[12];
-  for(unsigned j=0;j<count;j++){samples[j]=next();uint16_t v=(uint16_t)samples[j];s->buf[bytes++]=v&255;s->buf[bytes++]=v>>8;}
+  for(unsigned j=0;j<count;j++){samples[j]=next();uint16_t v=(uint16_t)samples[j];if(rc_on==1&&rc_tx<RCN)v=(uint16_t)rc_pat[rc_tx++];s->buf[bytes++]=v&255;s->buf[bytes++]=v>>8;}
   if(ec)near_echo_tx(ec,samples,count);
   if(tx_tap)fwrite(samples,2,count,tx_tap);
  }
@@ -360,7 +411,8 @@ static void LIBUSB_CALL cb(struct libusb_transfer *t){
    int count=z.actual_length/2;rxlen[count]++;rx_pkts++;rx_total+=count;
    fb_push(count);
    for(int j=0;j<count;j++)b[j]=(int16_t)(p[j*2]|p[j*2+1]<<8);
-   if(audio)fwrite(b,2,count,audio);
+   if(rc_on)for(int j=0;j<count;j++){if(rc_on==1&&rc_rx<RCN+960)rc_in[rc_rx++]=b[j];b[j]=0;}
+  if(audio)fwrite(b,2,count,audio);
    rx_native(b,count);
   }
  }else fill(s);
@@ -540,6 +592,11 @@ int main(int argc,char **argv){
   goto done;
  }
  
+
+ if(ring_check()){
+  if(!fail){fprintf(stderr,"USB transmit ring bad at start; no call placed (exit 4: reset the device and retry)\n");result=4;}
+  goto done;
+ }
  changed=1;
  if(reg_write(17,p&~8)<0||reg_write(5,v|9)<0)goto done;
  {int r=reg_read(5);if(r<0||!(r&1))goto done;}

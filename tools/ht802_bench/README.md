@@ -17,6 +17,7 @@ None of this is built by the main `makefile` or run by the test tiers.
 | `cx_call.py` | Dials the same number from a CX93001 on `/dev/ttyACM0` (second HT802 port), for comparison |
 | `phaseprobe.c` | On-hook USB OUT packet-phase probe (inconclusive: IN is constant on-hook) |
 | `loopprobe.c` | On-hook digital loopback check of the USB transmit path; needs no phone line. `gcc -O2 -I. -I/usr/include/libusb-1.0 loopprobe.c -lusb-1.0 -lm` |
+| `ecpost.c` | Applies the echo canceller to saved taps, for replays of calls recorded without it |
 | `usbreset.py` | `USBDEVFS_RESET` on the modem, rarely needed now |
 
 ## Build (on the bench host, from the repo root)
@@ -83,6 +84,12 @@ redials.
   feedback). `=0` is the fixed 9/10 pattern, which drops 13.5 ms about every
   90 s and turns any USB stall over 32 ms into transmit bursts. Never sleep while
   the stream runs: use `stream_wait()`.
+
+- `APPLE_BENCH_RING_CHECK=1`: before off-hook, sends 0.4 s of a known pattern
+  through digital loopback and exits 4 (reset and retry) if the device's OUT
+  ring opened bad, about 1 session in 15-30.
+- `APPLE_BENCH_RETRAIN_ON_LOSS=1`: asks for a V.90 9.5.2.1 retrain when trusted
+  decisions collapse for 2 s. `=0` only reports (`[LOSS]`); use it in replays.
 
 A call that ends at once with `Off hook: ... status=64, sense=0` has no loop
 current (a good line reads 75 and about 250): check the cord and HT802 port.

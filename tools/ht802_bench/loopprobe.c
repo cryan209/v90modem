@@ -79,7 +79,9 @@ static void LIBUSB_CALL cb(struct libusb_transfer *t)
 static int match(unsigned i, long p){if(p<(long)RATE||p+8>(long)cap||i+8>nrx)return 0;for(int j=0;j<8;j++)if(rx[i+j]!=pat[p+j])return 0;return 1;}
 static int analyze(void)
 {
-    unsigned i = 0; long p = -1; int events = 0; unsigned long lost = 0, good = 0;
+    /* The first samples back are what the device's ring held from the session
+       before; the pattern itself starts at 1 s. */
+    unsigned i = RATE*9/10; long p = -1; int events = 0; unsigned long lost = 0, good = 0;
     for (; i+8 < nrx && p < 0; i++) {
         if (!rx[i]) continue;
         for (long c = RATE; c < (long)RATE*3; c++) if (match(i,c)) { p = c; break; }
@@ -114,7 +116,8 @@ int main(int argc,char **argv)
     signal(SIGINT,sig); signal(SIGTERM,sig);
     cap = (unsigned)((run+2)*RATE); pat = calloc(cap,2); rx = calloc(cap,2);
     if (!pat || !rx) return 2;
-    uint32_t st = 0x6d56a108u;
+    uint32_t st = 0x6d56a108u^((uint32_t)time(NULL)*2654435761u);
+    if (!st) st = 1;
     for (unsigned i = 0; i < cap; i++) { st ^= st<<13; st ^= st>>17; st ^= st<<5; pat[i] = i < RATE ? 0 : (int16_t)((st&16383)-8192); }
     if (libusb_init(NULL) < 0) return 2;
     h = libusb_open_device_with_vid_pid(NULL,VID,PID);

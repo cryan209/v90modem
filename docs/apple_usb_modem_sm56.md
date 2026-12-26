@@ -5468,6 +5468,43 @@ With the loop on, |lateness| stays below 0.001 T/2 to the end of every
 recording. A replay cannot judge the peer after the live call diverged, so
 this shows the receiver holds, not that a call does.
 
+**Wider replay check (2026-12-26): 126 saved calls, none worse.** All 23 long
+calls plus every fifth of the short ones, each with the echo canceller applied
+offline (`ecpost.c`), loop off against on:
+
+- 20 better, 101 identical (short calls end before any drift shows), 3 broken
+  from the start in both arms with no good frame in either, 2 reached no data in
+  either. Together: good V.42 frames 27998 -> 59049, bad FCS 11932 -> 686.
+- **What is left is not drift.** `long-28k`, `n401-64-1` and `track-diag` break
+  at one empty USB IN packet in data mode (41.5, 21.6 and 21.5 s): about ten
+  samples gone, which the receiver does not survive. `matched-0.0008` has its 39
+  bad frames where v90d asked for a retrain (Tone B), then recovers.
+- 5 of 64 saved implicit-feedback calls had such a packet during data, all made
+  with the old off-hook stall. In matched-pacing
+  loopback, one of 7 sessions with that stall had its packet at 33.5 s; the 6
+  without it had none after the first 0.1 s.
+
+**One session in 15-30 opens with the ring already bad (2026-12-26).** Even
+unstalled and paced by the device, one 40 s loopback session played stale samples
+throughout (29769 wrong), as did 1 of 30 short ones (round trip 136 samples, where
+good ones read 83-122). Nothing on the host differs. So the call programs now
+check before going off hook: 0.4 s of a known pattern through digital loopback,
+0.5 s after the stream opens (its first 0.1-0.2 s is a transient). A wrong sample or a round
+trip of 128 or more exits 4, and the scripts reset and retry. On the dead line it
+passed 12 of 14 sessions and refused 2 (7 wrong at round trip 136; 1404 wrong at
+110, so the round trip alone is not enough). `APPLE_BENCH_RING_CHECK=0` skips it.
+
+**The analogue side now asks for a retrain when the downstream is lost.** In data
+mode it only ever answered one (9.5.2.2), so after the 41.5 s packet `long-28k`
+stayed broken for over 150 s. `me_v90a_request_retrain()` starts 9.5.2.1; the
+bench calls it when trusted decisions, once at 95% for 0.5 s, stay under 85% for
+2 s, at most 3 times (`APPLE_BENCH_RETRAIN_ON_LOSS=0` only reports). Over the 23
+long recordings it fires 2 s after the packet in `n401-64-1` and `track-diag`,
+after v90d's own retrain request in `matched-0.0008`, and nowhere else. It never
+arms at 28000, whose replay reads about 80% trusted even when healthy. Between two of
+our engines a retrain asked for in mid-transfer resumes and delivers 32 KB
+exactly each way on both laws (`tests/fast.list`). v90d has not yet been asked.
+
 **Live check blocked: the Apple's line has no loop current.** Off hook it now
 reads status 64, sense 0, where every good call read 75 and 249-250. It was
 good on 2026-12-19 10:03 UTC and dead by 2026-12-20 14:04 UTC. The CX93001 on

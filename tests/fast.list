@@ -167,6 +167,9 @@ python3 tools/test_lapm_orderly_release.py --mode v90 --alaw --compression v44
 python3 tools/test_lapm_orderly_release.py --mode v90 --compression none
 python3 tools/test_lapm_orderly_release.py --case force
 python3 tools/test_lapm_orderly_release.py --mode v22bis --case stalled
+# V.90 9.5.2.1 started by the analogue host in mid-transfer: the link and the data survive.
+./engine_pair_test --expect V90 --both-log "V.42 LAPM connected" --call-env ME_V90_ROLE=analogue --both-at ATS2=255 --payload-random-bytes 32768 --call-env ENGINE_PEER_V90A_RETRAIN_AFTER_MS=4000 --call-log "request accepted" --call-log "analogue retrain complete" --both-absent "NO CARRIER" --seconds 70
+./engine_pair_test --alaw --expect V90 --both-log "V.42 LAPM connected" --call-env ME_V90_ROLE=analogue --both-at ATS2=255 --payload-random-bytes 32768 --call-env ENGINE_PEER_V90A_RETRAIN_AFTER_MS=4000 --call-log "request accepted" --call-log "analogue retrain complete" --both-absent "NO CARRIER" --seconds 70
 # Opt-in duplicate-frame interoperability, V.42 8.5.1; real engine path on both laws.
 ./engine_pair_test --both-env ME_V42_DUPLICATE_RR=1 --expect V90 --both-log "V.42 LAPM connected" --call-env ME_V90_ROLE=analogue --both-at ATS2=255 --payload-random-bytes 32768 --seconds 90
 ./engine_pair_test --alaw --both-env ME_V42_DUPLICATE_RR=1 --expect V90 --both-log "V.42 LAPM connected" --call-env ME_V90_ROLE=analogue --both-at ATS2=255 --payload-random-bytes 32768 --seconds 90

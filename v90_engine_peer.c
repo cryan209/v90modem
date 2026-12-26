@@ -22,6 +22,8 @@
  * ENGINE_PEER_LINEAR_TX=1 tests just the me_tx_audio transmit API, encoding
  * its output onto the ordinary deterministic G.711 test bearer.
  * ENGINE_PEER_LINEAR_RX=1 expands that bearer into the me_rx_audio API.
+ * ENGINE_PEER_V90A_RETRAIN_AFTER_MS=n: the V.90 analogue role asks for a
+ * retrain (9.5.2.1) once, n ms after it first reached data.
  *
  * peer_setup(), peer_frame() and peer_finish() are the whole peer; main()
  * only moves frames over the pipes.  The browser test suite
@@ -150,6 +152,18 @@ int peer_frame(int n, const uint8_t *rx, const int16_t *rx8_in, const int16_t *r
     Live SIP media callbacks never perform this drain. */
  if(count-capture_flushed>=ASYNC_CAPTURE_DEFAULT_CAPACITY/4){
   me_flush_diagnostic_captures();capture_flushed=count;
+ }
+ { /* V.90 9.5.2.1 on the host's judgement, as the Apple bench asks for it. */
+  static long at=-2; static unsigned long data_from;
+  if(at==-2){ const char *e=getenv("ENGINE_PEER_V90A_RETRAIN_AFTER_MS"); at=e ? atol(e) : -1; }
+  if(at>=0 && me_get_state()==ME_DATA){
+   if(!data_from) data_from=count;
+   if(count-data_from>=(unsigned long)at*8){
+    at=-1;
+    fprintf(stderr,"closed loop: analogue retrain request %s\n",
+            me_v90a_request_retrain("host request") ? "accepted" : "refused");
+   }
+  }
  }
  /* sip_modem.c turns an engine hang-up request (a V.42 failure, +ES/+DS
     "required" not met) into a SIP BYE and so into me_on_sip_disconnected();

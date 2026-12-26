@@ -24673,6 +24673,23 @@ bool me_v90a_rx_timing(int min_symbols, double *late, double *trusted)
     return ok;
 }
 
+/* V.90 9.5.2.1, on the caller's judgement.  The analogue role otherwise only
+   answers a retrain in data mode (9.5.2.2), so a receiver that lost samples
+   stayed lost for the rest of the call. */
+bool me_v90a_request_retrain(const char *reason)
+{
+    const v90_analogue_phase4_t *p4;
+    bool ok = false;
+
+    pthread_mutex_lock(&g_state_mtx);
+    p4 = (g_v90a != NULL) ? v90_analogue_phase3_phase4_state(g_v90a) : NULL;
+    if (g_state == ME_DATA  &&  p4 != NULL
+        &&  v90_analogue_phase4_stage(p4) == V90A4_RX_DATA)
+        ok = restart_v90_analogue_phase2_locked(reason);
+    pthread_mutex_unlock(&g_state_mtx);
+    return ok;
+}
+
 /*
  * The analogue role fed from the caller's own 16 kHz stream.
  *

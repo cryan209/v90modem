@@ -185,6 +185,9 @@ void me_rx_g711(const uint8_t *codewords, int count);
 void me_rx_v90a_16k(const int16_t *amp, int len);
 /* Sampling lateness in V.90 data mode, T/2 samples (modem_engine.c). */
 bool me_v90a_rx_timing(int min_symbols, double *late, double *trusted);
+/* V.90 9.5.2.1: the analogue modem initiates a retrain from data mode, for a
+ * caller that sees its receive quality gone.  False outside data mode. */
+bool me_v90a_request_retrain(const char *reason);
 int  me_tx_g711(uint8_t *codewords, int count);
 
 /* Drain optional G.711 and ME_DUMP_DIR training PCM diagnostic queues
