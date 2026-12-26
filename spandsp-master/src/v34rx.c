@@ -553,6 +553,8 @@ static int phase3_rx_dump_count = 0;
    a conservative middle ground -- see the note on MP_LOCK_MIN_SIGNAL_MAG2
    above for why this does not actually fix the live CRC failure. */
 #define MP_LOCK_SETTLE_BAUDS            400
+/* 600 ms at 600 bit/s: see its use in V34_RX_STAGE_TONE_B. */
+#define V34_RETRAIN_STEADY_TONE_B_BITS  360
 #define PHASE3_PP_TRAIN_BAUDS           232
 #define PHASE3_TRN_REFINE_BAUDS         256
 #define PHASE3_PP_ACQUIRE_MIN_BAUDS     48
@@ -6605,6 +6607,31 @@ static void put_info_bit(v34_rx_state_t *s, int bit, int time_offset)
                     s->tone_b_ended = false;
                 }
                 /*endif*/
+            }
+            else if (s->persistence2 >= V34_RETRAIN_STEADY_TONE_B_BITS
+                     &&
+                     s->retrain_wait_peer_gap
+                     &&
+                     !s->retrain_peer_gap_seen
+                     &&
+                     s->signal_present
+                     &&
+                     tone_a_carrier_present(s))
+            {
+                /* The caller was already sending Tone B when our retrain began,
+                   so there is no 11.5.1.2 silence to wait for: after INFO1c it
+                   holds Tone B for INFO1a, and answers a Tone A reversal from
+                   there (11.2.1.1.3).  The Intel caller did so 150 ms after ours
+                   when the x2 server fell back to V.34; the reversal was
+                   ignored for want of the gap, and the two ends stayed one
+                   step apart.  Data does not hold one polarity for this long,
+                   and a caller that does fall silent first has done it by now. */
+                V34_RX_LOG(s->logging, SPAN_LOG_FLOW,
+                         "Rx - steady Tone B with no silence before it; "
+                         "taking it as detected (11.2.1.2.3)\n");
+                s->retrain_peer_gap_seen = true;
+                s->tone_b_present = true;
+                s->tone_b_ended = false;
             }
             /*endif*/
             break;

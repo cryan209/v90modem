@@ -4130,6 +4130,18 @@ static complex_sig_t get_initial_fdx_a_not_a_baud(v34_state_t *s)
                into INFO0 recovery while the peer is waiting for Tone A. */
             s->rx.received_event = V34_EVENT_NONE;
         }
+        else if (!s->tx.v90_mode
+                 &&  s->tx.retrain_omit_info0
+                 &&  s->rx.received_event == V34_EVENT_INFO0_BAD)
+        {
+            /* 11.5 has no INFO0 exchange, so a frame that fails INFO0's CRC
+               here is something else: the ESS caller was still sending its
+               INFO1c when the x2 server fell back to V.34.  Repeating INFO0a
+               at it left the retrain for good.  Keep sending Tone A. */
+            V34_TX_LOG(&s->logging, SPAN_LOG_FLOW,
+                     "Tx - FIRST_A: ignoring a bad INFO0 in an 11.5 retrain\n");
+            s->rx.received_event = V34_EVENT_NONE;
+        }
         else if (s->rx.received_event == V34_EVENT_INFO0_BAD
                  ||
                  (s->rx.received_event == V34_EVENT_TONE_SEEN

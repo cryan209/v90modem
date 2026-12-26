@@ -2418,7 +2418,36 @@ Checked: 6.5.4 connects at 33600/V.34 with exact data, 150,000 bytes each way;
 our V.34 caller with 0 to 500 ms of delay each way, mu-law and A-law, at 31200
 or 33600. Not tried on real hardware.
 
-**Open: the Intel caller does not connect.** D-Modem's Intel (`AT+MS=V90`, INFO0
-`21ff`) into the live x2 line 2959 on c0f69b8b, 26 December: the fallback came
-after 3 s, then "no INFO1c, retraining as V34 again" every 10.9 s, three times, until
-the caller's 60 s ran out. One call; the cause is not known.
+**Fixed 26 December 2026: callers that were still sending when the retrain
+began.** On c0f69b8b D-Modem's Intel (INFO0 `21ff`) never connected on the live
+x2 line 2959, and its ESS (`61ff`) failed offline. Both causes were ours, in the
+11.5 retrain that the fallback starts:
+
+- *Intel.* After its INFO1c it holds Tone B for INFO1a, so it never sends the
+  11.5.1.2 silence that `retrain_wait_peer_gap` waits for. We reversed Tone A only
+  at the 2.5 s timeout and then ignored its answer, 150 ms later. The two ends
+  stayed one step apart through every retry. 600 ms of steady Tone B with no
+  silence before it now counts as Tone B detected
+  (`V34_RETRAIN_STEADY_TONE_B_BITS`, 11.2.1.2.3).
+- *ESS.* It was still sending its INFO1c, which failed INFO0's CRC, and the server
+  went back to repeating INFO0a for good. 11.5 has no INFO0 exchange, so
+  FIRST_A now ignores a bad one there.
+
+Offline into `AT+MS=X2,1` through D-Modem's network simulator, data exact both ways:
+
+| Caller | Delay settings (ms) | Before | After |
+|---|---|---|---|
+| Intel | 25, 55, 90, 140 | 0 of 4 | 4 of 4, 33600 |
+| ESS | 25, 55, 90, 140 | 0 of 4 | 4 of 4, 33600 |
+| Broadcom | 25, 55, 90, 140 | 4 of 4, 28800-31200 | 4 of 4 on the Intel change, 31200-33600 |
+| Agere, Broadcom, ESS, HSF, Intel (V.90 and V.34), SmartLink | 0, 70 | not run | 14 of 14 |
+
+One Broadcom call with no delay, on the Intel change alone, stopped in V.8 before
+any retrain; it did not recur. Courier 6.5.4 connects at 33600/V.34 at three start phases, and 7.3.14 still
+connects as x2 (46666).
+
+**Open: SM56 gets no carrier from an x2 answerer**, before and after this. It never
+answers our x2 JM, `c1 45 13 10 8d`, so the call ends in V.8. The V.34 JM (no
+`8d`) and the V.90 one (`65 .. 47 8d`) both take it on. `8d` without the PCM offer is what
+it seems to refuse, but x2 callers need that octet. On the pilot number it only
+meets this when lines 1 to 7 are busy.

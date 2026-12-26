@@ -51,6 +51,10 @@ python3 tools/test_x2_rate_capture.py
 ./engine_pair_test --seconds 60 --expect V34 --call-at AT+MS=V34 --answer-at AT+MS=X2
 ./engine_pair_test --seconds 60 --expect V34 --delay-frames 12 --call-at AT+MS=V34 --answer-at AT+MS=X2
 ./engine_pair_test --alaw --seconds 60 --expect V34 --delay-frames 3 --call-at AT+MS=V34 --answer-at AT+MS=X2
+# A live Intel caller (vendor DSP code over SIP) held Tone B when that retrain
+# began: take it as detected after 600 ms, not at the 2.5 s timeout, or its
+# answer to our reversal is missed (11.2.1.2.3).
+sh -c 'VPCM_ME_VERBOSE=1 ./v90_engine_replay reference-data/x2-server-intel-v34-fallback/live-rx.g711 ulaw --sync --at "AT+MS=X2,1" 2>&1 | grep -q "TRACE +10[67][0-9][0-9]ms. V34 stage: rx=TONE_B(6) tx=FIRST_NOT_A(5)"'
 # Our x2 server retrains when it loses our client's upstream (V.90 9.5.1.1,
 # ME_X2_RETRAIN_ON_LOSS) and the client answers it; the V.42 payload must
 # arrive intact both ways across the retrain. Disable S10 here to exercise
