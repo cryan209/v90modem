@@ -482,3 +482,61 @@ payload goodput), followed by clean ATH. Together with the PCMU live
 test, 768 KiB exact over actual SIP. Full default startup suite logged
 77 PASS rows; default/compatibility core, spec and physical-capture
 Phase 3 line-model regression all exited zero.
+
+### Sustained SIP and packet-loss qualification
+
+The independent Sippymodem SIP receiver was instrumented to discard a
+single accepted 172-byte RTP datagram (12-byte header, 160 G.711
+samples) on a marker created during the payload transfer. This is an
+actual UDP receive loss, not a forced DSP state change. With v90modem
+as the digital answerer and the 64-state CPd selection, the following
+full-rate (56,000 down / 48,000 up) LAPM, uncompressed calls completed:
+
+| Law | Simultaneous bytes each way | Payload seconds | Recovery |
+| --- | ---: | ---: | --- |
+| PCMA | 262,144 | 47.129 | 160 concealed samples; no PHY retrain |
+| PCMU | 131,072 | 23.812 | 160 concealed samples; no PHY retrain |
+| PCMA | 65,536 | 12.134 | 160 concealed samples; no PHY retrain |
+| PCMA (same processes, redial) | 65,536 | 12.151 | 160 concealed samples; no PHY retrain |
+
+Every byte matched in both directions; all four calls hung up normally.
+The reverse direction (v90modem analogue caller, peer digital CPd
+selection, PCMU) also passed 131,072 bytes each way in 26.445 seconds.
+The actual dropped RTP packet caused a §9.8 rate renegotiation, which
+returned to 48,000 upstream and 56,000 downstream. The later renegotiation
+during ATH is not counted as payload loss recovery. Rate reports during
+the entire payload phase confirmed no fallback. The peer's CPd in the
+reverse test was not a 64-state choice.
+
+Use `tools/v91_sippy_sip_test.py --mode v92 --caller sippy --trellis 64
+--law PCMA --drop --drop-after 2 --size 65536 --calls 2` with distinct
+loopback ports, a fresh output directory, and the appropriate executable
+paths. The drop switch requires a separately instrumented Sippymodem as
+described in the V.91 conformance audit; a plain peer intentionally fails
+the loss verification even if the traffic itself is exact. The harness
+now checks the negotiated trellis, actual B1u lock, LAPM/no compression,
+online PCM rates and actual drop/concealment log evidence. V.91 still
+works with the same fixture (64,000 both ways, 65,536 bytes each way).
+No hardware or analogue-loop claim; no production changes.
+
+Two additional tests with the final harness checked loss direction and
+trellis selection separately: PCMA analogue v90modem caller, 65,536
+bytes each way in 15.039 s, and PCMU digital v90modem selecting 32
+states, 65,536 each way in 11.731 s. Both logged the actual lost RTP
+packet, 160 concealed samples, stable online 56,000/48,000 and clean
+hangup. A rebuilt, uninstrumented peer with the same 64-state PCMU
+configuration passed 65,536 each way in 11.830 s; its negative control
+with `--drop` and no fixture correctly failed after an otherwise
+exact transfer. This prevents clean runs from being counted as loss tests.
+
+The PCMU 64-state endurance call passed **2,097,152 bytes in each
+direction** in 373.860 seconds (6 min 13.860 s of payload, 44,876 bit/s
+simultaneous goodput per direction). All 375 one-second online rate
+reports were 48,000 transmit / 56,000 receive on the analogue peer;
+zero RTP-concealed samples, zero V.92 upstream rejected frames in each
+10-second receiver report, no rate renegotiations or retrains, and
+clean ATH. This used the instrumented peer with the drop marker absent
+throughout; a separate clean rebuild and negative control established
+that the fixture cannot silently manufacture a packet-loss result.
+The final test scripts and direct byte comparisons cover 5.625 MiB of
+V.92 data across nine successful calls, excluding negative controls.
