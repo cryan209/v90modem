@@ -3283,3 +3283,31 @@ bytes (about 336 kB each way); no `TX send late`:
 - The Diva transfers planned for this build were not run: the TopRouter
   (192.168.88.62) did not answer from CT 117 and eicon420 did not resolve. v90isdn
   is not call-tested.
+
+## Deployed 4a2340f9 (2026-12-26 19:47)
+
+Lets a caller that is still sending when the x2 server falls back to V.34 connect
+(docs/x2_implementation.md, "Fixed 26 December 2026"). It also takes in e2d4e984 (V.91),
+not called live. md5 `198381e4…`; previous binary `/opt/v90ras/sip_v90_modem.pre-4a2340f9`.
+Built in `/root/x2fb`, sources checked against the commit. v90ras and v90isdn
+restarted idle; all 14 processes run the new file.
+
+Tests: fast tier 928 of 928. Slow tier 34 of 35: `slow.list:115` again, this time with
+its log. The engine's 15 s V.8 limit is on the wall clock, and in a -j10 run
+the emulated Courier is slower than real time: that call reached 15.06 s, and ten loaded
+runs that passed, on old and new engines, took 14.7 s in those looked at. It never got as
+far as x2. The row now sets `ME_MEDIA_CLOCK=1` and passes alone; it has not been
+through a full slow tier since.
+
+D-Modem callers afterwards, 60 LCP echoes and 60 pings of 1400 bytes; no `TX send late`:
+
+| Caller | Number | Result |
+|---|---|---|
+| Intel | 2959 (x2 line) | 31200 after 18.9 s, 120 of 120, 0 bad frames (was: no connection in 60 s) |
+| ESS | 2959 (x2 line) | 31200 after 21.3 s, 120 of 120, 0 bad frames |
+| Intel | 2950 | 54666, 120 of 120, 0 bad frames |
+| Intel, ESS | 2960 (x2 and RADIUS lab line) | 31200 each, LAPM up; PPP ended by the server, as it wants a login |
+
+A pilot call made while the 2959 one was up connected at 54666 but got no PPP
+(`Couldn't create ppp interface v90ras0: File exists`): the lines serve one
+client bundle, so test callers go one at a time. v90isdn is not call-tested.
