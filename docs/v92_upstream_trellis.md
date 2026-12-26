@@ -540,3 +540,52 @@ throughout; a separate clean rebuild and negative control established
 that the fixture cannot silently manufacture a packet-loss result.
 The final test scripts and direct byte comparisons cover 5.625 MiB of
 V.92 data across nine successful calls, excluding negative controls.
+
+### True sample insertion/deletion compared with length-preserving fill
+
+A packet lost with concealment is not equivalent to a shortened receive
+stream. On a separate offline, sample-clocked path against the same
+independent Sippymodem peer, the software digital receiver selected
+64-state DRN 19 (48,000 upstream, 56,000 downstream, LAPM/V.42bis).
+A 240-sample upstream FIFO supplied headroom for edits; both ends
+continued consuming/emitting exactly 80 samples per iteration.
+At receive sample 161,920 (20.240 s of call audio, roughly three seconds
+after both terminals entered data mode), exactly one edit was made to
+the upstream FIFO while payload was flowing. The contemporaneous
+pre-edit transmit tap and post-edit receive tap were retained; replaying
+the declared edit on the padded source reproduced the entire consumed
+stream byte-for-byte, including the new sample offset. The existing
+`tools/inject_sample_slips.py --lose/--conceal` independently reproduced
+the 160-sample packet cases in both laws. The ±1 cases edit the first
+sample of the next block, rather than the previous block's last sample
+as the replay script's clock-slip switch does.
+
+| Edit at receiver | Net sample offset | µ-law §9.8 negotiations | A-law §9.8 negotiations |
+| --- | ---: | ---: | ---: |
+| None | 0 | 0 | 0 |
+| Replace 160 with G.711 silence | 0 | 1 | 0 |
+| Remove 160 | -160 | 1 | 1 |
+| Remove 168 (14 twelve-symbol frames) | -168 | 0 | 0 |
+| Remove 1 | -1 | 1 | 1 |
+| Duplicate 1 | +1 | 1 | 1 |
+
+All twelve cases delivered **262,144 bytes each direction exactly**:
+6 MiB total, no false connection or fallback; all seven in-call
+renegotiations returned to 56,000/48,000, again with a decoded B1u
+lock at correlation 1.000000. Each of the non-frame-aligned length
+edits rejected 563–571 upstream frames before §9.8 recovered the
+receiver; after recovery the ten-second reports showed zero rejected
+frames. The 168-sample deletion instead left the frame phase coherent
+and cost only one rejected frame in the µ-law call. This is specific
+to the measured edit/peer and is NOT a claim that all frame-aligned
+losses are harmless. The length-preserving fill's µ-law call also
+renegotiated despite its unchanged sample count; on A-law it did not.
+
+The whole-payload exact comparison includes bytes before and after
+the edit, not just a CONNECT indication. These tests quantify true
+stream-length changes versus erasures, not RTP jitter-buffer recovery;
+the FIFO is an offline test fixture and does not modify a real media
+path. No code changes to the modem or production ATA are required by
+these results. A useful next stress case is repeated slips during a
+long call, and a real bearer test should prove both intended SIP legs
+and matching RTP before attributing failures to the DSP.
