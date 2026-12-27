@@ -968,3 +968,59 @@ caller (131,072 each direction in 23.525 s). All five live calls negotiated
 down. The additional acknowledged SUVu occurred once on each of the two
 successive analogue calls. Full default V.92 startup suite: 76 PASS lines;
 opt-in core suite exit 0.
+
+### Long-call drift: receiver clock versus peer transmit calibration (2026-12-27)
+
+Instrumented the 10-second residual report with fractional interpolator
+position, estimated ppm, tap energy/centroid/edge energy, and accepted timing
+corrections. `ME_V92_HOLD_CLOCK=1` is a diagnostic control: it leaves data
+refits enabled but disables their frequency corrections. Default tracking
+remains unchanged. Linux isolated test executable SHA256
+19dc4ba6c707807d5fc401f212eb3c0ee37e65ac3087848218f893c72b365d05,
+with the same prior B1u capture/clock delta. All rows use optimized forced
+DRN13 PCMU 64-state, same two whole Jd repetitions and retrained Jp=38969c;
+actual peer 48000 down/40000 up, 512 KiB deterministic duplex target.
+
+| Peer build, timing mode | Receiver tracking | Data results | Receiver measure |
+|---|---|---|---|
+| Ordinary slmodemd, native estimate | on | Complete after one data retrain back to V.92 40000; upload ~179.7 s | tau −0.027→−0.302 samples (10→140 s), residual 23.9→26.7 DS0, 7 rejected frames by 140 s |
+| Ordinary slmodemd, native estimate | held | Failed full 512 KiB, 5 lifetime / 4 recent frames rejected by ~130 s triggered retrain; stalls | tau exactly zero, residual 23.5→25.2 DS0 (10→120 s); no rejected frames through 120 s |
+| `slmodemd_map`, freeze 0 (shared-clock calibration) | on | 524288 exact both ways, no data retrain; upload 153.418 s | tau −0.999→−0.989 (10→150 s), 24.3–24.5 DS0 over latter 70 s; 4 rejected frames total at 150 s |
+| Same `slmodemd_map`, native estimate (freeze unset) | on | Complete after one data retrain back to V.92 40000; upload 179.674 s | Float control exactly reproduces ordinary binary timing, residual and 9.8 trigger to displayed precision |
+
+Found the test provenance flaw: ordinary `slmodemd` binary SHA256
+0be7fdc95cf9343a52af381d7dabf23d54039e640e0f1d3b02c5d9db434bac6c
+**does not contain `SLM_FREEZE_TX_TIMING`** despite the harness setting it.
+`slmodemd_map` SHA256
+f5914c79bc2d9c20084138ea7a0e2dfe222259ab828231ad1a23be956440a661
+contains the hook described in `rig/slmodemd/README.md`. The controlled
+same-binary A/B reproduces the prior ordinary peer's drift when unset,
+while zero-offset calibration eliminates it for the full transfer. With
+receiver tracking left on, no need to force the receiving clock. Therefore
+our equaliser's moving sampling instant is not the root cause by itself;
+peer transmit-resampler drift on the shared-clock software rig is causal
+in this test. It corroborates the ground-truth findings of 2026-10-14
+(`docs/v92_quick_connect.md`), not a new physical modem result. Freezing
+transmit timing on unrelated physical clocks would be wrong. The calibrated
+40k call did not demonstrate higher net payload throughput than all lower
+rates (27.34 kbit/s in the upstream direction); it qualifies sustained link
+and integrity. No default adaptive-rate changes or real ATA changes.
+
+Prevent future mislabelled tests: `qc_slm_pve.sh` now checks the selected
+binary and timing hook before launching calls. A requested freeze without
+the hook fails; hooked default 0, explicit empty means native timing, and
+ordinary binaries are identified as uncalibrated. Shell syntax and six
+mocked preflights pass (ordinary, unsupported request, calibrated, floating,
+invalid value, missing binary). Default 64-state PCMU 56000/48000 engine
+pair also passes 32 KiB exact each way. Diagnostics and test-rig changes
+only; keep receiver tracking on in production.
+
+Calibrated peer DRN14 (41333 upstream) stretch: 44-point CPd, same hooked
+peer freeze 0, 48000/41333 reached data. Timing remained near −1 sample
+and residual ~25 DS0 for 180 s, but rejected frames accumulated from 3 at
+10 s to 17 at 180 s, then 4 recent/21 total triggered 9.8 near the payload
+deadline. Downstream complete 262144 bytes, upstream last measured exact
+prefix 221076 bytes; no mutual verification and both harnesses timed out.
+This is a failed throughput qualification despite the improved timing
+stability. 40000 is the fastest sustained exact 512 KiB row on this rig;
+41.333 requires better margin/decoder performance, not simply more DRN.

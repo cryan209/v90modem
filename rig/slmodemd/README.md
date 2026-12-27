@@ -125,7 +125,14 @@ gcc -m32 -O2 -c phase3_decision_hook.c -o p3hook.o
 (`ResamplerTimingOffset::setTimingOffset`, `.text` 0x35510) with a constant. On the SIP rig the
 true value is 0, and slmodemd's own ~0.57 ppm estimate drifts its transmit phase until its
 resampler's near-Nyquist error wrecks the V.92 PCM upstream (`docs/v92_quick_connect.md`).
-`slmodemd_map` on CT 100 includes it; `qc_slm_pve.sh` sets it to 0 by default:
+`slmodemd_map` on CT 100 includes it; the ordinary `slmodemd` binary does not.
+`qc_slm_pve.sh` checks the selected binary before calls, enabling the zero-offset
+calibration by default only on a hooked build. Requesting a freeze on an
+unhooked binary fails rather than silently running an uncalibrated experiment.
+Set `SLM_FREEZE_TX_TIMING=` on the hooked build for its native estimate.
+Do not use a forced zero timing offset on unrelated physical clocks.
+
+Build the hook as follows:
 
 ```sh
 objcopy --add-symbol _ZN21ResamplerTimingOffset15setTimingOffsetEf_original=.text:0x35510,global,function \

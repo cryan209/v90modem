@@ -10688,7 +10688,10 @@ static void me_v92_data_slicer_locked(void)
     /* ...but corrected on the frequency at every solve, through the 9.8
      * renegotiations too: ESS's frequency froze up to 1.7 ppm off at data
      * start and the walk took a renegotiation's TRN2u from 58 to 153 DS0. */
-    v92_p3_eq_track_frequency(&g_v92_p3_rx.eq[g_v92_p3_rx.eq_law], true);
+    /* ME_V92_HOLD_CLOCK=1: diagnostic control; hold the initial sampling
+     * frequency rather than updating it with data-decision slope estimates. */
+    v92_p3_eq_track_frequency(&g_v92_p3_rx.eq[g_v92_p3_rx.eq_law],
+                               !parse_env_int("ME_V92_HOLD_CLOCK", 0));
     v92_p3_eq_set_levels(&g_v92_p3_rx.eq[g_v92_p3_rx.eq_law], positive, n);
     /* The decision feedback was trained on four-level TRN2u, where every
      * decision is right.  On the dense data levels its wrong decisions go
@@ -10950,6 +10953,20 @@ static void me_v92_b1u_feed_values_locked(const double *values, int n)
                    gain, offset*lu,
                    v92_p3_eq_refits(eq), v92_p3_eq_refits_rejected(eq),
                    v92_p3_eq_refit_residual(eq)*lu);
+            /* Separate interpolator clock drift from channel/tap drift and
+             * RTP host-clock phase error. Centroid is energy-weighted. */
+            double energy = 0.0, weighted = 0.0, edge = 0.0;
+            for (int j = 0; j < eq->cfg.ntaps; j++) {
+                double p = eq->taps[j]*eq->taps[j];
+                energy += p;
+                weighted += p*j;
+                if (j < 4 || j >= eq->cfg.ntaps - 4) edge += p;
+            }
+            ME_LOG("[ME] V.92 upstream timing: %.0f s tau %+.5f samples freq %+.4f ppm "
+                   "centroid %.3f tap energy %.5g edge %.3f%% corrections %d clock tracking %d\n",
+                   g_v92_data_nerr/8000.0, eq->tau, eq->freq*1e6,
+                   weighted/fmax(energy,1e-30), energy, 100.0*edge/fmax(energy,1e-30),
+                   eq->tf_updates, eq->track_freq);
             g_v92_data_err2 = 0.0;
             g_v92_data_sdd = g_v92_data_syd = g_v92_data_sd = g_v92_data_sy = 0.0;
         }

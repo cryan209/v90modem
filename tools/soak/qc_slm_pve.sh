@@ -37,6 +37,37 @@ DIR=/root/qc/$NAME
 ox() { pct exec $CT_OURS -- bash -c "$1"; }
 sx() { pct exec $CT_SLM -- bash -c "$1"; }
 
+# Freeze is a shared-clock rig calibration, not a modem-side fix. A stock
+# or unhooked binary silently ignores the variable. Verify before making
+# calls so the recorded timing mode identifies the actual experiment.
+SLM_TIMING_ENV=
+if [ "${SLM_BUILD:-rig}" = rig ]; then
+    SLM_BIN=${SLM_BIN:-slmodemd}
+    case "$SLM_BIN" in *[!a-zA-Z0-9._-]*|'') echo "Invalid SLM_BIN" >&2; exit 2;; esac
+    if ! sx "test -x /root/D-Modem-rig/slmodemd/$SLM_BIN"; then
+        echo "Unable to inspect executable $SLM_BIN in the SmartLink container" >&2
+        exit 2
+    fi
+    if sx "grep -aq SLM_FREEZE_TX_TIMING /root/D-Modem-rig/slmodemd/$SLM_BIN"; then
+        SLM_TIMING=${SLM_FREEZE_TX_TIMING-0}
+        case "$SLM_TIMING" in
+            '') echo "SmartLink timing: peer estimate (hook installed, no freeze)";;
+            *)
+                if ! [[ $SLM_TIMING =~ ^[-+]?[0-9]+([.][0-9]+)?$ ]]; then
+                    echo "Invalid SLM_FREEZE_TX_TIMING" >&2; exit 2
+                fi
+                SLM_TIMING_ENV="SLM_FREEZE_TX_TIMING=$SLM_TIMING"
+                echo "SmartLink timing: calibrated freeze=$SLM_TIMING ($SLM_BIN)"
+                ;;
+        esac
+    elif [ -n "${SLM_FREEZE_TX_TIMING-}" ]; then
+        echo "$SLM_BIN lacks the requested timing freeze hook; select SLM_BIN=slmodemd_map" >&2
+        exit 2
+    else
+        echo "SmartLink timing: uncalibrated peer estimate ($SLM_BIN lacks freeze hook)"
+    fi
+fi
+
 # Our server runs ME_JB_MS=40 as v90ras does (LAN, 3-5 ms jitter); the 200 ms
 # default gave RTDEd 317-339 ms, past where the Sd hold and a Courier's fixed
 # Sd deadline can both be met.  OURS_ENV='ME_JB_MS=200' reproduces older calls.
@@ -61,7 +92,7 @@ if [ "${SLM_BUILD:-rig}" = rig ]; then
     # The tower rig's build (/root/D-Modem-rig, D-Modem before its internal resampler, built
     # with the repo's rig/d-modem/d-modem.c): sinc resampler in d-modem, SIP_LOGIN env.
     sx "cd /root/D-Modem-rig; rm -f /tmp/slm.log; \
-        ( env SLMODEMD_V8_OPEN_STUB=0 DM_RESAMPLER=sinc DM_UP_RESAMPLER=${DM_UP_RESAMPLER:-sinc} DM_RS_HEADROOM=0.25 DM_SLM_FRAME_TRAILER=4 SLM_FREEZE_TX_TIMING=${SLM_FREEZE_TX_TIMING-0} SIP_FORCE_PCMU=1 $SLM_ENV \
+        ( env -u SLM_FREEZE_TX_TIMING SLMODEMD_V8_OPEN_STUB=0 DM_RESAMPLER=sinc DM_UP_RESAMPLER=${DM_UP_RESAMPLER:-sinc} DM_RS_HEADROOM=0.25 DM_SLM_FRAME_TRAILER=4 $SLM_TIMING_ENV SIP_FORCE_PCMU=1 $SLM_ENV \
           SIP_LOGIN=$SLM_ACCT:$SLM_ACCT@asterisk.net.cryan.nz nohup ./slmodemd/${SLM_BIN:-slmodemd} -d9 -e /root/D-Modem-rig/d-modem \
           > /tmp/slm.log 2>&1 & ); sleep 8; chmod 666 \$(readlink -f /dev/ttySL0)"
 else
