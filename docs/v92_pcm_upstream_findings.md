@@ -1024,3 +1024,74 @@ prefix 221076 bytes; no mutual verification and both harnesses timed out.
 This is a failed throughput qualification despite the improved timing
 stability. 40000 is the fastest sustained exact 512 KiB row on this rig;
 41.333 requires better margin/decoder performance, not simply more DRN.
+
+### 41.333k exact transfer, complete coset metrics and LAPM delay (2026-12-27)
+
+Calibrated SmartLink (`slmodemd_map`, zero timing offset on shared-clock
+software rig), forced DRN14, upstream 64 states and 48000 down. The 44-point
+alphabet was already the minimum legal even LC, so the experimental CPd
+optimizer had returned it without searching. Permit the same-count search
+as well. At sigma 26.26 DS0, LU 1440, PCMU risk proxy 0.021624→0.020165,
+normalized power 0.987723, minimum gap 194 CPd coordinates unchanged;
+PCMA 0.021763→0.020095, normalized power 0.999847, same minimum gap.
+Actual codec targets remain within the original magnitude and power bounds.
+The earlier 40k/38.666k configurations and default unforced behavior are
+unchanged. Commit 982d2f4f, Mac and Linux two-law DRN13/14 fixtures pass.
+
+The streaming trellis previously kept two globally nearest points per
+interval. A legal 4D branch depends on the mod-four residues of eta, not
+only parity (V.92 6.4.3/6.4.4, V.34 Table 13). Optional
+`ME_V92_FULL_TRELLIS=1` keeps the closest point in every residue class,
+finds the best pair for each of eight 2D labels, and combines those additive
+metrics by branch input and preceding state parity. This covers the legal
+4D branches without a 4^4 search per predecessor. Default two-point
+streaming path, B1u frame-local detector and waveform are unchanged.
+Fixed-seed synthetic calibrated 41.333k class-member/AWGN test across all
+three trellis widths and 50/65/80 CPd-coordinate noise units over 4000 frames
+per row: 378965→378491 wrong bits aggregate; 64-state sigma50 482→386
+(19.9% fewer), equal erasures. Some noisier rows are slightly worse despite
+complete branch likelihood, so do not infer live throughput improvement.
+Full B1u/stream lock suite with the experimental mode, default B1u/stream
+suite, full-metric 64-state PCMU engine pair (56000/48000, 32 KiB each way),
+CPd/spec-only tests pass. Commit 1a6eb39b. Experimental decoder remains off
+by default.
+
+Live isolated test calls (all 256 KiB duplex deterministic target, no ATA
+or production config changes). Linux equal-LC build
+bd570e0f68da194e16a09f53a70c9f59f15374079074a9f1c03e6a517789b26d,
+full-metric build
+84b72c1344ff454e9d648dd2436d493ff2338e7d19d3d0dacac992ac07afafeb
+
+| Test | Upload s | Download s | REJ transmitted | Exact both ways / no data retrain |
+|---|---:|---:|---:|---|
+| Same-count optimized DRN14 | 174.697 | 68.737 | 235 | yes |
+| Same alphabet, complete trellis metrics | 178.179 | 68.437 | 243 | yes |
+| Same alphabet, original decoder, single-SREJ offered | 174.699 | 68.738 | 235 | yes |
+| Same alphabet rules, 40 ms instead of 200 ms jitter buffer | 154.257 | 50.159 | 289 | yes |
+
+All four are real SIP payload completions compared independently at both
+ends, not merely CONNECT. This establishes sustained 41.333k nominal
+upstream on the calibrated peer, but not useful 41.333k payload rate. The
+same-count improvement from the previous incomplete 41.333k call is real;
+full trellis metrics did not improve physical-layer or application
+throughput here. SmartLink did not negotiate single-SREJ (no SREJ messages,
+identical REJ/payload timings). LAPM stats on the 200 ms bearer show k=15
+and N401=128 in both directions, mean ACK RTT ~480 ms. Reducing the isolated
+server's jitter buffer to 40 ms lowers it to ~334 ms and improves verified
+upstream 12.00→13.60 kbit/s and downstream 30.51→41.81 kbit/s. This is a
+local wired bearer experiment: do not set 40 ms blindly on a WAN/ATA path.
+Higher REJ count and different handshake CPd scaling show that a smaller
+buffer is not itself a symbol-error correction.
+
+Attempting `AT+EFRAM=128,64` on our answering DTE at 40 ms returned OK,
+but the V.42 initiator offered the default 128/128 and the actual negotiated
+value remained 128/128 with k=15/15. This is consistent with V.42 9.2.3's
+responder restriction (between initiator offer and default inclusive), not
+proof that 64-octet frames are unsuitable. Exact 256 KiB both ways, upload
+154.258 s and download 50.157 s, 289 REJs, no data retrain: effectively the
+same as the 40 ms control. A shorter frame size must be negotiated from the
+initiator, not forced against the agreed values. Keep the default adaptive
+rate, two-candidate decoder and normal LAPM options for deployment.
+Five complete 41.333k calls (2.5 MiB exact aggregate); still more net
+throughput at calibrated 40k. Next work should reduce the upstream decoded
+error rate or qualify a peer that actually negotiates smaller frames/SREJ.
