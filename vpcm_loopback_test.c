@@ -10100,7 +10100,8 @@ static bool test_v8_v90_startup_over_analog_g711(v91_law_t law)
     expected_mods = V8_MOD_V22 | V8_MOD_V34 | V8_MOD_V90;
     expected_pcm = V8_PSTN_PCM_MODEM_V90_V92_DIGITAL;
     vpcm_log("Test: V.8 V.90 startup over analog-over-G.711 (%s)", vpcm_law_to_str(law));
-    init_v8_parms(&caller_parms, true, expected_mods, expected_pcm);
+    /* V.90 9.1.1: it takes an analogue and a digital modem. */
+    init_v8_parms(&caller_parms, true, expected_mods, V8_PSTN_PCM_MODEM_V90_V92_ANALOGUE);
     init_v8_parms(&answer_parms, false, expected_mods, expected_pcm);
 
     if (!run_v8_exchange(law, &caller_parms, &answer_parms, &caller_result, &answer_result, NULL))
@@ -10119,7 +10120,7 @@ static bool test_v8_v90_startup_over_analog_g711(v91_law_t law)
         return false;
     }
     if ((caller_result.result.jm_cm.pcm_modem_availability & expected_pcm) != expected_pcm
-        || (answer_result.result.jm_cm.pcm_modem_availability & expected_pcm) != expected_pcm) {
+        || (answer_result.result.jm_cm.pcm_modem_availability & V8_PSTN_PCM_MODEM_V90_V92_ANALOGUE) == 0) {
         fprintf(stderr, "V.8 V.90 startup PCM availability mismatch caller=0x%X answer=0x%X\n",
                 caller_result.result.jm_cm.pcm_modem_availability,
                 answer_result.result.jm_cm.pcm_modem_availability);
@@ -10452,7 +10453,8 @@ static bool test_v8_v92_qc_exchange_over_analog_g711(v91_law_t law)
     expected_mods = V8_MOD_V22 | V8_MOD_V34 | V8_MOD_V90;
     expected_pcm = V8_PSTN_PCM_MODEM_V90_V92_DIGITAL;
     vpcm_log("Test: V.8 V.92 QC/QCA exchange over analog-over-G.711 (%s)", vpcm_law_to_str(law));
-    init_v8_parms(&caller_parms, true, expected_mods, expected_pcm);
+    /* V.90 9.1.1: it takes an analogue and a digital modem. */
+    init_v8_parms(&caller_parms, true, expected_mods, V8_PSTN_PCM_MODEM_V90_V92_ANALOGUE);
     init_v8_parms(&answer_parms, false, expected_mods, expected_pcm);
     caller_parms.v92 = caller_v92;
     answer_parms.v92 = answer_v92;
@@ -10468,7 +10470,7 @@ static bool test_v8_v92_qc_exchange_over_analog_g711(v91_law_t law)
         return false;
     }
     if ((caller_result.result.jm_cm.pcm_modem_availability & expected_pcm) != expected_pcm
-        || (answer_result.result.jm_cm.pcm_modem_availability & expected_pcm) != expected_pcm) {
+        || (answer_result.result.jm_cm.pcm_modem_availability & V8_PSTN_PCM_MODEM_V90_V92_ANALOGUE) == 0) {
         fprintf(stderr, "V.8 V.92 QC exchange PCM availability mismatch caller=0x%X answer=0x%X\n",
                 caller_result.result.jm_cm.pcm_modem_availability,
                 answer_result.result.jm_cm.pcm_modem_availability);
@@ -11132,7 +11134,7 @@ static bool test_v90_v92_startup_contract_path(v91_law_t law)
 
     vpcm_log("Test: V.90/V.92 startup contract path (%s)", vpcm_law_to_str(law));
 
-    init_v8_parms(&caller_parms, true, V8_MOD_V22 | V8_MOD_V34 | V8_MOD_V90, V8_PSTN_PCM_MODEM_V90_V92_DIGITAL);
+    init_v8_parms(&caller_parms, true, V8_MOD_V22 | V8_MOD_V34 | V8_MOD_V90, V8_PSTN_PCM_MODEM_V90_V92_ANALOGUE);
     init_v8_parms(&answer_parms, false, V8_MOD_V22 | V8_MOD_V34 | V8_MOD_V90, V8_PSTN_PCM_MODEM_V90_V92_DIGITAL);
 
     vpcm_log_session_sequence_header("Digital", "Analogue");
@@ -13081,7 +13083,7 @@ static bool run_v92_single_e2e_call(v91_law_t law, uint32_t seed, int data_secon
     taps_attached = false;
     ok = false;
 
-    init_v8_parms(&caller_parms, true, V8_MOD_V22 | V8_MOD_V34 | V8_MOD_V90, V8_PSTN_PCM_MODEM_V90_V92_DIGITAL);
+    init_v8_parms(&caller_parms, true, V8_MOD_V22 | V8_MOD_V34 | V8_MOD_V90, V8_PSTN_PCM_MODEM_V90_V92_ANALOGUE);
     init_v8_parms(&answer_parms, false, V8_MOD_V22 | V8_MOD_V34 | V8_MOD_V90, V8_PSTN_PCM_MODEM_V90_V92_DIGITAL);
     caller_parms.v92 = caller_v92;
     answer_parms.v92 = answer_v92;
@@ -13142,7 +13144,7 @@ static bool run_v92_single_e2e_call(v91_law_t law, uint32_t seed, int data_secon
     if ((caller_result.result.jm_cm.modulations & V8_MOD_V90) == 0
         || (answer_result.result.jm_cm.modulations & V8_MOD_V90) == 0
         || (caller_result.result.jm_cm.pcm_modem_availability & V8_PSTN_PCM_MODEM_V90_V92_DIGITAL) == 0
-        || (answer_result.result.jm_cm.pcm_modem_availability & V8_PSTN_PCM_MODEM_V90_V92_DIGITAL) == 0) {
+        || (answer_result.result.jm_cm.pcm_modem_availability & V8_PSTN_PCM_MODEM_V90_V92_ANALOGUE) == 0) {
         fprintf(stderr, "V.92 V.8 capability result did not advertise the V.90/V.92 digital path\n");
         goto cleanup;
     }
