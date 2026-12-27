@@ -794,6 +794,9 @@ ME_V8_ADVERTISE_V32=0 ./v32bis_engine_pair_test alaw automode
 PAIR_RETRAIN=call ME_DATA_FRAMING=lapm ./v32bis_engine_pair_test ulaw v8
 PAIR_RETRAIN=answer ME_DATA_FRAMING=lapm ./v32bis_engine_pair_test alaw v8
 ./engine_pair_test --expect V32BIS --expect-connect 14400 --both-env ME_MODE=v32bis
+# Two digital ends have no V.90 between them (V.90 9.1.1): V.34, as with a Courier I-modem.
+./engine_pair_test --expect V34 --both-env ME_MODE=v90 --both-log "V8 selected V34" --seconds 60
+./engine_pair_test --alaw --expect V34 --both-env ME_MODE=v92 --both-log "V8 selected V34" --seconds 60
 # Our V.90 analogue role against our digital side, whole engines (docs/v90_analogue_role.md).
 ./engine_pair_test --both-env ME_V90_UPSTREAM_3429=0 --expect V90 --call-expect "CONNECT 31200" --answer-expect "CONNECT 56000" --call-env ME_V90_ROLE=analogue
 ./engine_pair_test --alaw --expect V90 --call-env ME_V90_ROLE=analogue
