@@ -22664,12 +22664,18 @@ static void prepare_v90_phase3_locked(void)
         }
         if (g_v90) {
             if (g_v92_active) {
-                int rtd = v34_get_round_trip_delay_samples(g_v34);
+                int rtd = v34_get_v90_rtded_samples(g_v34);
 
+                if (rtd <= 0)
+                    rtd = v34_get_round_trip_delay_samples(g_v34);
                 v90_enable_v92_phase3(g_v90);
                 v90_enable_v92_mode(g_v90);
                 v90_enable_v92_native_cpu_rx(g_v90);
-                /* §9.6.1.1.3 and §9.11 use Phase 2's round-trip delay. */
+                /* §9.6.1.1.3 and §9.11 use Phase 2's round-trip delay: RTDEd
+                 * after a full Phase 2, the short one's estimate otherwise
+                 * (which a full Phase 2 leaves at 0).  At 0 we repeated the
+                 * CPd before its acknowledgement could arrive, and an Intel
+                 * 537EP that hears repeats retrains to V.34. */
                 v90_set_v92_round_trip_symbols(g_v90, rtd > 0 ? (unsigned)rtd : 0);
                 v92_cp_rx_init(&g_v92_cp_rx,
                                g_v92_trn2u_points,

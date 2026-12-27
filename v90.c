@@ -6801,8 +6801,13 @@ static void v92_check_cpd_retry(v90_state_t *s, bool acknowledge)
     /* 9.6.1.1.3: decide on a complete received CPu/SUVu after the
      * 100 ms + round-trip interval, then repeat CPd at a TX boundary. */
     if (!acknowledge && !s->v92_remote_ack_received && s->v92_cpd_sent && s->tx_phase != V90_TX_CP
-        && s->v92_symbol_clock - s->v92_cpd_end >= 800ULL + s->v92_round_trip_symbols)
+        && s->v92_symbol_clock - s->v92_cpd_end >= 800ULL + s->v92_round_trip_symbols) {
+        if (!s->v92_cpd_repeat)
+            fprintf(stderr, "[V90] Phase 4 V.92: CPd unacknowledged 100 ms + %u symbols of "
+                    "round trip after its end; repeating it (9.6.1.1.3)\n",
+                    s->v92_round_trip_symbols);
         s->v92_cpd_retry = s->v92_cpd_repeat = true;
+    }
 }
 
 bool v90_set_v92_suvu(v90_state_t *s, bool acknowledge)

@@ -45,6 +45,7 @@ rows=(
 "broadcom_v92_ulaw|broadcom|ATX3;AT+PIG=0;AT+MS=V92|$V92Q|$LOOP NET=8000:8000:ulaw"
 "broadcom_v90_ulaw|broadcom|ATX3;AT+MS=V90|ATX3|$LOOP NET=8000:8000:ulaw"
 "intel_v92_ulaw|intel|ATX3;AT+PIG=0|$V92Q|INTEL_RATE=9600 $LOOP NET=9600:8000:ulaw"
+"intel_v92_delay_ulaw|intel|ATX3;AT+PIG=0|$V92Q|INTEL_RATE=9600 NET_DELAY=20 NET=9600:8000:ulaw"
 "intel_v90_ulaw|intel|ATX3;AT+MS=V90|ATX3|INTEL_RATE=9600 $LOOP NET=9600:8000:ulaw"
 "courier_v32b_ulaw|courier|$CV32|ATX3;AT+MS=V32B|$LOOP NET=8000:8000:ulaw"
 "courier_v22b_ulaw|courier|$CV22|ATX3;AT+MS=V22B|$LOOP NET=8000:8000:ulaw"

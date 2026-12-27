@@ -1258,7 +1258,7 @@ No late TX packet, and every line sent arrived exactly once in both directions.
   was not tried here.
 - **Intel**: takes our CPd (34666), then sends Tone A instead of B1u. It never sends a CPu
   (docs/dmodem_interop.md, "Intel V.92"). The offline matrix row then lands on V.90; these
-  calls landed on V.34, and why is not explained.
+  calls landed on V.34 because we repeated CPd too early (fixed, next section).
 
 **Not a regression.** dfa50dd1, the previous deployed build, called by the HSF and the
 Intel twice each on the same setup, fails at the same steps and connects at the same rates.
@@ -1266,3 +1266,44 @@ slmodemd and ESS were not called on it.
 
 **Not covered.** No caller starts B1u from a non-zero scrambler, so the search without a
 reference is still tested only by `V92_TEST_UPSTREAM_QUIRKS=4`.
+
+## CPd repeated before its acknowledgement could arrive (2026-12-27)
+
+9.6.1.1.3 repeats CPd only if no acknowledgement has come 100 ms **plus a round-trip
+delay** after its end. We passed `v34_get_round_trip_delay_samples()`, which only the
+short Phase 2 sets, so after a full Phase 2 the round trip was always 0. We now pass
+RTDEd (`v34_get_v90_rtded_samples()`, V.90 9.2.1.1.4) and use the old value only when
+there is no RTDEd. The same value times 9.11's cleardown.
+
+The Intel acknowledges the first CPd. If more reach it, it usually retrains about 0.2 s
+after its SUVu' and asks for plain V.34. With one CPd it waits, we retrain with the PCM
+upstream withdrawn, and it picks V.90. It never sends a CPu, so V.90 is its best result.
+
+| Test | Round trip 0 | RTDEd |
+|---|---|---|
+| Intel offline, `NET_DELAY` 0-40, 14 calls | 8 V.90, 5 V.34, 1 no connection | 14 V.90, 52000-56000 down |
+| CPds before the acknowledgement in those calls | 1-5 | 1 in all 14 |
+| Our engine pair, 40-120 ms each way, both laws | repeats in all 6 | repeats in none |
+
+`intel_v92_ulaw` missed this because it runs without `NET_DELAY`; `intel_v92_delay_ulaw`
+adds 20. Two engine-pair rows in `tests/fast.list` (60 and 120 ms each way) check that no
+repeat starts. A new log line marks the first repeat and prints the round trip used. All
+19 V.90/V.92 matrix rows pass on the fixed build.
+
+Live, u-law SIP to a separate V.92 server on CT 117, all lines exact, no late TX packet:
+
+| Caller | Result | CPds before the acknowledgement |
+|---|---|---|
+| Intel | 3 of 3 V.90, 31200 up, 56000 down (was V.34 31200) | 1 (one earlier call sent 5) |
+| ESS | 2 of 2 V.92, 37333 up, 52000 down | 1 |
+| slmodemd | 2 of 2 V.92, 36000 up, 56000 down | 11 |
+| HSF | 0 of 2 V.92, V.34 as before (no CPd designable) | none sent |
+
+slmodemd's 11 are correct: its SUVu carried no acknowledgement for 0.6 s, and saved runs
+from 2026-11-24 show 10-15. Our first repeat came 100 ms + 1423 symbols (178 ms) after
+the CPd.
+
+**Still open.** At 200 ms or more each way, Phase 2 times out waiting for the second
+Tone A reversal and measures no RTDEd, so the timer gets 0 and still repeats early (the
+engine pair connects regardless). The V.92 deadlines that log "+5 x 0 ms round trip" read
+the same unset estimate and were not changed.
