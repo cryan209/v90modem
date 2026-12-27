@@ -1213,8 +1213,9 @@ asked for a second renegotiation as soon as the retrained upstream locked.
 
 After the changes 24 of 24 calls at default settings (both boards, both
 directions, six start phases, 60,000 bytes each way) connect with LAPM/V.42bis,
-34666-38666 up, and eight forced renegotiations complete. slmodemd and
-hardware modems have not been called with this build.
+34666-38666 up, and eight forced renegotiations complete. That was before the merge
+with main; the merged build's calls from other peers are in the next section. No
+hardware V.92 modem, and no real 3453, has been called with it.
 
 **Precoded CPd without a B1u reference (fixed).** With `ME_V92_PRECODER=2` the
 quirk-4 pair used to miss B1u and retrain once. The CPd carries the p1 last pushed,
@@ -1230,3 +1231,38 @@ against a design of 7-8. On this clean line the renegotiation's p1 (about -0.025
 nothing (2.55 DS0 with or without feedback), but moves the levels off the codec grid. The
 error grows with the level, 13, 27 and 54 rms, up to 128, half a codec step: rounding,
 not a tap error. The default setting sends no p1 below a 10% gain, and does not do this.
+
+## Live V.92 calls on c94a9e33 (2026-12-27)
+
+The deployed binary (md5 `2b230bb0…`) as a separate V.92 answerer on vmhost CT 117:
+u-law SIP, `ME_MODE=v92`, `AT+PIG=0`, `ME_JB_MS=40`. v90ras offers V.90 only, so its
+dial-ins do not reach this code. Two calls per peer, the four peers at the same time.
+No late TX packet, and every line sent arrived exactly once in both directions.
+
+| Caller | Upstream | Downstream | Lines each way | Result |
+|---|---|---|---|---|
+| slmodemd | PCM 36000 | 56000 | 14,100-14,350 | 2 of 2 on V.92, B1u at the first attempt |
+| ESS (D-Modem) | PCM 37333 | 52000 | 120 | 2 of 2 on V.92, B1u at the first attempt |
+| HSF (D-Modem) | V.34 24000 | V.34 26400 | 120 | 0 of 2 on V.92, one retrain to V.34 |
+| Intel (D-Modem) | V.34 31200 | V.34 31200 | 120 | 0 of 2 on V.92, one retrain to V.34 |
+
+- **slmodemd** (`slmodemd_map`, echo canceller bypassed, `SLM_FREEZE_TX_TIMING=0`, so a
+  calibrated clock): the reference solve found B1u at correlation 0.998. 23.8-24.6 DS0
+  from the levels for 70 s against a design of 24.0, no frame rejected, no
+  renegotiation or retrain.
+- **ESS** opened four 9.8 renegotiations per call, as it does on V.90. All eight
+  completed, 34666-37333 up and 46666 rising to 50666 down, with no retrain.
+- **HSF**: no CPd can be designed from its TRN2u (870 DS0 of error on an LU of 2684, 33
+  bits against the minimum 36), so 9.6.1.1.2 retrains. This is its known failure at
+  our default -6 dBm0 (docs/dmodem_interop.md, "V.92 Phase 3 against the HSF"); -12 dBm0
+  was not tried here.
+- **Intel**: takes our CPd (34666), then sends Tone A instead of B1u. It never sends a CPu
+  (docs/dmodem_interop.md, "Intel V.92"). The offline matrix row then lands on V.90; these
+  calls landed on V.34, and why is not explained.
+
+**Not a regression.** dfa50dd1, the previous deployed build, called by the HSF and the
+Intel twice each on the same setup, fails at the same steps and connects at the same rates.
+slmodemd and ESS were not called on it.
+
+**Not covered.** No caller starts B1u from a non-zero scrambler, so the search without a
+reference is still tested only by `V92_TEST_UPSTREAM_QUIRKS=4`.

@@ -3384,5 +3384,7 @@ D-Modem callers, one at a time, 60 LCP echoes and 60 pings of 1400 bytes. All 12
 
 **These calls did not test the V.92 upstream.** The server's mode is V.90 ("V.92
 capability present, but modem mode is v90"), so a V.92 caller gets V.90 here, as the HSF
-row under dfa50dd1 also did. The V.92 changes have offline tests only in this build.
+row under dfa50dd1 also did. The same binary was then called as a separate V.92 server:
+slmodemd and ESS 2 of 2 on V.92, HSF and Intel fell back to V.34 as on dfa50dd1
+(docs/v92_pcm_upstream_findings.md, "Live V.92 calls on c94a9e33").
 v90isdn is not call-tested.
