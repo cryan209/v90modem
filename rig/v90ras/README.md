@@ -3362,3 +3362,27 @@ answers had no end"). md5 `9fe553ca…`; previous binary
 Same probe, 120 of 120 and 0 bad frames each: HSF `AT+MS=V92` on 2950 (connected after
 23.1 s), Intel on 2950 (54666), SM56 on 2959 (31200 V.42bis). None of these calls needed
 the new retrain. v90isdn is not call-tested.
+
+## Deployed c94a9e33 (2026-12-27 21:45)
+
+V.92 upstream fixes for the Courier 3453 (docs/v92_pcm_upstream_findings.md, "USRobotics
+Courier 3453"), its V.34 B1 (abe83a0c), and the V.91/V.92 work since dfa50dd1. md5
+`2b230bb0…`; previous binary `/opt/v90ras/sip_v90_modem.pre-c94a9e33`. Built in
+`/root/x2fb`, sources checked against the commit. v90ras and v90isdn restarted idle; all
+14 processes run the new file. Fast tier 950 of 950; slow tier not run.
+
+D-Modem callers, one at a time, 60 LCP echoes and 60 pings of 1400 bytes. All 120 of 120,
+0 bad frames, no `TX send late`:
+
+| Caller | Number | Result |
+|---|---|---|
+| HSF, `AT+MS=V92` | 2950 | V.90 54666/31200 |
+| ESS, `AT+MS=V92` | 2950 | V.90 52000/31200, then three peer 9.6 renegotiations, to 53333 |
+| Intel | 2950 | V.90 54666/31200 |
+| SM56, `AT+MS=V34` | 2950 | 31200 V.42bis, one peer 11.6 |
+| SM56 | 2959 (x2 line) | 31200 V.42bis, one peer 11.6 |
+
+**These calls did not test the V.92 upstream.** The server's mode is V.90 ("V.92
+capability present, but modem mode is v90"), so a V.92 caller gets V.90 here, as the HSF
+row under dfa50dd1 also did. The V.92 changes have offline tests only in this build.
+v90isdn is not call-tested.
