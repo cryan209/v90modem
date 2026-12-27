@@ -13,10 +13,14 @@ by default; older output is discarded. The summary lists failures with their
 logs and the slowest tests. test-logs/timings.tsv records every duration so a
 slow test can be moved to slow.list.
 
+A test that passes has its scratch directory removed.  Those of failed tests
+are kept until the next run from the same checkout.
+
 Exit status is 1 if anything failed or timed out.
 """
 
 import argparse
+import fcntl
 import os
 import re
 import select
@@ -25,6 +29,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
@@ -49,9 +54,56 @@ def read_lists(paths, group=None):
     return tests
 
 
-def run_one(index, test, logdir, timeout, log_segment_bytes=4 * 1024 * 1024):
+class ScratchList:
+    """The scratch directories of one run, listed in a file locked while it runs.
+
+    The kernel drops the lock however the run ends, so a list that can be
+    locked belongs to a finished or killed run.
+    """
+
+    PREFIX = "v90t-run-"
+
+    def __init__(self):
+        fd, self.path = tempfile.mkstemp(prefix=self.PREFIX)
+        self.file = os.fdopen(fd, "w")
+        self.mutex = threading.Lock()
+        fcntl.flock(self.file, fcntl.LOCK_EX)
+        self.add(ROOT)
+
+    def add(self, line):
+        with self.mutex:
+            self.file.write(line + "\n")
+            self.file.flush()
+
+    @classmethod
+    def remove_finished(cls):
+        """Remove what earlier runs from this checkout left behind."""
+        tmp = tempfile.gettempdir()
+        for name in os.listdir(tmp):
+            if not name.startswith(cls.PREFIX):
+                continue
+            path = os.path.join(tmp, name)
+            try:
+                with open(path) as f:
+                    fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    root, *scratches = f.read().splitlines() or [""]
+                    if root != ROOT:
+                        continue
+                    for scratch in scratches:
+                        if (os.path.dirname(scratch) == tmp and
+                                os.path.basename(scratch).startswith("v90t-")):
+                            shutil.rmtree(scratch, ignore_errors=True)
+                    os.unlink(path)
+            except OSError:
+                pass  # still running, or removed by another run
+
+
+def run_one(index, test, logdir, timeout, log_segment_bytes=4 * 1024 * 1024,
+            scratches=None):
     list_name, lineno, cmd = test
     scratch = tempfile.mkdtemp(prefix="v90t-")
+    if scratches is not None:
+        scratches.add(scratch)
     dump = os.path.join(scratch, "dump")
     os.mkdir(dump)
     env = dict(os.environ, TMPDIR=scratch, ME_DUMP_DIR=dump)
@@ -138,13 +190,15 @@ def main():
         return 1
     shutil.rmtree(args.logdir, ignore_errors=True)
     os.makedirs(args.logdir)
+    ScratchList.remove_finished()
+    scratches = ScratchList()
 
     tty = sys.stdout.isatty()
     wall = time.monotonic()
     results = []
     with ThreadPoolExecutor(max_workers=args.jobs) as pool:
         futures = [pool.submit(run_one, i, t, args.logdir, args.timeout,
-                               log_segment_bytes)
+                               log_segment_bytes, scratches)
                    for i, t in enumerate(tests)]
         for done, fut in enumerate(as_completed(futures), 1):
             r = fut.result()
