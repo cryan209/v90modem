@@ -71,7 +71,7 @@ or the makefile, `s` a script, `d` a current doc, `h` `docs/project_history.md`
 | `ME_G711_CAPTURE` | line_supervisor_test.c, modem_engine.c | Record the wire codewords both ways. |
 | `VPCM_ME_VERBOSE` | modem_engine.c | Engine log verbosity. |
 
-## Live-path switches (185, 16 with no test/script/doc reference)
+## Live-path switches (186, 17 with no test/script/doc reference)
 
 | name | read in | default | refs | nearest comment |
 |---|---|---|---|---|
@@ -219,6 +219,7 @@ or the makefile, `s` a script, `d` a current doc, `h` `docs/project_history.md`
 | `ME_V92_CPD_OPTIMIZE` | v90.c |  | ctd | ME_V92_CPD_OPTIMIZE=1: experimental minimum-alphabet search for forced upstream DRN only. |
 | `ME_V92_DROP_SUVU` | modem_engine.c | 0 | td | ME_V92_DROP_SUVU=1: test hook, the digital side never hears the SUVu or |
 | `ME_V92_ENABLE` | modem_engine.c | 0 | td | under the ME_V92_ENABLE compatibility alias.  False for an unknown name. |
+| `ME_V92_FULL_TRELLIS` | v92_upstream_data.c |  | - | ME_V92_FULL_TRELLIS=1: experimental complete 4D branch metrics. |
 | `ME_V92_JD_EXTRA_REPS` | v90.c |  | d | to move everything after Jd without changing the upstream path. |
 | `ME_V92_JD_SKIP_REPS` | v90.c |  | d | reps (ME_V92_JD_EXTRA_REPS) with no shift in time. |
 | `ME_V92_JP_PHASE` | modem_engine.c |  | d | 2026-11-24), and a number in [0, 1) sends that. |

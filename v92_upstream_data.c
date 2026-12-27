@@ -1034,6 +1034,9 @@ bool v92_upstream_trellis_init(v92_upstream_trellis_t *state,
         return false;
     memset(state, 0, sizeof(*state));
     state->cpd = *cpd;
+    /* ME_V92_FULL_TRELLIS=1: experimental complete 4D branch metrics. */
+    const char *full = getenv("ME_V92_FULL_TRELLIS");
+    state->full_coset_metrics = full && !strcmp(full, "1");
     memcpy(state->x_history, initial->x_history, sizeof(state->x_history));
     memcpy(state->v_history, initial->v_history, sizeof(state->v_history));
     wave_data_profile(cpd, &state->profile);
@@ -1077,6 +1080,64 @@ static int stream_source_frame(v92_upstream_trellis_t *state,
     state->data.previous_differential_sign = (r > (product - 1)/2) ^ previous;
     memset(bits, 1, (size_t)k);
     return -1;
+}
+
+/* V.92 6.4.3/6.4.4: the 2D label depends on eta modulo four, not
+ * merely on its parity. Two globally nearest points can omit a label
+ * needed by the best 4D branch. Minimise over each residue first, then
+ * over the eight 2D labels. Pair costs are additive and the required
+ * parity is the XOR of the labels' low bits and the preceding state.
+ * This computes all legal branch metrics without 4^4 work per state. */
+typedef struct {
+    double metric;
+    int eta[4];
+} v92_coset_metric_t;
+
+static void v92_full_branch_metrics(const v92_cpd_frame_t *cpd, int first,
+                               const double *samples, double gain,
+                               v92_coset_metric_t branch[2][16])
+{
+    int nearest[4][4] = {{0}};
+    double error[4][4];
+    v92_coset_metric_t pair[2][8];
+
+    for (int j = 0; j < 4; j++) {
+        int set = cpd->dfi[(first+j)%6], lc = cpd->set_sizes[set];
+        double obs = samples[j]/gain;
+        for (int k = 0; k < 4; k++) error[j][k] = HUGE_VAL;
+        for (int eta = -lc; eta < lc; eta++) {
+            int k = positive_mod(eta, 4);
+            double e = obs - constellation_value(cpd, set, eta);
+            e *= e;
+            if (e < error[j][k]) { error[j][k] = e; nearest[j][k] = eta; }
+        }
+    }
+    for (int p = 0; p < 2; p++) {
+        for (int label = 0; label < 8; label++) pair[p][label].metric = HUGE_VAL;
+        for (int a = 0; a < 4; a++) for (int b = 0; b < 4; b++) {
+            int eta0 = nearest[2*p][a], eta1 = nearest[2*p+1][b];
+            int label = subset_label(eta0, eta1);
+            double metric = error[2*p][a] + error[2*p+1][b];
+            if (metric < pair[p][label].metric) {
+                pair[p][label].metric = metric;
+                pair[p][label].eta[0] = eta0;
+                pair[p][label].eta[1] = eta1;
+            }
+        }
+    }
+    for (int p = 0; p < 2; p++)
+        for (int input = 0; input < 16; input++) branch[p][input].metric = HUGE_VAL;
+    for (int a = 0; a < 8; a++) for (int b = 0; b < 8; b++) {
+        int p = (a^b) & 1, input = v92_conv_input[a][b];
+        double metric = pair[0][a].metric + pair[1][b].metric;
+        if (metric < branch[p][input].metric) {
+            branch[p][input].metric = metric;
+            branch[p][input].eta[0] = pair[0][a].eta[0];
+            branch[p][input].eta[1] = pair[0][a].eta[1];
+            branch[p][input].eta[2] = pair[1][b].eta[0];
+            branch[p][input].eta[3] = pair[1][b].eta[1];
+        }
+    }
 }
 
 int v92_upstream_trellis_feed(v92_upstream_trellis_t *state,
@@ -1124,7 +1185,10 @@ int v92_upstream_trellis_feed(v92_upstream_trellis_t *state,
         v92_upstream_survivor_t *back =
             state->history[state->groups%V92_UPSTREAM_TRELLIS_HISTORY];
 
-        for (int j = 0; j < 4; j++)
+        v92_coset_metric_t branch[2][16];
+        if (state->full_coset_metrics)
+            v92_full_branch_metrics(&state->cpd, 4*group, samples+4*group, gain, branch);
+        else for (int j = 0; j < 4; j++)
             two_nearest_points(&state->cpd, 4*group + j,
                                 samples[4*group + j]/gain,
                                 candidates[j], errors[j]);
@@ -1133,6 +1197,19 @@ int v92_upstream_trellis_feed(v92_upstream_trellis_t *state,
         for (int previous = 0; previous < states; previous++) {
             if (!isfinite(state->metric[previous]))
                 continue;
+            if (state->full_coset_metrics) {
+                for (int input = 0; input < 16; input++) {
+                    const v92_coset_metric_t *m = &branch[previous & 1][input];
+                    int destination = conv_next(state->cpd.trellis_select, previous, input);
+                    double metric = state->metric[previous] + m->metric;
+                    if (metric < next[destination]) {
+                        next[destination] = metric;
+                        back[destination].previous = (uint8_t)previous;
+                        for (int j = 0; j < 4; j++) back[destination].eta[j] = (int16_t)m->eta[j];
+                    }
+                }
+                continue;
+            }
             for (int choice = 0; choice < 16; choice++) {
                 int eta[4], parity, input, destination;
                 double metric = state->metric[previous];

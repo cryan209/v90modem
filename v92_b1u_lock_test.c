@@ -318,6 +318,70 @@ static void dense_cpd(v92_cpd_frame_t *c)
     for (int i = 0; i < 12; i++) c->moduli[i] = (uint8_t)(i%4 == 3 ? 18 : 36);
 }
 
+/* Compare the approximate and complete 4D branch metrics on identical
+ * known-source noisy observations, using the measured 41.333k PCM alphabet
+ * and the calibrated SmartLink peer's class-member choice. This is a
+ * baseband model (all targets known), not a claim about hardware BER. */
+static void test_full_coset_noise(void)
+{
+    static const uint16_t points[44] = {
+        129,364,591,801,995,1189,1383,1578,1772,1998,2257,2516,2775,3034,3293,3552,
+        3811,4005,4264,4523,4781,5040,5299,5558,5817,6076,6335,6594,6853,7111,7370,
+        7629,7888,8276,8794,9312,9830,10348,10865,11383,11901,12419,12937,13454
+    };
+    static const int16_t p1[8] = {2212,7450,-1938,1853,4343,187,-1801,1414};
+    enum { FRAMES=4000, K=62 };
+    uint64_t grand[2] = {0};
+    for (int select=0; select<3; select++) for (int noise=50; noise<=80; noise+=15) {
+        v92_cpd_frame_t c={0}, full;
+        v92_upstream_wave_rx_t initial;
+        v92_upstream_wave_tx_t tx;
+        v92_upstream_trellis_t stream[2];
+        uint8_t source[V92_UPSTREAM_TRELLIS_DELAY_FRAMES+1][K], out[72];
+        double samples[12], gain=90.0/(4.0*65536.0);
+        uint64_t wrong[2]={0}, rejected[2]={0};
+        c.modulus_present=c.constellations_present=true;
+        c.selected_upstream_drn=14; c.trellis_select=(uint8_t)select; c.gain_q0_16=90;
+        c.set_sizes[0]=44; memcpy(c.points[0],points,sizeof(points));
+        for (int j=0;j<12;j++) c.moduli[j]=(uint8_t)(j%4==3?22:44);
+        full=c; full.coeffs_present=true; full.lp1=8; full.lz2=4;
+        full.prefilter_ff[0]=32767; memcpy(full.precoder_fb,p1,sizeof(p1));
+        v92_upstream_wave_tx_init(&tx); tx.class_member=V92_UPSTREAM_MEMBER_SLMODEMD;
+        v92_upstream_wave_rx_init(&initial);
+        for (int arm=0;arm<2;arm++) {
+            CHECK(v92_upstream_trellis_init(&stream[arm],&c,&initial),"coset init");
+            stream[arm].full_coset_metrics=(bool)arm;
+        }
+        rng=0x6789abcdU+(unsigned)select;
+        for (int f=0;f<FRAMES;f++) {
+            uint8_t *bit=source[f%(V92_UPSTREAM_TRELLIS_DELAY_FRAMES+1)];
+            for (int j=0;j<K;j++) bit[j]=(uint8_t)(rnd()&1);
+            CHECK(v92_upstream_wave_encode_frame(&tx,&full,bit,K,samples),"coset encode");
+            /* Digital equaliser delivers the class member u, not v. */
+            for (int j=0;j<12;j++) samples[j]=gain*(tx.u_history[11-j]+noise*gauss());
+            for (int arm=0;arm<2;arm++) {
+                int r=v92_upstream_trellis_feed(&stream[arm],samples,out,sizeof(out));
+                if (f<V92_UPSTREAM_TRELLIS_DELAY_FRAMES) {CHECK(r==0,"coset latency");continue;}
+                CHECK(r==1 || r==-1,"coset stream failed");
+                rejected[arm]+=r==-1;
+                uint8_t *expect=source[(f-V92_UPSTREAM_TRELLIS_DELAY_FRAMES)%(V92_UPSTREAM_TRELLIS_DELAY_FRAMES+1)];
+                for (int j=0;j<K;j++) wrong[arm]+=out[j]!=expect[j];
+            }
+        }
+        printf("coset %d-state sigma %d: wrong %llu -> %llu, erasures %llu -> %llu\n",16<<select,noise,
+               (unsigned long long)wrong[0],(unsigned long long)wrong[1],
+               (unsigned long long)rejected[0],(unsigned long long)rejected[1]);
+        /* Fixed-seed near-wire-noise 64-state case exposed the missing
+         * coset candidates; no requirement that every finite noise sample
+         * must improve BER merely because likelihood is less restricted. */
+        if (select==2 && noise==50)
+            CHECK(wrong[1]<wrong[0],"complete metric did not recover omitted 64-state candidates");
+        grand[0]+=wrong[0]; grand[1]+=wrong[1];
+    }
+    printf("coset total wrong: %llu -> %llu\n",(unsigned long long)grand[0],(unsigned long long)grand[1]);
+    CHECK(grand[1]<=grand[0],"complete metric regressed the fixed-seed aggregate");
+}
+
 /* A geometrically valid trellis path outside §6.4.1's source alphabet must
  * be marked erased, not reported valid or silently removed from bit time. */
 static void test_stream_erasure(void)
@@ -551,6 +615,7 @@ int main(void)
     }
     trellis_select = 0;
     test_stream_rates();
+    test_full_coset_noise();
     test_stream_erasure();
     test_erasure_bit_clock();
     test_live_soft_fixture();

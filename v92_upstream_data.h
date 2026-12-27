@@ -201,6 +201,7 @@ typedef struct {
     double metric[V92_UPSTREAM_MAX_TRELLIS_STATES];
     v92_upstream_survivor_t history[V92_UPSTREAM_TRELLIS_HISTORY][V92_UPSTREAM_MAX_TRELLIS_STATES];
     uint64_t groups;
+    bool full_coset_metrics;       /* exact nearest point in every mod-4 class */
     double decided[V92_UPSTREAM_INTERVALS];
     uint8_t convolutional_state; /* end of the last emitted frame */
     /* Observed x(n) and v(n), for stripping 6.4.2's feedback from a
