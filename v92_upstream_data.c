@@ -1251,7 +1251,7 @@ int v92_upstream_trellis_feed(v92_upstream_trellis_t *state,
     for (int j = 1; j < states; j++)
         if (state->metric[j] < state->metric[end_state])
             end_state = j;
-    /* Trace the oldest full frame, four frames behind the input. The
+    /* Trace the oldest full frame, behind the input by the configured delay. The
      * following frame reuses the surviving metrics, not this hard choice. */
     for (int age = 0; age < V92_UPSTREAM_TRELLIS_HISTORY; age++) {
         uint64_t group = state->groups - 1 - (uint64_t)age;

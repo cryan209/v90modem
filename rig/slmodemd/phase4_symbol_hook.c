@@ -9,6 +9,7 @@
  *   /tmp/p4sym.bin  int16 pairs [state, symbol], one per call (P4SYM_MAX
  *                   pairs, default 4000000)
  *   /tmp/p4sym.txt  one line per state change
+ *   P4BITS_FILE=<path>  optional raw GPA-scrambled input bytes, one per bit
  *
  * Data mode does not go through generateSymbol: V92Modulator::progress calls
  * V92BitsToSymbol::process, which buffers and calls
@@ -38,7 +39,7 @@ void hook_tx(void *self, uint8_t *bits, unsigned nbytes, short *out, unsigned *w
 extern void orig_sto(void *self, float v) __asm__("_ZN21ResamplerTimingOffset15setTimingOffsetEf_original");
 void hook_sto(void *self, float v) __asm__("_ZN21ResamplerTimingOffset15setTimingOffsetEf");
 
-static FILE *txt, *bin;
+static FILE *txt, *bin, *bits_file;
 static long max_pairs = -1, n;
 static int last_state = -1;
 
@@ -49,6 +50,12 @@ static void open_files(void)
         max_pairs = e ? atol(e) : 4000000;
         txt = fopen("/tmp/p4sym.txt", "w");
         bin = fopen("/tmp/p4sym.bin", "wb");
+        const char *path = getenv("P4BITS_FILE");
+        if (path && *path) {
+            bits_file = fopen(path, "wb");
+            if (!bits_file)
+                perror("P4BITS_FILE");
+        }
     }
 }
 
@@ -75,8 +82,12 @@ short hook_gen(void *self)
 
 void hook_tx(void *self, uint8_t *bits, unsigned nbytes, short *out, unsigned *written)
 {
-    orig_tx(self, bits, nbytes, out, written);
     open_files();
+    if (bits_file && n < max_pairs) {
+        fwrite(bits, 1, nbytes, bits_file);
+        fflush(bits_file);
+    }
+    orig_tx(self, bits, nbytes, out, written);
     if (last_state != 100 && txt) {
         fprintf(txt, "%ld data via V92Transmitter::process (%u bytes -> %u symbols)\n",
                 n, nbytes, *written);

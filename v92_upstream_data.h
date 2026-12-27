@@ -178,13 +178,22 @@ bool v92_upstream_wave_decode_viterbi_frame(
 
 /* Continuous §6.4.4 trellis for already-equalised, unfiltered u(n).
  * Keep all selected-state metrics across frame boundaries; emit one source frame after
- * four frames (48 symbols, 6 ms) of lookahead. This is decoder latency, not
+ * four frames by default (48 symbols, 6 ms) of lookahead. This is decoder latency, not
  * a change to the bearer/sample clock. B1u acquisition still uses the short
  * frame decoder above, then seeds this receiver with its known end state. */
 #define V92_UPSTREAM_MAX_TRELLIS_STATES 64
+#ifndef V92_UPSTREAM_TRELLIS_DELAY_FRAMES
 #define V92_UPSTREAM_TRELLIS_DELAY_FRAMES 4
+#endif
+#if V92_UPSTREAM_TRELLIS_DELAY_FRAMES < 1 || V92_UPSTREAM_TRELLIS_DELAY_FRAMES > 16
+#error "V.92 traceback depth must be between 1 and 16 frames"
+#endif
 #define V92_UPSTREAM_TRELLIS_DELAY_SYMBOLS \
     (V92_UPSTREAM_TRELLIS_DELAY_FRAMES*V92_UPSTREAM_INTERVALS)
+/* Most distant aided-refit input: traceback + 11 older symbols + up to
+ * three newer equalizer results from the same four-symbol batch. */
+#define V92_UPSTREAM_AIDED_RING_SIZE \
+    (V92_UPSTREAM_TRELLIS_DELAY_SYMBOLS + V92_UPSTREAM_INTERVALS + 4)
 #define V92_UPSTREAM_TRELLIS_HISTORY \
     (3*(V92_UPSTREAM_TRELLIS_DELAY_FRAMES + 1))
 

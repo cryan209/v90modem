@@ -1095,3 +1095,89 @@ rate, two-candidate decoder and normal LAPM options for deployment.
 Five complete 41.333k calls (2.5 MiB exact aggregate); still more net
 throughput at calibrated 40k. Next work should reduce the upstream decoded
 error rate or qualify a peer that actually negotiates smaller frames/SREJ.
+
+### Native transmitted-bit evidence at 41.333k (27 December)
+
+The calibrated SmartLink diagnostic binary (same shared-clock test, not
+a physical phone modem) now optionally captures the actual GPA-scrambled
+input to its native V92Transmitter::process, before the DSP processes it.
+This is **not** the random file payload, LAPM output reconstructed from the
+receiver, or a decision-directed reference. The offline comparator
+`tools/soak/v92_source_compare.py` undoes GPA (V.92 §6.3, delays 5/23) and
+uses unique 64-bit non-idle anchors across the capture. It declines to
+grade a single BER if offsets disagree or there are insufficient anchors.
+The three included Python tests check scrambler inversion, alignment,
+error counts, slip detection and repetitive input rejection.
+
+Two instrumented 64 KiB/dir calls at PCMU 48000/41333 with the 40 ms jitter
+buffer were exact both ways, without a data retrain. The explicit source
+capture was independently aligned at 87 unique anchors, every offset
+1736 bits (28 mapping frames). 1,716,842 compared source bits contained
+23,152 wrong decoded bits (1.349%); within the first-to-last anchor span,
+10,365/1,457,536 (0.711%). The full-span count includes the initial
+unanchored startup interval; the anchor-bracketed count is the more
+conservative steady-data measure. 1,070 of 27,691 mapping frames had
+wrong source bits. The independent HDLC checker found 1,367 CRC-valid
+complete transmitted frames, **zero invalid frames or aborts**. The
+received stream contained 1,181 CRC-valid frames, 462 invalid segments
+and 208 aborted segments (a corrupted flag may split one frame into
+multiple segments). This locates the remaining loss before LAPM,
+not in the peer's source framing. Receiver-side decoding, channel
+distortion and their interaction remain to be separated.
+Upload 35.977 s / download 12.660 s, 64 KiB each direction.
+
+A controlled baseband depth sweep (same fixed random generator, 41.333k
+alphabet, all trellis widths, both branch-metric modes) changes only the
+traceback lookahead. For the original two-nearest decoder at 64 states,
+sigma 50, 4/8/12/16 frames yield 482/319/356/356 wrong bits.
+For 64-state sigma 65 the corresponding counts are
+39569/36821/35424/35420. At sigma 80 a longer traceback makes little
+difference. Aggregate wrong-bit counts across the nine noise/width cases
+are 378965/373143/371294/370248; each arm has slightly different ending
+flush length. This is neither a guaranteed live gain nor a reason to
+increase the default automatically. The header permits an explicit
+**whole-build** compile-time `V92_UPSTREAM_TRELLIS_DELAY_FRAMES`
+override (1–16, default 4); all translation units must use the same value
+because the survivor history changes size. Erasure tests now derive their
+input length from that configured latency so they test clock preservation
+for nondefault builds too.
+
+The first 8-frame live experiment exposed a secondary implementation
+constraint: the 64-row equaliser-aiding history is sufficient for 48-symbol
+traceback plus a mapping frame and a four-symbol batch, but not for
+96-symbol traceback. The 8-frame call still passed 64 KiB in each
+direction; upload slowed 35.977→60.441 s and anchor-bracketed error rate
+rose 0.711→1.733% (43,011/2,481,664, 79 unique anchors). The log shows
+only one equaliser solve during data, versus 60 solves by 30 seconds
+in the 4-frame control. The aided-row API rejects every too-old index
+rather than corrupting the equaliser history, but its refit then never
+completes. Size the ring from the chosen traceback + 12 intervals + four
+batch slots: 64 rows at the unchanged default, 112 at 8 frames. The test
+now explicitly checks the oldest needed row (traceback + 11 + 3) fits.
+
+The corrected 8-frame isolated modem re-established 60 refits by 30 s,
+and the fresh 64 KiB duplex capture gave 74 unique anchors (all offset
+1736). In the bracketed region, 4,959/1,040,448 wrong bits, **0.477%**,
+down from 0.711% (32.98% relative). Both directions remained byte-exact
+without data retraining:
+
+| Lookahead / aided ring | Upload time | Upload goodput | Download time | REJ sent | Bracketed BER |
+|---|---:|---:|---:|---:|---:|
+| 4 frames / 64 rows | 35.977 s | 14.57 kbit/s | 12.660 s | 65 | 0.711% |
+| 8 frames / original 64 rows (broken refits) | 60.441 s | 8.67 kbit/s | 14.040 s | 118 | 1.733% |
+| 8 frames / corrected 112 rows | 29.720 s | 17.64 kbit/s | 12.639 s | 46 | 0.477% |
+
+Builds (SHA-256): 4-frame baseline
+`84b72c1344ff454e9d648dd2436d493ff2338e7d19d3d0dacac992ac07afafeb`;
+8-frame without ring expansion
+`8a53915b7e924a71bf7a9b881355bfe992b09a2098e224d74a58e9f47bb2fbf3`;
+8-frame corrected
+`a66af901e50e937777ce2a1ba74f7d2b9534a94a9dc937a5b1188dce3652c881`.
+All use the same isolated combined source snapshot and instrumented caller
+`60a50cdde31678f8c59bfdc8704e7d9ee6c1887c515d69cb682eebbcba41f130`.
+No production setting, cable, or ATA changed. Default depth is still 4:
+one 64 KiB corrected-depth call is encouraging, not long-call qualification.
+Full B1u/stream suite passed at 4, 8, 12 and 16 frames with the adjusted
+erasure latency assertions; default startup suite also passed. Next,
+repeat 256 KiB/512 KiB at 8 frames with matched 4-frame controls, then
+compare real equalised symbol observations to ideal native-symbol decoding.

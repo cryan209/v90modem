@@ -204,6 +204,16 @@ objcopy --add-symbol _ZN18V92Phase4Modulator14generateSymbolEv_original=.text:0x
 gcc -m32 -O2 -c phase4_symbol_hook.c -o p4hook.o   # link with p3hook.o p4hook.o dsplibs_p4.o -> slmodemd_p4
 ```
 
+For source-bit grading, set `P4BITS_FILE=/tmp/unique-test.bits` on the
+isolated slmodemd process, in a writable directory after its privilege drop.
+This records the input before the native transmitter modifies it: one raw
+GPA-scrambled byte per bit, not DTE payload bytes. Pair it with the answerer's
+`V92_UP_BIT_DUMP` and run
+`python3 tools/soak/v92_source_compare.py /tmp/unique-test.bits rx.bits --frame-bits 62`
+for 41.333 kbit/s (DRN14). The tool undoes GPA and uses unique high-entropy
+anchors rather than idle flags. Capture paths must be private test artifacts;
+do not enable this on a shared production modem.
+
 Data symbols are produced ahead of emission (a ~600-symbol queue), and 21 `generateSymbol`
 symbols interleave at the hand-over, so align data separately from Phase 4.
 

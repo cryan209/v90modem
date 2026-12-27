@@ -2102,7 +2102,7 @@ static bool           g_v92_plain_upstream = false;
  * become least-squares rows against the equaliser inputs that produced them,
  * instead of the hard slicer's decisions -- which at 0.05 LU are wrong one
  * symbol in ten, so a decision-directed solve settles there. */
-#define V92_AIDED_RING 64
+#define V92_AIDED_RING V92_UPSTREAM_AIDED_RING_SIZE
 static double         g_v92_aided_ring[V92_AIDED_RING*V92_P3_EQ_MAX_TAPS];
 static bool           g_v92_aided_refits = false;
 static uint64_t       g_v92_aided_frames_seen = 0;

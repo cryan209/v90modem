@@ -400,7 +400,7 @@ static void test_stream_erasure(void)
     v92_upstream_wave_tx_init(&tx);
     v92_upstream_wave_rx_init(&initial);
     CHECK(v92_upstream_trellis_init(&stream, &c, &initial), "erasure init");
-    for (int f = 0; f < 12; f++) {
+    for (int f = 0; f < V92_UPSTREAM_TRELLIS_DELAY_FRAMES + 8; f++) {
         int result;
         CHECK(f == 0 ? v92_upstream_wave_encode_ki(&tx, &c, ki, samples)
                      : v92_upstream_wave_encode_frame(&tx, &c, ones, 56, samples), "erasure encode");
@@ -429,17 +429,32 @@ static void test_erasure_bit_clock(void)
         dense_cpd(&c); c.selected_upstream_drn = (uint8_t)drns[d];
         for (int i = 0; i < 12; i++) { ki[i] = (uint8_t)(word%c.moduli[i]); word /= c.moduli[i]; }
         memset(ones, 1, sizeof(ones));
-        sink.nexpected = 13*k; sink.bits = received;
+        enum { INPUT_FRAMES = V92_UPSTREAM_TRELLIS_DELAY_FRAMES + 9 };
+        sink.nexpected = INPUT_FRAMES*k; sink.bits = received;
         v92_upstream_wave_tx_init(&tx);
         CHECK(v92_upstream_b1_rx_init_equalized(rx, &c, put_byte, &sink), "bit clock init");
         rx->locked = true;
         CHECK(v92_upstream_trellis_init(&rx->trellis, &c, &rx->wave_rx), "bit clock stream init");
-        for (int f = 0; f < 13; f++) {
+        for (int f = 0; f < INPUT_FRAMES; f++) {
             CHECK(f == 0 ? v92_upstream_wave_encode_ki(&tx, &c, ki, samples)
                          : v92_upstream_wave_encode_frame(&tx, &c, ones, k, samples), "bit clock encode");
             (void)v92_upstream_b1_rx_feed_values(rx, samples, 12);
         }
-        CHECK(rx->input_symbols == 13*12 && rx->output_bits == (uint64_t)(9*k)
+        /* The engine consumes equalizer batches of up to four symbols.
+         * Even the oldest decision with the maximum three newer inputs
+         * must survive in the aided-refit input ring at this build's depth. */
+        {
+            v92_upstream_rx_t t = {0};
+            t.input_symbols = 1000;
+            t.decision_end_symbol = t.input_symbols - V92_UPSTREAM_TRELLIS_DELAY_SYMBOLS;
+            int back = v92_upstream_b1_rx_decision_back(&t, 3, 0);
+            CHECK(back == V92_UPSTREAM_AIDED_RING_SIZE - 2,
+                  "oldest aided row missing at traceback depth %d",
+                  V92_UPSTREAM_TRELLIS_DELAY_FRAMES);
+            CHECK(back >= 0 && back < V92_UPSTREAM_AIDED_RING_SIZE,
+                  "aided row outside ring");
+        }
+        CHECK(rx->input_symbols == INPUT_FRAMES*12 && rx->output_bits == (uint64_t)(9*k)
               && rx->byte_bits == (9*k)%8 && sink.nbits == 8*((9*k)/8)
               && rx->rejected_frames == 1 && rx->decoded_frames == 8,
               "erasure deleted bits at drn %d", drns[d]);
