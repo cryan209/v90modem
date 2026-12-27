@@ -3411,3 +3411,26 @@ D-Modem callers, one at a time, 60 LCP echoes and 60 pings of 1400 bytes. All 12
 v90ras offers V.90 only, so these calls show no regression but do not reach the fix. The
 V.92 calls that do were made to a separate server built from the same sources before the
 commit. v90isdn is not call-tested.
+
+## Deployed 34442806 (2026-12-28 12:34)
+
+The V.8 fix 51a1687a: two ends that are both digital (or both analogue) no longer agree
+V.90 (V.90 9.1.1). md5 `02c39052…`; previous binary
+`/opt/v90ras/sip_v90_modem.pre-34442806`. Built in `/root/x2fb`, sources checked against
+the commit. v90ras and v90isdn restarted idle; all 14 processes run the new file. Fast tier
+954 of 954; slow tier not run on this commit.
+
+D-Modem callers, one at a time, 60 LCP echoes and 60 pings of 1400 bytes. All 120 of 120,
+0 bad frames, no `TX send late`, no service restart:
+
+| Caller | Number | Result |
+|---|---|---|
+| HSF, `AT+MS=V92` | 2950 | V.90 54666/28800 |
+| ESS, `AT+MS=V92` | 2950 | V.90 52000/31200 |
+| Intel, `AT+MS=V90` | 2950 | V.90 54666/31200 |
+| SM56, `AT+MS=V34` | 2950 | 31200 V.42bis |
+| SM56 | 2959 (x2 line) | 31200 V.42bis |
+
+HSF's upstream was 31200 on the two previous deployments; this is one call and was not
+followed up. No digital-only caller was tried, so the V.8 fix itself is covered only by
+the offline tests. v90isdn is not call-tested.
