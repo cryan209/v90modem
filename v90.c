@@ -1568,7 +1568,9 @@ static int v92_cpd_optimize(const v90_state_t *s, double scale, double sigma,
         return old_count;
     int count = 10;
     while (count < old_count && v92_cpd_max_drn(count) < drn) count += 2;
-    if (count >= old_count) return old_count;
+    /* Even when the greedy alphabet already has the minimum count, its
+     * nonuniform G.711 gaps may admit a lower-risk arrangement. */
+    if (count > old_count || v92_cpd_max_drn(count) < drn) return old_count;
     int min_gap = 2*pts[0];
     for (int j = 1; j < old_count; j++)
         if (pts[j] - pts[j-1] < min_gap) min_gap = pts[j] - pts[j-1];

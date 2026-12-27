@@ -855,54 +855,59 @@ static void test_cpd_minimum_alphabet(void)
  * risk proxy is an actual wire BER. Test only runs with this explicit CLI. */
 static void test_cpd_optimize(void)
 {
-    const double sigma = 25.66, lu = 1441.45;
+
     const double precoder[] = {0.1350,0.4547,-0.1183,0.1131,0.2651,0.0114,-0.1099,0.0863};
-    assert(setenv("ME_V92_UP_DRN", "13", 1) == 0);
-    for (int law = 0; law < 2; law++) {
-        v90_state_t *digital = v90_init_data_pump(law ? V90_LAW_ALAW : V90_LAW_ULAW);
-        v92_cpd_frame_t baseline, candidate, repeat;
-        assert(digital);
-        v90_enable_v92_mode(digital);
-        assert(v90_set_v92_upstream_noise(digital, sigma, lu));
-        assert(v90_set_v92_upstream_precoder(digital, precoder, 8));
-        assert(unsetenv("ME_V92_CPD_OPTIMIZE") == 0);
-        assert(v90_build_v92_cpd_frame(digital, &baseline));
-        assert(setenv("ME_V92_CPD_OPTIMIZE", "1", 1) == 0);
-        assert(v90_build_v92_cpd_frame(digital, &candidate));
-        assert(v90_build_v92_cpd_frame(digital, &repeat));
-        assert(!memcmp(&candidate, &repeat, sizeof(candidate)));
-        assert(candidate.selected_upstream_drn == 13);
-        int n = candidate.set_sizes[0], old_n = baseline.set_sizes[0];
-        assert(n <= old_n && n >= 40 && !(n & 1));
-        assert(candidate.points[0][n-1] <= baseline.points[0][old_n-1]);
-        __uint128_t product = 1;
-        for (int j = 0; j < 12; j++) product *= candidate.moduli[j];
-        assert(product >= ((__uint128_t)1 << 60));
-        double unit = lu*candidate.gain_q0_16/(4.0*65536.0);
-        double denom = 2*sigma*sqrt(2.0)/unit;
-        int old_min = 2*baseline.points[0][0], new_min = 2*candidate.points[0][0];
-        double old_score = erfc(old_min/denom), new_score = erfc(new_min/denom), power = 0.0;
-        for (int j = 1; j < old_n; j++) {
-            int gap = baseline.points[0][j]-baseline.points[0][j-1];
-            if (gap < old_min) old_min = gap;
-            old_score += erfc(gap/denom);
+    for (int drn = 13; drn <= 14; drn++) {
+        const double sigma = drn == 13 ? 25.66 : 26.26;
+        const double lu = drn == 13 ? 1441.45 : 1440.0;
+        assert(setenv("ME_V92_UP_DRN", drn == 13 ? "13" : "14", 1) == 0);
+        for (int law = 0; law < 2; law++) {
+            v90_state_t *digital = v90_init_data_pump(law ? V90_LAW_ALAW : V90_LAW_ULAW);
+            v92_cpd_frame_t baseline, candidate, repeat;
+            assert(digital);
+            v90_enable_v92_mode(digital);
+            assert(v90_set_v92_upstream_noise(digital, sigma, lu));
+            assert(v90_set_v92_upstream_precoder(digital, precoder, 8));
+            assert(unsetenv("ME_V92_CPD_OPTIMIZE") == 0);
+            assert(v90_build_v92_cpd_frame(digital, &baseline));
+            assert(setenv("ME_V92_CPD_OPTIMIZE", "1", 1) == 0);
+            assert(v90_build_v92_cpd_frame(digital, &candidate));
+            assert(v90_build_v92_cpd_frame(digital, &repeat));
+            assert(!memcmp(&candidate, &repeat, sizeof(candidate)));
+            assert(candidate.selected_upstream_drn == drn);
+            int n = candidate.set_sizes[0], old_n = baseline.set_sizes[0];
+            assert(n <= old_n && n >= (drn == 13 ? 40 : 44) && !(n & 1));
+            assert(candidate.points[0][n-1] <= baseline.points[0][old_n-1]);
+            __uint128_t product = 1;
+            for (int j = 0; j < 12; j++) product *= candidate.moduli[j];
+            assert(product >= ((__uint128_t)1 << (2*(drn+17))));
+            double unit = lu*candidate.gain_q0_16/(4.0*65536.0);
+            double denom = 2*sigma*sqrt(2.0)/unit;
+            int old_min = 2*baseline.points[0][0], new_min = 2*candidate.points[0][0];
+            double old_score = erfc(old_min/denom), new_score = erfc(new_min/denom), power = 0.0;
+            for (int j = 1; j < old_n; j++) {
+                int gap = baseline.points[0][j]-baseline.points[0][j-1];
+                if (gap < old_min) old_min = gap;
+                old_score += erfc(gap/denom);
+            }
+            for (int j = 1; j < n; j++) {
+                int gap = candidate.points[0][j]-candidate.points[0][j-1];
+                if (gap < new_min) new_min = gap;
+                new_score += erfc(gap/denom);
+            }
+            for (int j = 0; j < n/2; j++) {
+                double a = candidate.points[0][j]*unit/lu;
+                power += a*a;
+            }
+            assert(power/(n/2) <= 1.000000001 && new_min >= old_min);
+            assert(new_score/n <= old_score/old_n + 1e-12);
+            if (!law && drn == 13) assert(n == 40 && old_n > n && new_score/n < old_score/old_n);
+            if (!law && drn == 14) assert(n == 44 && old_n == n && new_score/n < old_score/old_n);
+            printf("CPd %s DRN %d LC %d -> %d, risk %.6f -> %.6f, normalized power %.6f, min gap %d -> %d\n",
+                   law ? "PCMA" : "PCMU", drn, old_n, n, old_score/old_n, new_score/n,
+                   power/(n/2), old_min, new_min);
+            v90_free(digital);
         }
-        for (int j = 1; j < n; j++) {
-            int gap = candidate.points[0][j]-candidate.points[0][j-1];
-            if (gap < new_min) new_min = gap;
-            new_score += erfc(gap/denom);
-        }
-        for (int j = 0; j < n/2; j++) {
-            double a = candidate.points[0][j]*unit/lu;
-            power += a*a;
-        }
-        assert(power/(n/2) <= 1.000000001 && new_min >= old_min);
-        assert(new_score/n <= old_score/old_n + 1e-12);
-        if (!law) assert(n == 40 && old_n > n && new_score/n < old_score/old_n);
-        printf("CPd %s LC %d -> %d, risk %.6f -> %.6f, normalized power %.6f, min gap %d -> %d\n",
-               law ? "PCMA" : "PCMU", old_n, n, old_score/old_n, new_score/n,
-               power/(n/2), old_min, new_min);
-        v90_free(digital);
     }
     unsetenv("ME_V92_CPD_OPTIMIZE");
     unsetenv("ME_V92_UP_DRN");
