@@ -22442,6 +22442,58 @@ static int b1_matched_len(const v34_rx_state_t *s, int k, int prefix)
 }
 /*- End of function --------------------------------------------------------*/
 
+/* The first mapping frame of 10.1.3.1's B1 in place after E, and data from there on.
+   USRobotics' 3453 (2.3.33) does this: its DSP sends its transmit ring as soon
+   as it has trained, and what the ring holds is ones or not, depending on when
+   our own signal reached it, so on the delay of the line.  Some 69 ones come
+   first: the whole frame up to 31200, and all but its last pair of symbols at
+   33600.  Those six tell which B1 it is, but are too few to calibrate on.  They
+   do place the others on the constellation's grid, and what those have to be
+   there completes the template.  Points that do not fit the grid, as with a non-linear encoder
+   at the far end, leave it alone. */
+static bool b1_complete_from_grid(v34_rx_state_t *s)
+{
+    enum {KNOWN = 6};
+    complexf_t c = complex_setf(0.0f, 0.0f);
+    float power = 0.0f;
+    float error = 0.0f;
+    int n = s->v90_t3_b1_symbols;
+
+    if (n <= 2*KNOWN  ||  b1_score_prefix(s, 0, KNOWN) < 0.98f)
+        return false;
+    /*endif*/
+    /* Least squares over all the symbols so far, for the turn and the gain
+       from the template to what was observed. */
+    for (int i = 0;  i < n;  i++)
+    {
+        complexf_t o = s->b1_observed[i];
+        complexf_t e = s->v90_t3_b1[i];
+
+        if (i >= KNOWN)
+        {
+            float g2 = (c.re*c.re + c.im*c.im)/power;
+            float re = (o.re*c.re + o.im*c.im)/g2;
+            float im = (o.im*c.re - o.re*c.im)/g2;
+
+            if (!(g2 > 0.0f))
+                return false;
+            /*endif*/
+            e.re = 2.0f*floorf(0.5f*re) + 1.0f;
+            e.im = 2.0f*floorf(0.5f*im) + 1.0f;
+            error += (re - e.re)*(re - e.re) + (im - e.im)*(im - e.im);
+            s->v90_t3_b1[i] = e;
+        }
+        /*endif*/
+        c.re += o.re*e.re + o.im*e.im;
+        c.im += o.im*e.re - o.re*e.im;
+        power += e.re*e.re + e.im*e.im;
+    }
+    /*endfor*/
+    /* Points at random are 2/3 from the grid's. */
+    return error < 0.3f*(n - KNOWN);
+}
+/*- End of function --------------------------------------------------------*/
+
 /* Find B1 among the buffered symbols: where it starts, and which state the
  * far end's trellis encoder started it in.
  *
@@ -22473,6 +22525,7 @@ int v34_rx_b1_search(v34_rx_state_t *s, int search, int *offset_out,
     int poffset = 0;
     int pswp = 0;
     uint32_t pseed = 0;
+    bool short_b1 = false;
 
     s->b1_fit_symbols = 0;
     if (states <= 0  ||  states > 64)
@@ -22678,10 +22731,35 @@ int v34_rx_b1_search(v34_rx_state_t *s, int search, int *offset_out,
         s->b1_fit_symbols = plen;
     }
     /*endif*/
+    if (best < 0.9f  &&  !s->v90_mode)
+    {
+        s->v90_t3_b1_seed = 0;
+        s->b1_swp_frames = 0;
+        if (v34_build_expected_b1_tap_trellis(s, v34_expected_b1_default_tap(s), -1, 0)
+            &&  b1_complete_from_grid(s))
+        {
+            best = 1.0f;
+            best_state = 0;
+            best_offset = 0;
+            best_swp = 0;
+            short_b1 = true;
+        }
+        /*endif*/
+    }
+    /*endif*/
     s->b1_carried_seed = 0;
     s->b1_swp_frames = best_swp;
     b1_template_skip_cma = false;
     (void) v34_build_expected_b1_tap_trellis(s, v34_expected_b1_default_tap(s), -1, best_state);
+    if (short_b1)
+    {
+        (void) b1_complete_from_grid(s);
+        best = v34_rx_b1_score_at(s, 0);
+        V34_RX_LOG(s->logging, SPAN_LOG_WARNING,
+                 "Rx - B1: data after its first symbols; calibrating on the grid "
+                 "(correlation %.3f)\n", best);
+    }
+    /*endif*/
     if (s->b1_fit_symbols > 0)
     {
         int fit = b1_matched_len(s, best_offset, plen);

@@ -268,6 +268,10 @@ sh -c 'ME_MODE=v90 VPCM_ME_VERBOSE=1 ME_JB_MS=40 ME_LEC_NO_TRACK=1 ME_V90_DIL_AU
 # runs the same twelve without stopping at the first failure.
 ./v34_duplex_test 2400 9600 ulaw
 V34_TEST_LOST_MP_PRIME=1 ./v34_duplex_test 2400 9600 ulaw
+# A 3453's B1: 69 ones, then its transmit ring. 33600 has two data symbols in the first mapping frame.
+V34_TEST_SHORT_B1=1 ./v34_duplex_test 3429 33600 ulaw
+V34_TEST_SHORT_B1=1 ./v34_duplex_test 3429 28800 alaw
+V34_TEST_SHORT_B1=1 ./v34_duplex_test 2400 9600 ulaw
 V34_DUPLEX_CLEARDOWN=4000 ./v34_duplex_test 2400 9600 ulaw
 V34_DUPLEX_DELAY=5 V34_DUPLEX_CLEARDOWN=4000 ./v34_duplex_test 3200 9600 alaw
 # V.34 11.7: verify payload before ATH, MP' completion on both ends, and

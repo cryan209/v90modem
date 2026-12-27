@@ -11199,6 +11199,23 @@ static void e_baud_init(v34_state_t *s)
 }
 /*- End of function --------------------------------------------------------*/
 
+/* V34_TEST_SHORT_B1=1: 69 ones and then 16 bytes over and over, in place of
+   10.1.3.1's ones to the end of B1.  A 3453 sends that when the ring its DSP
+   transmits has not been filled yet.  Test hook. */
+static int short_b1_bits[2];
+static int *short_b1_count;
+
+static int short_b1_get_bit(void *user_data)
+{
+    static const uint8_t ring[16] = {0xF8, 0x9F, 0xFE, 0x0F, 0x9B, 0x6F, 0x45, 0xF0,
+                                     0x24, 0x3A, 0x71, 0x08, 0xC6, 0x52, 0xAD, 0x13};
+    int n = (*short_b1_count)++ - 69;
+
+    (void) user_data;
+    return (n < 0)  ?  1  :  (ring[(n >> 3) & 15] >> (n & 7)) & 1;
+}
+/*- End of function --------------------------------------------------------*/
+
 static complex_sig_t get_data_baud(v34_state_t *s)
 {
     complex_sig_t v;
@@ -11214,6 +11231,15 @@ static complex_sig_t get_data_baud(v34_state_t *s)
                remaining B1 interval and permanently displaces framing. */
             span_get_bit_func_t saved_get_bit = s->tx.current_get_bit;
             s->tx.current_get_bit = fake_get_bit;
+            if (getenv("V34_TEST_SHORT_B1"))
+            {
+                short_b1_count = &short_b1_bits[s->calling_party  ?  1  :  0];
+                if (s->tx.b1_frames_sent == 0)
+                    *short_b1_count = 0;
+                /*endif*/
+                s->tx.current_get_bit = short_b1_get_bit;
+            }
+            /*endif*/
             v34_get_mapping_frame(&s->tx, s->tx.tx_mapping_frame_buf);
             s->tx.current_get_bit = saved_get_bit;
             if (++s->tx.b1_frames_sent == s->tx.parms.p)

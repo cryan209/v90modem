@@ -3556,3 +3556,27 @@ the hook `ME_V92_DROP_SUVU=1`, which fail with the deadline disabled.
 matrix 27 of 27 offline rows.
 
 Why the HSF's TRN2u is sometimes unreadable to us is not explained by this.
+
+## USRobotics 3453: 69 ones, then its transmit ring (2026-12-27)
+
+A 3453C (firmware 2.3.33, emulated by courieremulib; no real one was asked)
+called us at V.34 and got `NONE` and damaged data at five of eight line delays
+at 28800, and at some at 33600. Its first 8 symbols of B1 were our template's
+exactly, at offset 0 from the reset state. The rest was on the grid, elsewhere.
+Decoded, it is 69 ones and then the 16-byte ring the DSP transmits from, over
+and over until its CPU fills it. When our signal reaches it early enough the
+ring holds ones already, and B1 is right.
+
+69 bits are the whole first mapping frame up to 31200, and 6 of its 8 symbols
+at 33600 (79 bits). That is below the four frames D-Modem's rule above needs.
+Calibrating on 8 symbols alone was not enough: the decisions stayed ten times
+further from the grid than with a whole B1.
+
+**Fix.** `b1_complete_from_grid()`: when nothing else fits and the first 6
+symbols correlate at 0.98 or more, they place the others on the odd grid, and
+those points complete the template. It is refused when they are further than
+0.3 from the grid in the mean square (points at random are 0.67).
+
+**Check.** `V34_TEST_SHORT_B1=1` makes our transmitter do the same;
+`v34_duplex_test` fails with it at every rate tried without the fix. Rows are in
+`tests/fast.list`.
