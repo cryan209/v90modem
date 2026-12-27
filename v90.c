@@ -5165,12 +5165,13 @@ static uint8_t v90_phase3_codeword(v90_state_t *s)
                     && !s->v92_peer_cleardown) {
                     /* 9.6.1.1.3: after the timeout the transmitter sends
                      * repeated CPd sequences, not SUVd, until the exchange
-                     * is acknowledged both ways. */
-                    if (s->v92_ack_sent && s->v92_remote_ack_received) {
-                        s->tx_phase = V90_TX_ED;
-                        return codeword;
-                    }
-                    if (v90_build_v92_cpd_native(s)) {
+                     * is acknowledged both ways.  9.6.1.1.4 allows Ed at
+                     * once then, but a Courier 3453 that got it straight
+                     * after the CPd' stayed in SUVu' until we retrained; one
+                     * SUVd' first, as in an exchange that did not time out,
+                     * and it goes on to B1u. */
+                    if (!(s->v92_ack_sent && s->v92_remote_ack_received)
+                        && v90_build_v92_cpd_native(s)) {
                         s->tx_phase = V90_TX_CP;
                         return codeword;
                     }

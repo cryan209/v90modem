@@ -1181,3 +1181,52 @@ Full B1u/stream suite passed at 4, 8, 12 and 16 frames with the adjusted
 erasure latency assertions; default startup suite also passed. Next,
 repeat 256 KiB/512 KiB at 8 frames with matched 4-frame controls, then
 compare real equalised symbol observations to ideal native-symbol decoding.
+
+## USRobotics Courier 3453 (V.92), emulated (2026-12-27)
+
+The 3453C and 3453B/C firmware, run by courieremulib and called over 86Box's
+line, lost its first upstream attempt on every call: B1u was never found, the
+retrain went unprecoded, and by then a calling Courier had given up V.42
+detection (`CONNECT .../V92/NONE`). Its precoder is exact: x(n) minus the
+6.4.2 feedback sum is a CPd point to the unit, with z2 = (32767, 0, 0, 0).
+Three faults were ours.
+
+- **B1u is not always the reference.** The 3453 does not start B1u from a zero
+  scrambler (8.7.1), so its B1u decodes as ones and matches the CPd's 576
+  symbols nowhere (correlation 0.13). `me_v92_data_slicer_locked()` had by then
+  rounded the timing to whole samples for the reference solve (0.118 samples
+  here), and left it so. That alone kept B1u from locking. The capture now
+  takes its windows at whole samples while the live output keeps its timing;
+  the timing changes only when the solve succeeds, and otherwise the
+  captured live outputs are searched. `V92_TEST_UPSTREAM_QUIRKS=4` reproduces
+  the peer; tests/fast.list has it.
+- **9.8 threw the feedback away.** After a precoded CPd,
+  `v92_p3_eq_restore_feedback()` zeroed taps that the feed-forward ones
+  still assume: TRN2u read 450 DS0 against 41 at startup, no CPd could be
+  built and the peer retrained. The taps `v92_p3_eq_drop_feedback()` removes are
+  now put back.
+- **Ed straight after a repeated CPd'.** 9.6.1.1.4 allows it, but the 3453 then
+  stays in SUVu' and never sends B1u. One SUVd' goes out first.
+
+The residuals behind the 9.8 trigger are also cleared by a retrain; they had
+asked for a second renegotiation as soon as the retrained upstream locked.
+
+After the changes 24 of 24 calls at default settings (both boards, both
+directions, six start phases, 60,000 bytes each way) connect with LAPM/V.42bis,
+34666-38666 up, and eight forced renegotiations complete. slmodemd and
+hardware modems have not been called with this build.
+
+**Precoded CPd without a B1u reference (fixed).** With `ME_V92_PRECODER=2` the
+quirk-4 pair used to miss B1u and retrain once. The CPd carries the p1 last pushed,
+which can be older than the TRN2u re-solve, while the data slicer took that solve's
+feed-forward taps: 2.4% of the previous symbol was left in B1u, 78 DS0 rms against 2.
+The B1u reference solve normally hides this, but it cannot find a B1u that starts with a
+non-zero scrambler. `v92_p3_eq_solve_for_feedback()` now solves the feed-forward taps for
+the p1 that was sent. Two rows in `tests/fast.list` cover it.
+
+**Limit of the forced setting (left as it is).** With `ME_V92_PRECODER=2` a forced 9.8
+renegotiation of the mu-law pair still ends in a retrain, and A-law reads 22-26 DS0
+against a design of 7-8. On this clean line the renegotiation's p1 (about -0.025) buys
+nothing (2.55 DS0 with or without feedback), but moves the levels off the codec grid. The
+error grows with the level, 13, 27 and 54 rms, up to 128, half a codec step: rounding,
+not a tap error. The default setting sends no p1 below a 10% gain, and does not do this.

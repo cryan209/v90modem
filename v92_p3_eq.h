@@ -192,12 +192,18 @@ typedef struct {
     bool ff_only;                  /* feedback off: taps_ff in use, refits
                                       solve feed-forward only */
 
+    /* What v92_p3_eq_drop_feedback() took out, for
+     * v92_p3_eq_restore_feedback(). */
+    double fb_dropped[V92_P3_EQ_MAX_FB];
+    bool have_dropped;
+
     /* Data-aided capture (v92_p3_eq_set_capture()): per symbol, the
      * feed-forward input window then the output, (ntaps + 1) doubles, in an
      * engine-owned buffer. */
     double *cap;
     int cap_capacity;              /* symbols */
     int cap_count;
+    int64_t cap_delay;             /* the windows' whole-sample timing */
     int ref_outliers;              /* targets the last reference solve left out */
 
     /* Data-aided refits (v92_p3_eq_set_ring(), v92_p3_eq_aided_row()): the
@@ -254,6 +260,13 @@ bool v92_p3_eq_use_ff(v92_p3_eq_t *eq);
  * part alone already delivers the points, with the feedback equaliser's
  * noise.  Later refits solve feed-forward only. */
 bool v92_p3_eq_drop_feedback(v92_p3_eq_t *eq);
+
+/* Solve the feed-forward taps again, over the last joint solve's window, for
+ * the feedback given (nfb of them, in the units of fb times fb_scale), and
+ * take both.  For a CPd whose p1 is older than the equaliser's last solve:
+ * the analogue modem precodes with what it was sent, not with that solve.
+ * False, and nothing changed, without a joint solve to work from. */
+bool v92_p3_eq_solve_for_feedback(v92_p3_eq_t *eq, const double *feedback, int nfb);
 /* Undo either of the above so the next refit solves feedback taps too
  * (V.92 9.8: renegotiation TRN2u is not precoded). */
 void v92_p3_eq_restore_feedback(v92_p3_eq_t *eq);
@@ -287,15 +300,21 @@ double v92_p3_eq_fb_gain(const v92_p3_eq_t *eq);
 /* Data-aided training on a known sequence (V.92 8.7.1 B1u, which starts from
  * zero scrambler, encoder, precoder and prefilter memories and so is fixed by
  * the CPd alone).  From now on keep each symbol's input window and output in
- * buf, which holds capacity*(ntaps + 1) doubles; NULL stops. */
+ * buf, which holds capacity*(ntaps + 1) doubles; NULL stops.  The windows are
+ * whole input samples, at the timing now rounded: a T-spaced least-squares
+ * solve takes any fixed fractional delay into its taps, while the 16-tap
+ * interpolator at a fractional offset cannot reproduce a signal with energy
+ * near Nyquist.  The outputs are the live ones, at the live timing. */
 void v92_p3_eq_set_capture(v92_p3_eq_t *eq, double *buf, int capacity);
 
-/* Sample at whole input samples from now on: round the timing offset and stop
- * the learned frequency, so the interpolator returns the input itself.  A
- * T-spaced least-squares solve takes any fixed fractional delay into its taps,
- * while the 16-tap interpolator at a fractional offset cannot reproduce a
- * signal with energy near Nyquist.  Leaves the taps alone. */
-void v92_p3_eq_integer_timing(v92_p3_eq_t *eq);
+/* Go on at the capture's timing, for taps solved on its windows: whole input
+ * samples and no learned frequency, so the interpolator returns the input
+ * itself.  Leaves the taps alone. */
+void v92_p3_eq_use_capture_timing(v92_p3_eq_t *eq);
+
+/* The captured live outputs, oldest first; returns the count. */
+int v92_p3_eq_captured_outputs(const v92_p3_eq_t *eq, double *out, int max);
+
 /* Move the sampling instant to tau and solve the taps for it: a refit of n
  * symbols starts here, and the timing loop runs open (tau advances by the
  * measured frequency only) until it, or any refit, has finished.  The

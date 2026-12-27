@@ -61,6 +61,10 @@ typedef struct {
  *   grid step farther out, u(n) - 16. */
 #define V92_UPSTREAM_QUIRK_FB_FLOOR      1
 #define V92_UPSTREAM_QUIRK_NEG_STEP      2
+/* The peer starts B1u without zeroing its scrambler (8.7.1), as a Courier
+ * 3453 does: B1u is then scrambled ones, but not the CPd's fixed 576
+ * symbols. */
+#define V92_UPSTREAM_QUIRK_B1U_SCRAMBLER 4
 
 typedef struct {
     v92_upstream_tx_state_t data;

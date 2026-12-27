@@ -413,6 +413,8 @@ static int16_t sample(v92a4_t *s)
                 const char *q = getenv("V92_TEST_UPSTREAM_QUIRKS");
 
                 s->data.quirks = (q  &&  *q)  ?  atoi(q)  :  0;
+                if (s->data.quirks & V92_UPSTREAM_QUIRK_B1U_SCRAMBLER)
+                    s->data.data.scramble_reg = 0x2a5c31;
                 if (s->data.quirks)
                     fprintf(stderr, "[V92A] test: upstream quirks %d (V92_TEST_UPSTREAM_QUIRKS)\n",
                             s->data.quirks);

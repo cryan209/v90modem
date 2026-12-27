@@ -492,6 +492,12 @@ rejected:
     track_reset(eq);
 }
 
+/* The newest sample of the capture's window for the symbol just stepped. */
+static int64_t capture_index(const v92_p3_eq_t *eq)
+{
+    return eq->start - eq->cfg.ntaps/2 + eq->zcount - 1 + eq->cap_delay;
+}
+
 bool v92_p3_eq_step(v92_p3_eq_t *eq)
 {
     const int n = eq->cfg.ntaps;
@@ -568,7 +574,8 @@ bool v92_p3_eq_step(v92_p3_eq_t *eq)
     if (eq->cap && eq->cap_count < eq->cap_capacity) {
         double *row = eq->cap + (size_t)eq->cap_count*(size_t)(n + 1);
 
-        memcpy(row, u, (size_t)n*sizeof(double));
+        for (int j = 0; j < n; j++)
+            row[j] = v92_p3_eq_sample(eq, capture_index(eq) - (n - 1) + j);
         row[n] = y;
         eq->cap_count++;
     }
@@ -713,6 +720,7 @@ void v92_p3_eq_set_capture(v92_p3_eq_t *eq, double *buf, int capacity)
     eq->cap = (buf && capacity > 0) ? buf : NULL;
     eq->cap_capacity = eq->cap ? capacity : 0;
     eq->cap_count = 0;
+    eq->cap_delay = (int64_t)floor(eq->tau + 0.5);
 }
 
 void v92_p3_eq_retime(v92_p3_eq_t *eq, double tau, int n)
@@ -725,12 +733,33 @@ void v92_p3_eq_retime(v92_p3_eq_t *eq, double tau, int n)
     eq->retime_hold = n > 0;
 }
 
-void v92_p3_eq_integer_timing(v92_p3_eq_t *eq)
+void v92_p3_eq_use_capture_timing(v92_p3_eq_t *eq)
 {
     if (!eq)
         return;
-    eq->tau = floor(eq->tau + 0.5);
+    const int n = eq->cfg.ntaps;
+
+    eq->tau = (double)eq->cap_delay;
     eq->freq = 0.0;
+    /* The window the next symbol shifts into was sampled at the old timing. */
+    for (int j = 0; j < n - 1; j++) {
+        double t = (double)(capture_index(eq) - (n - 2) + j);
+
+        eq->z[j] = interpolate(eq, t);
+        eq->dz[j] = slope(eq, t);
+    }
+}
+
+int v92_p3_eq_captured_outputs(const v92_p3_eq_t *eq, double *out, int max)
+{
+    const int n = eq ? eq->cfg.ntaps : 0;
+    int w = 0;
+
+    if (!eq || !eq->cap || !out)
+        return 0;
+    for (; w < eq->cap_count && w < max; w++)
+        out[w] = eq->cap[(size_t)w*(size_t)(n + 1) + (size_t)n];
+    return w;
 }
 
 void v92_p3_eq_set_ring(v92_p3_eq_t *eq, double *buf, int capacity)
@@ -932,8 +961,36 @@ bool v92_p3_eq_use_ff(v92_p3_eq_t *eq)
         return false;
     memcpy(eq->taps, eq->taps_ff, (size_t)eq->cfg.ntaps*sizeof(double));
     memset(eq->fb, 0, sizeof(eq->fb));
+    eq->have_dropped = false;
     eq->ff_only = true;
     eq->refit_base = 0.0;         /* data-mode residuals are a new scale */
+    return true;
+}
+
+bool v92_p3_eq_solve_for_feedback(v92_p3_eq_t *eq, const double *feedback, int nfb)
+{
+    static double m[LS_MAX][LS_MAX + 1];
+    double w[LS_MAX];
+    const int n = eq ? eq->cfg.ntaps : 0;
+
+    if (!eq || !feedback || !eq->have_joint || eq->ff_only
+        || nfb < 0 || nfb > eq->cfg.nfb || eq->fb_scale == 0.0)
+        return false;
+    for (int j = 0; j < eq->cfg.nfb; j++)
+        w[n + j] = j < nfb ? feedback[j]/eq->fb_scale : 0.0;
+    /* The feed-forward rows, with the feedback's share moved to the right. */
+    for (int i = 0; i < n; i++) {
+        for (int j = i; j < n; j++)
+            m[i][j] = eq->joint_m[i][j];
+        m[i][n] = eq->joint_m[i][n + eq->cfg.nfb];
+        for (int j = 0; j < eq->cfg.nfb; j++)
+            m[i][n] -= eq->joint_m[i][n + j]*w[n + j];
+    }
+    if (!solve_normal(m, n, w))
+        return false;
+    memcpy(eq->taps, w, (size_t)n*sizeof(double));
+    memcpy(eq->fb, w + n, (size_t)eq->cfg.nfb*sizeof(double));
+    eq->refit_resid = joint_residual(eq, w);
     return true;
 }
 
@@ -941,6 +998,8 @@ bool v92_p3_eq_drop_feedback(v92_p3_eq_t *eq)
 {
     if (!eq || !eq->seeded)
         return false;
+    memcpy(eq->fb_dropped, eq->fb, sizeof(eq->fb));
+    eq->have_dropped = true;
     memset(eq->fb, 0, sizeof(eq->fb));
     eq->have_ff = false;
     eq->ff_only = true;
@@ -950,13 +1009,22 @@ bool v92_p3_eq_drop_feedback(v92_p3_eq_t *eq)
 
 /* V.92 9.8: a rate renegotiation's TRN2u is not precoded, so its refit
  * solves the decision feedback again (the solve that v92_p3_eq_use_ff() or
- * v92_p3_eq_drop_feedback() left off for data mode). */
+ * v92_p3_eq_drop_feedback() left off for data mode).  The decisions that solve
+ * runs on need an equaliser that already works.  Taps that were dropped are the
+ * analogue modem's precoder, which the data mode's feed-forward taps still
+ * assume, so they go back in: without them a Courier 3453's TRN2u solved to
+ * 450 DS0 from its levels, where its startup had 41, and no CPd could be
+ * built. */
 void v92_p3_eq_restore_feedback(v92_p3_eq_t *eq)
 {
     if (!eq)
         return;
     eq->fb_gain_max = 0.0;
-    memset(eq->fb, 0, sizeof(eq->fb));
+    if (eq->have_dropped)
+        memcpy(eq->fb, eq->fb_dropped, sizeof(eq->fb));
+    else
+        memset(eq->fb, 0, sizeof(eq->fb));
+    eq->have_dropped = false;
     eq->have_ff = false;
     eq->ff_only = false;
     eq->refit_base = 0.0;

@@ -2079,7 +2079,10 @@ static double         g_v92_data_levels[V92_P3_EQ_MAX_LEVELS];
  * symbols.  From the data slicer on, the equaliser keeps each symbol's input
  * window; once V92_B1U_TRAIN_CAPTURE symbols are in, B1u is found in them by
  * correlation, the feed-forward taps are solved against it, and the captured
- * symbols are re-equalised and fed to a restarted B1u receiver. */
+ * symbols are re-equalised and fed to the B1u receiver, which waits for them.
+ * An analogue modem that starts B1u from other memories (a Courier 3453 does)
+ * never sends that reference: then the receiver gets the symbols as the
+ * TRN2u taps and timing delivered them. */
 #define V92_B1U_TRAIN_SYMBOLS (48*V92_UPSTREAM_INTERVALS)
 #define V92_B1U_TRAIN_CAPTURE 1400
 static double         g_v92_b1u_ref[V92_B1U_TRAIN_SYMBOLS];
@@ -10741,6 +10744,25 @@ static void me_v92_data_slicer_locked(void)
         else
             ME_LOG("[ME] V.92 data slicer: feedback peak gain %.3f\n", gain_before);
     }
+    /* The CPd's p1 is the feedback as last pushed, which can be older than
+     * the TRN2u re-solve: feed-forward taps from that solve then left its
+     * feedback's ISI in B1u (2.4% of the symbol before, 78 DS0 rms, against
+     * 2 when they match).  The B1u reference solve hides that, but it cannot
+     * find a B1u whose scrambler did not start at zero (a Courier 3453's, and
+     * any after a 9.8 renegotiation).  Solve for the p1 that was sent. */
+    if (g_v92_cpd_sent_precoded) {
+        double p1[V92_CPD_MAX_TAPS];
+
+        for (int j = 0; j < g_v92_cpd_sent.lp1; j++)
+            p1[j] = g_v92_cpd_sent.precoder_fb[j]/16384.0;
+        if (v92_p3_eq_solve_for_feedback(&g_v92_p3_rx.eq[g_v92_p3_rx.eq_law],
+                                         p1, g_v92_cpd_sent.lp1))
+            ME_LOG("[ME] V.92 data slicer: feed-forward taps solved for the CPd's p1, "
+                   "residual %.4f LU\n",
+                   v92_p3_eq_refit_residual(&g_v92_p3_rx.eq[g_v92_p3_rx.eq_law]));
+    }
+    if (keep_fb)
+        ;   /* limited above */
     else if (g_v92_cpd_sent_precoded
         ? v92_p3_eq_drop_feedback(&g_v92_p3_rx.eq[g_v92_p3_rx.eq_law])
         : v92_p3_eq_use_ff(&g_v92_p3_rx.eq[g_v92_p3_rx.eq_law]))
@@ -10787,12 +10809,12 @@ static void me_v92_data_slicer_locked(void)
         g_v92_b1u_train_pending = ok;
         /* The B1u solve is T-spaced on whole samples; the interpolator at
          * the TRN2u-learned fractional offset left 0.12 LU against B1u that
-         * no taps could remove (0.036 on whole samples). */
-        if (ok) {
-            ME_LOG("[ME] V.92 B1u training: TRN2u timing %.3f samples, rounded to whole samples\n",
+         * no taps could remove (0.036 on whole samples).  The live timing
+         * follows only once the solve has found B1u: the TRN2u taps do not
+         * fit whole samples, and without the reference they are all there is. */
+        if (ok)
+            ME_LOG("[ME] V.92 B1u training: TRN2u timing %.3f samples, captured on whole samples\n",
                    g_v92_p3_rx.eq[g_v92_p3_rx.eq_law].tau);
-            v92_p3_eq_integer_timing(&g_v92_p3_rx.eq[g_v92_p3_rx.eq_law]);
-        }
         v92_p3_eq_set_capture(&g_v92_p3_rx.eq[g_v92_p3_rx.eq_law],
                               ok ? g_v92_b1u_capture : NULL, V92_B1U_TRAIN_CAPTURE);
     }
@@ -10821,6 +10843,18 @@ static void me_v92_rn_rx_done_locked(void);
 static void v92_live_p4u_frame(void *user_data, v92_p4u_kind_t kind, const v92_cp_diag_t *cp,
                                const v92_cpus_diag_t *cpus, const v92_suvu_diag_t *suvu);
 
+/* Search the captured symbols for B1u, and go on from them live. */
+static void me_v92_b1u_feed_capture_locked(double *values, int n, double scale)
+{
+    for (int i = 0; i < n; i++)
+        values[i] *= scale;
+    me_v92_b1u_feed_values_locked(values, n);
+    /* Those inputs, including still-pending trellis frames, are not
+     * in the aided-refit ring. Never train live windows against them. */
+    v92_upstream_b1_rx_refit_live(&g_v92_upstream_rx);
+    g_v92_aided_frames_seen = g_v92_upstream_rx.decoded_frames;
+}
+
 static void me_v92_b1u_train_locked(v92_p3_eq_t *eq, double scale)
 {
     static double replay[V92_B1U_TRAIN_CAPTURE];
@@ -10834,29 +10868,27 @@ static void me_v92_b1u_train_locked(v92_p3_eq_t *eq, double scale)
 
     g_v92_b1u_train_pending = false;
     if (resid < 0.0) {
+        n = v92_p3_eq_captured_outputs(eq, replay, V92_B1U_TRAIN_CAPTURE);
         v92_p3_eq_set_capture(eq, NULL, 0);
-        ME_LOG("[ME] V.92 B1u training: reference not found (best correlation %.3f at %d)\n",
+        ME_LOG("[ME] V.92 B1u training: reference not found (best correlation %.3f at %d); "
+               "searching on the TRN2u taps and timing\n",
                corr, at);
+        me_v92_b1u_feed_capture_locked(replay, n, scale);
         if (g_v90 && v90_get_tx_phase(g_v90) == V90_TX_DATA)
             enter_v90_data_locked();
         return;
     }
     n = v92_p3_eq_replay_capture(eq, 0, replay, V92_B1U_TRAIN_CAPTURE);
+    v92_p3_eq_use_capture_timing(eq);
     v92_p3_eq_set_capture(eq, NULL, 0);
-    for (int i = 0; i < n; i++)
-        replay[i] *= scale;
-    /* Restart the B1u search on the re-equalised capture: everything it was
-     * fed so far went through the TRN2u taps. */
+    /* Start the B1u search on the re-equalised capture: everything it was
+     * fed before the data slicer went through the TRN2u taps. */
     {
         v92_cpd_frame_t cpd = g_v92_upstream_rx.cpd;   /* init clears rx */
 
         if (v92_upstream_b1_rx_init_equalized(&g_v92_upstream_rx, &cpd,
                                               v92_upstream_live_byte, NULL))
-            me_v92_b1u_feed_values_locked(replay, n);
-        /* Those inputs, including still-pending trellis frames, are not
-         * in the aided-refit ring. Never train live windows against them. */
-        v92_upstream_b1_rx_refit_live(&g_v92_upstream_rx);
-        g_v92_aided_frames_seen = g_v92_upstream_rx.decoded_frames;
+            me_v92_b1u_feed_capture_locked(replay, n, scale);
     }
     {
         /* Where the solved response sits in the window: a channel that needs
@@ -11672,6 +11704,8 @@ static void cleanup_v34_v90_training_locked(void)
     g_v92_b1u_train_pending = false;
     g_v92_cpd_sent_precoded = false;
     g_v92_startup_b1u_attempted = false;
+    g_v92_rn_resid_n = 0;   /* measured on the connection before this one */
+    g_v92_rn_refits_seen = -1;
     g_v92_aided_refits = false;
     g_v92_aided_frames_seen = 0;
     g_v92_p4_refits_seen = 0;
@@ -12219,6 +12253,8 @@ static bool restart_v90_phase2_locked(const char *reason)
     g_v92_b1u_train_pending = false;
     g_v92_cpd_sent_precoded = false;
     g_v92_startup_b1u_attempted = false;
+    g_v92_rn_resid_n = 0;   /* measured on the connection before this one */
+    g_v92_rn_refits_seen = -1;
     g_v92_aided_refits = false;
     g_v92_aided_frames_seen = 0;
     g_v92_p4_refits_seen = 0;
@@ -17730,6 +17766,8 @@ static void v92_call_state_reset_locked(void)
     g_v92_b1u_train_pending = false;
     g_v92_cpd_sent_precoded = false;
     g_v92_startup_b1u_attempted = false;
+    g_v92_rn_resid_n = 0;   /* measured on the connection before this one */
+    g_v92_rn_refits_seen = -1;
     g_v92_plain_upstream = false;
     g_v92_aided_refits = false;
     g_v92_aided_frames_seen = 0;
@@ -25802,7 +25840,8 @@ static void me_rx_g711_impl(const uint8_t *codewords, int count)
 
                     for (int k = 0; k < n; k++)
                         dec[k] = values[k]/g_v92_trn2u_lu*scale;
-                    for (int k = 0; k < n; k++) {
+                    /* While B1u is being captured the search waits for it. */
+                    for (int k = 0; k < n && !g_v92_b1u_train_pending; k++) {
                         me_v92_b1u_feed_values_locked(&dec[k], 1);
                         if (g_v92_aided_refits && g_v92_upstream_rx.locked
                             && g_v92_upstream_rx.decoded_frames != g_v92_aided_frames_seen) {

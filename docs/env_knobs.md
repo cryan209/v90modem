@@ -486,7 +486,7 @@ or the makefile, `s` a script, `d` a current doc, `h` `docs/project_history.md`
 | `V91_TEST_RX_FAIL_COUNT` | modem_engine.c |  | sd | Test hook: how many V91_TEST_RX_FAIL_AFTER_MS failures (default 2) |
 | `V92_SHORT_TEST_INFO0_RECOVERY` | v34tx.c |  | td | Test hook: the digital modem treats its first INFO0a as needing the 9.4.1.2.1 |
 | `V92_SHORT_TEST_NO_REPLY` | v34tx.c |  | td | Test hook: the analogue modem never answers the digital modem's Tone B |
-| `V92_TEST_UPSTREAM_QUIRKS` | v92_analogue_phase4.c |  | d | Test hook: transmit like a peer departing from 6.4.2 (ESS). |
+| `V92_TEST_UPSTREAM_QUIRKS` | v92_analogue_phase4.c |  | td | Test hook: transmit like a peer departing from 6.4.2 (ESS). |
 
 ## Removed (173)
 
