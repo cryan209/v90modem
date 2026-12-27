@@ -3388,3 +3388,26 @@ row under dfa50dd1 also did. The same binary was then called as a separate V.92 
 slmodemd and ESS 2 of 2 on V.92, HSF and Intel fell back to V.34 as on dfa50dd1
 (docs/v92_pcm_upstream_findings.md, "Live V.92 calls on c94a9e33").
 v90isdn is not call-tested.
+
+## Deployed 8261cc13 (2026-12-27 23:15)
+
+V.92 CPd repeat timed from the measured round trip (docs/v92_pcm_upstream_findings.md,
+"CPd repeated before its acknowledgement could arrive"). md5 `a096a795…`; previous binary
+`/opt/v90ras/sip_v90_modem.pre-8261cc13`. Built in `/root/x2fb`, sources checked against
+the commit. v90ras and v90isdn restarted idle; all 14 processes run the new file. Fast tier
+952 of 952, slow tier 35 of 35.
+
+D-Modem callers, one at a time, 60 LCP echoes and 60 pings of 1400 bytes. All 120 of 120,
+0 bad frames, no `TX send late`, no service restart:
+
+| Caller | Number | Result |
+|---|---|---|
+| HSF, `AT+MS=V92` | 2950 | V.90 54666/31200 |
+| ESS, `AT+MS=V92` | 2950 | V.90 52000/31200 |
+| Intel, `AT+MS=V90` | 2950 | V.90 54666/31200 |
+| SM56, `AT+MS=V34` | 2950 | 31200 V.42bis |
+| SM56 | 2959 (x2 line) | 31200 V.42bis |
+
+v90ras offers V.90 only, so these calls show no regression but do not reach the fix. The
+V.92 calls that do were made to a separate server built from the same sources before the
+commit. v90isdn is not call-tested.
