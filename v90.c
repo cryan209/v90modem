@@ -1561,6 +1561,7 @@ static bool v92_cpd_search_path(v92_cpd_search_t *w, int n, int count,
 static int v92_cpd_optimize(const v90_state_t *s, double scale, double sigma,
                            int drn, int old_count, uint16_t *pts)
 {
+    /* ME_V92_CPD_OPTIMIZE=1: experimental minimum-alphabet search for forced upstream DRN only. */
     const char *enable = getenv("ME_V92_CPD_OPTIMIZE");
     if (!enable || strcmp(enable, "1") || !drn || sigma <= 0.0
         || s->v92_upstream_lu_rx <= 1.0)
