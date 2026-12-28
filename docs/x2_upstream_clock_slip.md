@@ -81,3 +81,39 @@ actual training rather than zero. Two clean and two +100-ppm-
 equivalent hard-slip controls still pass. Continuous +/-100 ppm
 applied during DATA still fails during retraining; that is not a
 qualified rate. All these measurements are software G.711 tests.
+
+### 100 ppm fractional clock mismatch: validate the received clock
+
+At 100 ppm the template still fitted B1 at 99.9–100%, but the
+out-of-sample check read the next 256 symbols at the nominal sample
+positions: measured lattice error 0.53–0.62. The independent
+symbol-clock estimate measures the drift before B1, yet previously
+wasn't applied until *after* that validation. Use it to interpolate
+each held-out symbol at its actual fractional position, relative to
+the center of the B1 template. Preserve the residual-carrier correction,
+the required sample lookahead and every validation threshold. At
+commit, initialize both timing and carrier phase at the beginning of
+B1 relative to the same center reference. Non-x2 validation is
+unchanged.
+
+The same +100 ppm case now scores 0.261 after retraining (84% of
+components within 0.5 of the grid); -100 ppm scores 0.401 in one
+capture rather than 0.53. The corrected receiver can acquire and
+retain the data stream. The final qualification uses actual 32-tap
+sinc-resampled wire data, not simulated discontinuities:
+
+- Four 256 KiB each-way calls with +/-100 ppm from call start, both
+  laws, all exact at 56,000/31,200; three calls no retrains, one
+  positive-ppm mu-law call recovered after one late retrain.
+- Four 256 KiB each-way calls with +/-100 ppm introduced during
+  DATA, all exact with one retrain per call.
+- All four +/-100 ppm hard-sample-slip controls at that rate remain
+  exact, as do the four +/-50 ppm controls and two clean controls.
+- Both roles/laws in x2, K56flex, V.90 and V.92, sixteen 64 KiB
+  duplex controls, retained their requested modes. The six regression
+  executables including the fresh B1 capture passed.
+
+This qualifies recovery at 100 ppm continuous mismatch, not a claim
+that an abrupt change of clock speed is seamless. The remaining
+late mu-law loss occurs after approximately 65 seconds of DATA even
+while the timing integrator tracks the correct offset.

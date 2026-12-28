@@ -17191,7 +17191,10 @@ search:
         && s->v90_t3_raw_count
                < best_first + 3*(s->v90_t3_b1_symbols
                                  + V34_V90_T3_VALIDATE_SYMBOLS/2 - 1)
-                            + V90_T3_FSE_N(s) - V90_T3_FSE_N(s)/2)
+                            + V90_T3_FSE_N(s) - V90_T3_FSE_N(s)/2
+                            /* Clock-warped x2 validation needs its sinc
+                               lookahead too. Do not bypass the gate. */
+                            + (s->x2_mode ? 4 : 0))
         return;
     /*endif*/
     s->v90_t3_srch_running = false;
@@ -17300,21 +17303,47 @@ search:
         v90_t3_b1_mark_mismatch(s, best_coeff, best_first, best_conjugate);
         val_dphi = v90_t3_b1_carrier_rate(s, best_coeff, best_first,
                                           best_conjugate);
+        /* B1's filter fit is centered on the known template. The held-out
+           symbols advance by the measured symbol-clock drift, as well as
+           rotating by the measured residual carrier. At 100 ppm, ignoring
+           the fractional sample position puts an otherwise valid 31.2k eye
+           off the lattice. Use the same qualified clock estimate that seeds
+           DATA, without changing any acceptance threshold. */
+        float val_clock = 0.0f;
+        if (s->x2_mode)
+        {
+            int64_t to = best_first - 3*16;
+            int64_t from = to - 14400;
+            int64_t oldest = s->v90_t3_raw_count - V34_V90_T3_RAW_SIZE + V90_T3_FSE_N(s);
+            if (from < oldest)
+                from = oldest;
+            if (from < 0)
+                from = 0;
+            bool measured = false;
+            val_clock = v90_t3_clock_freq(s, from, to, &measured);
+            if (!measured && s->v90_t3_freq_call_valid)
+                val_clock = s->v90_t3_freq_call;
+            V34_RX_LOG(s->logging, SPAN_LOG_WARNING,
+                         "Rx - x2 validation clock %+.6f carrier %+.6f\n",
+                         val_clock, val_dphi);
+        }
 
         for (int k = 0;  k < V34_V90_T3_VALIDATE_SYMBOLS;  k++)
         {
             int64_t at = after + 3*k;
+            float timing = val_clock*((float) k + 0.5f*(float) s->v90_t3_b1_symbols);
             complexf_t y = {0.0f, 0.0f};
             complexf_t yd;
             float t_re;
             float t_im;
 
-            if (at - pre + V90_T3_FSE_N(s) > s->v90_t3_raw_count)
+            if (at - pre + V90_T3_FSE_N(s) + v90_t3_frac_lookahead(timing)
+                    > s->v90_t3_raw_count)
                 break;
             /*endif*/
             for (int tap = 0;  tap < V90_T3_FSE_N(s);  tap++)
             {
-                complexf_t x = v90_t3_raw_get(s, at - pre + tap);
+                complexf_t x = v90_t3_raw_get_frac(s, at - pre + tap, timing);
                 complexf_t z;
 
                 if (best_conjugate)
@@ -17770,6 +17799,10 @@ commit:
                 }
                 /*endif*/
                 s->v90_t3_gardner.freq = s->v90_t3_freq_seed;
+                /* Match the center-of-B1 reference used by validation. */
+                if (s->x2_mode && !blind)
+                    s->v90_t3_gardner.acc =
+                        -0.5f*s->v90_t3_b1_symbols*s->v90_t3_freq_seed;
                 V34_RX_LOG(s->logging, SPAN_LOG_WARNING,
                          "Rx - V.90 upstream clock offset before B1: %+.6f "
                          "samples/symbol (%+.0f ppm, %s); timing loop starts there\n",
@@ -17901,7 +17934,11 @@ commit:
                 /* Anything approaching half a turn per symbol is a wrapped
                    measurement rather than a carrier offset; refuse it. */
                 if (ok)
+                {
                     s->v90_t3_carrier.freq = dphi;
+                    if (s->x2_mode)
+                        s->v90_t3_carrier.phase = -0.5f*s->v90_t3_b1_symbols*dphi;
+                }
                 /*endif*/
                 V34_RX_LOG(s->logging, SPAN_LOG_WARNING,
                          "Rx - V.90 upstream B1 residual carrier: %.4f "
