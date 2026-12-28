@@ -1376,5 +1376,24 @@ One call each; "after" is 320, 340, 350, 360, 375, 380, 400, 450, 500 and 600 ms
 the build before the early-reversal check. V.90 is out of reach from 320 ms because Sd cannot arrive
 inside the Courier's fixed limit; it retrains and picks V.34. Applying the wait to every V.90 call also
 put stray characters ahead of the text at 200 ms, one more reason to leave shorter lines alone. The
-engine pair is unchanged up to 420 ms, and still fails from 440 ms. The vendor modems have not been
-tried with this change.
+engine pair is unchanged up to 420 ms, and still fails from 440 ms. 290 ms is still V.34 2400 (one call).
+
+**Vendor modems on both changes (28 December 2026).** D-Modem vendor code, V.90-only calls, 34442806
+against 9877dba9, one call per delay and build, media clock:
+
+| Each way | SmartLink before | SmartLink after | HSF before | HSF after |
+|---|---|---|---|---|
+| 10-136 ms | V.90 11/11 | V.90 11/11 | V.90 10/10 | V.90 10/10 |
+| 150-178 ms | V.34 3/3 | V.34 3/3 | V.90 3/3 | V.90 3/3 |
+| 181-249 ms | V.90 4, V.34 18, failed 2 | V.34 20, failed 4 | V.90 5/5 | V.90 5/5 |
+| 250-309 ms | V.34 8, failed 11 | V.34 10, failed 9 | V.90 2, V.34 2 | V.90 2, V.34 2 |
+| 318-416 ms | failed 8/8 | failed 8/8 | V.34 1, failed 7 | V.90 3 (332-360 ms), V.34 1, failed 4 |
+
+HSF ran at `ME_V90_MAX_TX_DBM0_CODE=23`; at our default power it takes V.34 at any delay, as before.
+
+SmartLink's lost V.90 calls (192-206 ms) are the shorter wait before Sd: Sd reaches it while it still adapts
+its echo canceller, and it retrains 0.4 s into DIL. **Do not give the 250 ms back there.** Tried: cutting
+the unmeasured-line wait only to 9.3.2.4's 1500 ms. SmartLink got V.90 on 2 of 18 calls at 181-249 ms (the
+rest V.34 21600 or failed, now later, in Phase 4), but the emulated Courier fell from V.90 52000 to
+V.34 at 180 (31200), 270 (7200) and 280 ms (2400). With the wait cut to its 950 ms limit it connects at 52000 at
+180, 190, 210, 260, 270, 280 and 300 ms.
