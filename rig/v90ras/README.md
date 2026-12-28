@@ -3418,7 +3418,15 @@ The V.8 fix 51a1687a: two ends that are both digital (or both analogue) no longe
 V.90 (V.90 9.1.1). md5 `02c39052…`; previous binary
 `/opt/v90ras/sip_v90_modem.pre-34442806`. Built in `/root/x2fb`, sources checked against
 the commit. v90ras and v90isdn restarted idle; all 14 processes run the new file. Fast tier
-954 of 954; slow tier not run on this commit.
+954 of 954.
+
+The slow tier was run after the deployment and failed twice: 31 of 35, then 33 of 35, all
+emulated-Courier x2 rows. Five of the six failures were the tests' own: our 15 s V.8 limit
+ran on the host clock while the emulated I-modem, slower than real time under load, had
+exchanged 6 s of audio. Those rows now set `ME_MEDIA_CLOCK=1`, and the tier passes 35 of 35.
+The sixth (the Courier 403 retrain row, "native summary missing") is unexplained and has
+passed in every run since. The V.8 fix is not involved: x2 mode offers no V.90 role, and
+the four rows that failed first passed side by side with and without it.
 
 D-Modem callers, one at a time, 60 LCP echoes and 60 pings of 1400 bytes. All 120 of 120,
 0 bad frames, no `TX send late`, no service restart:
@@ -3431,6 +3439,6 @@ D-Modem callers, one at a time, 60 LCP echoes and 60 pings of 1400 bytes. All 12
 | SM56, `AT+MS=V34` | 2950 | 31200 V.42bis |
 | SM56 | 2959 (x2 line) | 31200 V.42bis |
 
-HSF's upstream was 31200 on the two previous deployments; this is one call and was not
-followed up. No digital-only caller was tried, so the V.8 fix itself is covered only by
+HSF's upstream was 31200 on the two previous deployments. Four more HSF calls the same day
+all gave 54666/31200, so the 28800 was a one-off. No digital-only caller was tried, so the V.8 fix itself is covered only by
 the offline tests. v90isdn is not call-tested.

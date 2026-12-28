@@ -1303,7 +1303,13 @@ slmodemd's 11 are correct: its SUVu carried no acknowledgement for 0.6 s, and sa
 from 2026-11-24 show 10-15. Our first repeat came 100 ms + 1423 symbols (178 ms) after
 the CPd.
 
-**Still open.** At 200 ms or more each way, Phase 2 times out waiting for the second
-Tone A reversal and measures no RTDEd, so the timer gets 0 and still repeats early (the
-engine pair connects regardless). The V.92 deadlines that log "+5 x 0 ms round trip" read
-the same unset estimate and were not changed.
+**Still open: round trips over about 370 ms.** `V34_TX_STAGE_FIRST_B_SILENCE` waits 400 ms
+for the second Tone A reversal. On the engine pair RTDEd is measured up to 160 ms each way
+(2959 samples); from 180 ms the reversal comes too late, RTDEd stays 0 and CPd still repeats
+early. The pair connects regardless; the Intel was not tried there. The 400 ms cap is left
+alone: on a 9.5 retrain SmartLink sends no second reversal and drops the link about 1.25 s
+in if our Tone B is late. Live calls measured 178 ms.
+
+The V.92 deadlines that log "+5 x 0 ms round trip" read the same unset estimate. They were
+left alone too: they start at 1 s and 5 s, and adding 5 x 178 ms would only make the Intel's
+fallback to V.90 about 0.9 s slower.
