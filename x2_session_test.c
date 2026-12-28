@@ -80,6 +80,43 @@ static void info_recovery_test(void)
     rx_frame(&s,0x4d,7,11);
     assert(s.marker_valid && s.stage==X2_UPSTREAM_WAIT);
 }
+/* Regression: a delayed caller may repeat INFO0c after we started
+ * Tone A. A phase step before 40 ms cannot be its actual B reply. */
+static void early_b_reversal_test(void)
+{
+    x2_session_t s; uint8_t tx[654]; int16_t rx[80];
+    x2_session_init(&s);
+    rx_frame(&s, 0x21ff, 17, 7);
+    x2_session_tx(&s, tx, 654);
+    assert(s.stage==X2_TONE_A);
+    while(!s.a_reversals) {
+        for(unsigned j=0;j<80;++j)
+            rx[j]=(int16_t)(3000*cos(2*PI*1200*(double)((s.rx_samples+j)%20)/8000));
+        x2_session_rx(&s,rx,80);x2_session_tx(&s,tx,80);
+        assert(s.stage==X2_TONE_A);
+    }
+    /* This phase step arrives only ~10 ms after the first A, possibly
+       the beginning of a repeated INFO0c, not the 40 ms B turnaround. */
+    for(unsigned n=0;n<2;++n) {
+        for(unsigned j=0;j<80;++j)
+            rx[j]=(int16_t)(-3000*cos(2*PI*1200*(double)((s.rx_samples+j)%20)/8000));
+        x2_session_rx(&s,rx,80);x2_session_tx(&s,tx,80);
+    }
+    assert(s.stage==X2_TONE_A && !s.b_reversed);
+    /* Reestablish the original B sign before the actual delayed reply. */
+    for(unsigned n=0;n<4;++n) {
+        for(unsigned j=0;j<80;++j)
+            rx[j]=(int16_t)(3000*cos(2*PI*1200*(double)((s.rx_samples+j)%20)/8000));
+        x2_session_rx(&s,rx,80);x2_session_tx(&s,tx,80);
+    }
+    assert(!s.b_reversed);
+    for(unsigned n=0;n<2;++n) {
+        for(unsigned j=0;j<80;++j)
+            rx[j]=(int16_t)(-3000*cos(2*PI*1200*(double)((s.rx_samples+j)%20)/8000));
+        x2_session_rx(&s,rx,80);x2_session_tx(&s,tx,80);
+    }
+    assert(s.b_reversed);
+}
 static void phase2_test(void)
 {
     {
@@ -510,6 +547,6 @@ static void reneg_bound_test(void)
 }
 int main(int argc,char **argv)
 {
-    codec_test();info_recovery_test();phase2_test();training_test();s_bar_test();record_test();source_activation_test();reneg_from_index6_test();reneg_record_length_test();reneg_bound_test();upstream_e_test(argc>1?argv[1]:NULL);if(argc>1)capture_test(argv[1]);
+    codec_test();info_recovery_test();early_b_reversal_test();phase2_test();training_test();s_bar_test();record_test();source_activation_test();reneg_from_index6_test();reneg_record_length_test();reneg_bound_test();upstream_e_test(argc>1?argv[1]:NULL);if(argc>1)capture_test(argv[1]);
     puts("x2 session: INFO codecs, marker semantics, received gates, 105 I-modem frames, recorded MP/E, payload activation, renegotiation from index 6, its record length at every MD and its Tone A/deadline bounds passed");return 0;
 }

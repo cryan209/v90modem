@@ -291,7 +291,10 @@ static void info_bit(x2_session_t *s,x2_info_hypothesis_t *h,unsigned bit)
         /* Clause 12.2 from the client side: the peer must be the server. */
         if(x2_info_role_select(s->info_body,body)!=X2_ROLE_CLIENT)return;
     } else s->peer_not_client=(body&0x1800)!=0;
-    unsigned repeated=s->peer_info_valid && s->stage==X2_TONE_A && !s->a_reversals;
+    /* A caller can miss the initial INFO0a when its V.8 handoff is late.
+       A CRC-valid repeated INFO0c before the valid Tone B reversal
+       requests INFO0a again, even if we began the Tone A exchange. */
+    unsigned repeated=s->peer_info_valid && s->stage==X2_TONE_A && !s->b_reversed;
     s->peer_capabilities=(uint16_t)body;s->peer_info_valid=1;++s->accepted_frames;
     /* Ie030002 95cb..95d4: ffd9 |= 4, the -6 dBm constellation, when both
      * INFO0 bodies carry capability bit 10. A Courier at its defaults sends
@@ -443,23 +446,36 @@ static void phase2_b_sample(x2_session_t *s,int16_t sample,uint64_t tx_time)
         return;
     }
     if(s->a_reversals==1 && s->b_present && !s->b_reversed) {
+        /* A valid B reversal is at least a 40 ms turn-around from A.
+           INFO0c phase changes can look like reversals before that.
+           Timestamp the crossing at the coherent window centre, and
+           leave a 5 ms allowance for detector/reference quantization. */
+        if(dot>=0) s->b_crossing_valid=0;
         if(!s->b_crossing_valid && dot<0) {
             s->b_crossing_sample=s->rx_samples-20;
             s->b_crossing_valid=1;
         }
         if(reference>0 && dot < -0.8*reference && energy>100000) {
             uint64_t age=s->rx_samples-s->b_crossing_sample;
+            if(tx_time < s->first_a_tx_sample + age + 280) return;
             s->second_a_tx_sample=tx_time+(age<320?320-age:0);
             s->b_reversed=1;
         }
         return;
     }
     if(energy<100000 || 2*tone_power<0.90*40*energy) {
-        s->b_stable=0;return;
+        s->b_stable=0;
+        if(s->answering && !s->a_reversals) s->b_present=0;
+        return;
     }
-    if(reference>0 && dot<0.90*sqrt(power*reference))s->b_stable=0;
+    if(reference>0 && dot<0.90*sqrt(power*reference)){
+        s->b_stable=0;
+        if(s->answering && !s->a_reversals) s->b_present=0;
+    }
     s->b_reference_re=re;s->b_reference_im=im;
-    if(++s->b_stable>=160)s->b_present=1;
+    /* Answer only a continuous Tone B, not a long mark in repeated
+       INFO0c. A missed INFO0a is recovered by the repeated frame. */
+    if(++s->b_stable>=(s->answering && !s->a_reversals ? 400u : 160u))s->b_present=1;
 }
 /* Client: V.34 11.2.1.2.5 -- after its second Tone A reversal the server
  * sends A for 10 ms and then its 160 ms probe (x2_session.c X2_PROBE; the
