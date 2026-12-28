@@ -117,3 +117,47 @@ This qualifies recovery at 100 ppm continuous mismatch, not a claim
 that an abrupt change of clock speed is seamless. The remaining
 late mu-law loss occurs after approximately 65 seconds of DATA even
 while the timing integrator tracks the correct offset.
+
+### Longer x2 fractional-delay kernel
+
+Four 1 MiB uploads and downloads with the prior receiver, continuous
++/-100 ppm from call start (both laws), already held 56,000/31,200
+for about 314 seconds each with no retrains. The smaller 256 KiB
+positive-ppm mu-law transfer reproducibly triggered one late retrain;
+the longer transfer did not. Changing decision-directed NLMS gain
+or threshold alone did not consistently resolve this, so those
+experimental changes were rejected.
+
+The eight-tap Blackman fractional-delay interpolator has ~0.978
+amplitude at half-sample phase at 0.25 of its sample rate, versus
+0.99945 with twelve taps. Dense 31.2k x2 QAM benefits from the flatter
+fractional-delay response. Only x2's interpolation changes; the
+kernel cache includes the width, and acquisition, timing-search and
+emit lookahead all reserve the longer kernel. No acceptance gate or
+retrain criterion changes.
+
+Qualified through the actual G.711 sample pipeline against the same
+independent library peer:
+
+- Four 1 MiB transfers each way, +/-100 ppm both laws, 313.0–313.6 s,
+  exact throughout and zero retrains (8 MiB total).
+- Four 256 KiB transfers each way followed by 180 seconds idle,
+  +/-100 ppm both laws, 267.7–267.9 s, zero retrains (2 MiB).
+  The previously failing positive-ppm mu-law case also passed a
+  separate shorter repeat. The corresponding prior receiver had one
+  late retrain in this case.
+- Four mid-call +/-100 ppm onset and four repeated +/-100 ppm
+  hard-slip cases, all 256 KiB duplex exact. The former recovered
+  after one retrain, the latter with none.
+- Six 20 ms recurring 18 dB upstream burst controls at 24, 28.8 and
+  31.2 kbit/s (both laws) all exact, zero retrains.
+- Combining continuous +100 ppm with recurring 24 dB upstream
+  bursts still exhausts retrains at 31.2k on both the prior and
+  candidate receiver. No lock or throughput claim for that case.
+- Fresh B1, Gardner, x2 client/session/symmetric and V.90 renegotiation
+  regression executables passed.
+
+A direct replay of the original failing capture still shows a
+late high lattice error even with twelve taps. The closed-loop
+results therefore establish an improvement on the test matrix,
+not complete immunity to every waveform history.

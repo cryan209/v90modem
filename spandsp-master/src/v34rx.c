@@ -13610,17 +13610,24 @@ static complexf_t v90_t3_raw_get(const v34_rx_state_t *s, int64_t index)
    gain wander of +2% then -4% while rotation stayed at 0, the input level
    held to 0.15 dB, and the eye closed at 4.1 s -- every time, whatever the
    adaptation step (a faster LMS only delayed it).  An 8-tap
-   Blackman-windowed sinc (index-3 .. index+4) is flat to well under 1% to
-   0.25 of the rate.  A fraction of 0 still returns the sample itself. */
+   Blackman-windowed sinc (index-3 .. index+4) is much flatter than
+   linear interpolation. For dense x2 QAM use twelve taps
+   (index-5 .. index+6): at half-sample phase and 0.25 of the rate,
+   the eight-tap amplitude is 0.978 and the twelve-tap amplitude is
+   0.99945. This reduces gain ripple as a fractional clock offset walks
+   across sample phases. A fraction of 0 still returns the sample itself. */
 static complexf_t v90_t3_raw_get_frac(const v34_rx_state_t *s,
                                       int64_t index,
                                       float frac)
 {
-    enum { H = 4 };
-    /* The coefficients depend on the fraction alone; every tap of a symbol
-       shares one, so remember the last set (a pure function of frac). */
+    enum { HMAX = 6 };
+    const int H = s->x2_mode ? HMAX : 4;
+    /* Every tap of a symbol shares the kernel. Cache by both fractional
+       position and its width so switching between x2 and other modulations
+       cannot reuse a kernel with the wrong number of taps. */
     static float cached_frac = -1.0f;
-    static float h[2*H];
+    static int cached_half = 0;
+    static float h[2*HMAX];
     complexf_t z = {0.0f, 0.0f};
     int whole = (int) floorf(frac);
 
@@ -13637,7 +13644,7 @@ static complexf_t v90_t3_raw_get_frac(const v34_rx_state_t *s,
     if (frac >= 1.0f - 1e-4f)
         return v90_t3_raw_get(s, index + 1);
     /*endif*/
-    if (frac != cached_frac)
+    if (frac != cached_frac || H != cached_half)
     {
         float sum = 0.0f;
 
@@ -13655,6 +13662,7 @@ static complexf_t v90_t3_raw_get_frac(const v34_rx_state_t *s,
             h[k] /= sum;
         /*endfor*/
         cached_frac = frac;
+        cached_half = H;
     }
     /*endif*/
     for (int k = -H + 1;  k <= H;  k++)
@@ -14221,14 +14229,14 @@ static float v90_t3_offset_rotation(const v34_rx_state_t *s, float offset)
    the lattice across every one of those steps (docs/v90_rasfinder_phase4.md,
    2026-10-16).  Wait for the sample instead.  Linear interpolation needs
    one, whatever the fraction (it is held under 1.5 by the loop's clamp). */
-static int v90_t3_frac_lookahead(float frac)
+static int v90_t3_frac_lookahead(const v34_rx_state_t *s, float frac)
 {
-    /* Keep the existing conservative four-sample guard for fractions in
-       [-1,1]. A positive carry moves the sinc window as well as its centre:
-       e.g. frac=1.25 reads through index+5, not index+4. Never score or emit
-       against an unreceived sample (which the ring reader returns as zero). */
+    /* Keep the conservative half-kernel lookahead for fractions in [-1,1]
+       (six samples in x2, four otherwise). A positive carry moves the sinc
+       window as well as its centre. Never score or emit against an
+       unreceived sample (which the ring reader returns as zero). */
     return (fabsf(frac) > 1e-4f)
-         ? 4 + (frac > 1.0f ? (int) floorf(frac) : 0) : 0;
+         ? (s->x2_mode ? 6 : 4) + (frac > 1.0f ? (int) floorf(frac) : 0) : 0;
 }
 /*- End of function --------------------------------------------------------*/
 
@@ -14264,7 +14272,7 @@ static float v90_t3_score_offset(v34_rx_state_t *s, float offset)
         /* A late candidate's newest symbols reach past what has been
            received; scoring them against zeros would count against the very
            offset that is right (see v90_t3_frac_lookahead()). */
-        if (at - pre + V90_T3_FSE_N(s) + v90_t3_frac_lookahead(sub)
+        if (at - pre + V90_T3_FSE_N(s) + v90_t3_frac_lookahead(s, sub)
                 > s->v90_t3_raw_count)
         {
             continue;
@@ -14555,7 +14563,7 @@ static void v90_t3_emit_ready(v34_rx_state_t *s)
     while (s->v90_t3_acquired
            && budget-- > 0
            && s->v90_t3_next_symbol - pre + V90_T3_FSE_N(s)
-                + v90_t3_frac_lookahead(s->v90_t3_timing_enabled
+                + v90_t3_frac_lookahead(s, s->v90_t3_timing_enabled
                                             ? s->v90_t3_gardner.acc : 0.0f)
                 <= s->v90_t3_raw_count)
     {
@@ -17194,7 +17202,7 @@ search:
                             + V90_T3_FSE_N(s) - V90_T3_FSE_N(s)/2
                             /* Clock-warped x2 validation needs its sinc
                                lookahead too. Do not bypass the gate. */
-                            + (s->x2_mode ? 4 : 0))
+                            + (s->x2_mode ? 6 : 0))
         return;
     /*endif*/
     s->v90_t3_srch_running = false;
@@ -17337,7 +17345,7 @@ search:
             float t_re;
             float t_im;
 
-            if (at - pre + V90_T3_FSE_N(s) + v90_t3_frac_lookahead(timing)
+            if (at - pre + V90_T3_FSE_N(s) + v90_t3_frac_lookahead(s, timing)
                     > s->v90_t3_raw_count)
                 break;
             /*endif*/
