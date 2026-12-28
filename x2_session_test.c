@@ -312,9 +312,9 @@ static void session_output(x2_session_t *s,uint8_t *out,unsigned count,unsigned 
 static void source_activation_test(void)
 {
     const unsigned blocks[]={1,17,160};
-    /* Native CBB8/B54C framing: D284/7FFF/0000, CRC FB0C, 11 pad
+    /* Native CBB8/B54C framing: D2BC/7FFF/0000, CRC 1D84 (ceiling 15, current index 1), 11 pad
      * zeros. The downstream record is three words, not upstream MP's four. */
-    static const uint8_t record[]={0xff,0xff,0x11,0x4a,0xfb,0xff,3,0,0x80,0x61,0x1f,0};
+    static const uint8_t record[]={0xff,0xff,0xf1,0x4a,0xfb,0xff,3,0,0x80,0xb0,0x03,0};
     for(unsigned b=0;b<3;++b) {
         x2_session_t s;x2_mp_t mp={{0x344,0x3fe,0,0x500},0};uint8_t octets[160],records[72];
         static uint8_t training[10122];

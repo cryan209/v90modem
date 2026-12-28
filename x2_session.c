@@ -142,7 +142,11 @@ void x2_session_receive_mp(x2_session_t *s,const x2_mp_t *mp)
 }
 static void build_record(x2_session_t *s)
 {
-    uint16_t words[3]={(uint16_t)(0xd000|(s->selected_index<<2)|(s->upstream_rate_n<<6)),
+    /* The server's N1 field is its downstream ceiling, not the current
+     * negotiated index (the caller's MP carries that). */
+    unsigned ceiling=15;
+    while(ceiling>1 && !(s->downstream_rate_mask&(1u<<(ceiling-1))))--ceiling;
+    uint16_t words[3]={(uint16_t)(0xd000|(ceiling<<2)|(s->upstream_rate_n<<6)),
                        s->downstream_rate_mask,0};
     if(s->reneg) {
         /* Ie030002 in-data fall forward (captured I-modem pair, 50.25 s):
@@ -150,8 +154,6 @@ static void build_record(x2_session_t *s)
          * Courier selects under, the current upstream N, and bit 15
          * (ACK) only once its new MP has arrived. Bit 13 (Courier B06E
          * nonlinear encoding) stays clear: our upstream is linear. */
-        unsigned ceiling=15;
-        while(ceiling>1 && !(s->downstream_rate_mask&(1u<<(ceiling-1))))--ceiling;
         words[0]=(uint16_t)((s->reneg_ack?0xd000:0x5000)|(ceiling<<2)|(s->upstream_rate_n<<6));
     }
     /* Draft 0.33 section 20: W2 advertises THIS endpoint's rate
