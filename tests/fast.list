@@ -1586,3 +1586,6 @@ sh -c 'VPCM_ME_VERBOSE=1 ME_V34_SPAN_FLOW_LOG=1 ./v90_engine_replay reference-da
 # retrain without the PCM upstream, not run until the peer hangs up (HSF, A-law).
 ./engine_pair_test --expect V90 --both-env ME_MODE=v92 --call-env ME_V90_ROLE=analogue --both-at AT+PIG=0 --answer-env ME_V92_DROP_SUVU=1 --seconds 70 --answer-expect "CONNECT 56000" --answer-log "no SUVu or CPu received" --answer-log "V92 CPd deadline -> retrain"
 ./engine_pair_test --alaw --expect V90 --both-env ME_MODE=v92 --call-env ME_V90_ROLE=analogue --both-at AT+PIG=0 --answer-env ME_V92_DROP_SUVU=1 --seconds 70 --answer-expect "CONNECT 56000" --answer-log "no SUVu or CPu received" --answer-log "V92 CPd deadline -> retrain"
+# V.90 9.2.1.2.6 / 9.3.2.4: no retrain where the round trip is too long to measure as RTDEd
+./engine_pair_test --expect V90 --delay-frames 16 --both-at AT+PIG=0 --both-env ME_MODE=v90 --call-env ME_V90_ROLE=analogue --answer-nolog 'peer retrain detected; following' --payload-random-bytes 2048 --seconds 60
+./engine_pair_test --alaw --expect V90 --delay-frames 20 --both-at AT+PIG=0 --both-env ME_MODE=v90 --call-env ME_V90_ROLE=analogue --answer-nolog 'peer retrain detected; following' --payload-random-bytes 2048 --seconds 60

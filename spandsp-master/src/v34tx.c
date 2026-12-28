@@ -406,15 +406,43 @@ enum
    both ends: V.92 9.6.1.1.3 needs RTDEd, V.90 does not, and at 180-300 ms each
    way the SmartLink and HSF V.90 modems connected less often with the longer
    wait (docs/v92_pcm_upstream_findings.md). */
-static bool v90_second_reversal_still_due(const v34_state_t *s)
+static bool v90_second_reversal_still_due(v34_state_t *s)
 {
-    return !s->tx.v90_phase2_retrain
-           &&  s->tx.v92_info0_capable
+    if (s->tx.v90_phase2_retrain
+        ||  s->rx.stage != V34_RX_STAGE_TONE_A
+        ||  !s->rx.signal_present
+        ||  s->rx.persistence2 < V90_STEADY_TONE_A_BAUDS)
+    {
+        return false;
+    }
+    /*endif*/
+    s->tx.v90_long_line = true;
+    return s->tx.v92_info0_capable
            &&  (s->rx.info0_raw_26_27 & 0x01) != 0      /* INFO0a bit 26 */
-           &&  s->tx.tone_duration < V90_SECOND_REVERSAL_LIMIT_BAUDS
-           &&  s->rx.stage == V34_RX_STAGE_TONE_A
-           &&  s->rx.signal_present
-           &&  s->rx.persistence2 >= V90_STEADY_TONE_A_BAUDS;
+           &&  s->tx.tone_duration < V90_SECOND_REVERSAL_LIMIT_BAUDS;
+}
+/*- End of function --------------------------------------------------------*/
+
+/* The round trip in 9.2.1.2.6's "700 ms plus a round-trip delay" for INFO1a, in
+   600 baud units.  round_trip_delay_estimate is 0 on V.90, so the wait was a
+   bare 700 ms: from 300 ms each way it expired with INFO1a on its way, INFO1d
+   went out again over the peer's Phase 3 and the call retrained or failed.  On a
+   long line take RTDEd, or 1000 ms where the 400 ms cap left it unmeasured. */
+static int v90_info1a_rtd_bauds(const v34_state_t *s)
+{
+    int rtd;
+
+    rtd = (s->rx.round_trip_delay_estimate > 0)  ?  s->rx.round_trip_delay_estimate  :  0;
+    if (s->tx.v90_long_line)
+    {
+        int line = (s->tx.v90_rtded > 0)  ?  s->tx.v90_rtded  :  SAMPLE_RATE;
+
+        if (line > rtd)
+            rtd = line;
+        /*endif*/
+    }
+    /*endif*/
+    return (rtd*600 + SAMPLE_RATE/2)/SAMPLE_RATE;
 }
 /*- End of function --------------------------------------------------------*/
 
@@ -7048,9 +7076,7 @@ static complex_sig_t get_v90_wait_info1a_baud(v34_state_t *s)
        of 700 ms + RTD is measured in 600ths of a second, not in symbol-rate
        bauds (the previous use of the 3200-ish symbol rate stretched the
        "700 ms" deadline to ~3.7 s of wall clock). */
-    rtd_bauds = (s->rx.round_trip_delay_estimate > 0)
-                ? (s->rx.round_trip_delay_estimate*600 + 4000)/8000
-                : 0;
+    rtd_bauds = v90_info1a_rtd_bauds(s);
     timeout_bauds = (600*700 + 500)/1000 + rtd_bauds;
     if (timeout_bauds < 1)
         timeout_bauds = 1;
@@ -8414,6 +8440,19 @@ static void s_not_s_baud_init(v34_state_t *s)
     int carrier_idx;
 
     V34_TX_LOG(&s->logging, SPAN_LOG_FLOW, "Tx - s_not_s_baud_init()\n");
+    if (s->tx.stage == V34_TX_STAGE_V90_WAIT_INFO1A
+        &&  s->tx.v90_long_line
+        &&  s->tx.v90_rtded <= 0)
+    {
+        /* INFO1a is 70 bits and two fill bits at 600 bit/s (Table 10). */
+        s->tx.v90_info1a_rtd = (s->tx.tone_duration > 72)
+                               ? (s->tx.tone_duration - 72)*SAMPLE_RATE/600
+                               : 0;
+        V34_TX_LOG(&s->logging, SPAN_LOG_FLOW,
+                 "Tx - V.90: INFO1a came %d bauds after INFO1d; round trip at most %d samples\n",
+                 s->tx.tone_duration, s->tx.v90_info1a_rtd);
+    }
+    /*endif*/
     if (!s->duplex)
     {
         /* V.34 10.2.2/Table 22 and 12.3.1: INFOh governs the source
@@ -12905,6 +12944,12 @@ SPAN_DECLARE(int) v34_get_round_trip_delay_samples(v34_state_t *s)
 
 /* V.90 9.2.1.1.4: RTDEd, the digital modem's own round-trip estimate from the
    full Phase 2, in 8 kHz samples; 0 when it was not measured. */
+SPAN_DECLARE(int) v34_get_v90_long_line_rtd_samples(v34_state_t *s)
+{
+    return (s  &&  s->tx.v90_long_line  &&  s->tx.v90_rtded <= 0)  ?  s->tx.v90_info1a_rtd  :  0;
+}
+/*- End of function --------------------------------------------------------*/
+
 SPAN_DECLARE(int) v34_get_v90_rtded_samples(v34_state_t *s)
 {
     return (s  &&  s->tx.v90_rtded > 0)  ?  s->tx.v90_rtded  :  0;

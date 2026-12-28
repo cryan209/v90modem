@@ -1270,6 +1270,12 @@ typedef struct
     /*! V.90 digital modem: this Phase 2 was entered by a 9.5 retrain, so the
         wait for the second Tone A reversal keeps its 400 ms cap. */
     bool v90_phase2_retrain;
+    /*! V.90 digital modem: Tone A was still steady 400 ms after our first Tone B
+        reversal, so the round trip is longer than that.  Kept for the call. */
+    bool v90_long_line;
+    /*! On such a line without RTDEd: end of INFO1d to INFO1a received, less INFO1a
+        itself.  The round trip plus the peer's processing, in samples. */
+    int v90_info1a_rtd;
     bool v92_info1d_mode;
     /*! \brief V.92 INFO1d Table 17 bit 70: PCM upstream supported by this
         digital endpoint.  Off by default -- the upstream data path is still

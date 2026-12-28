@@ -1323,10 +1323,36 @@ Vendor modems through D-Modem's netsim (CT 128), 180-300 ms each way, both direc
 | V.90 HSF, wait applied | 32 of 33 | 28 of 33 |
 
 The last two rows are why the wait needs V.92 at both ends; why those two do worse is not known.
-V.90-only calls, v90ras's included, behave as before. On the engine pair V.90 then still needs 1-4
-retrains at 320-400 ms, and fails at 500 ms each way; V.92 connects at 500 and fails at 700.
+V.90-only calls keep the 400 ms cap; what it left broken on them is the next heading. On the engine
+pair V.92 connects at 600 ms each way and fails at 700.
 The runs are not repeatable call for call: single calls fail in both builds at any delay.
 
 The V.92 deadlines that log "+5 x 0 ms round trip" read the same unset estimate. They were
 left alone too: they start at 1 s and 5 s, and adding 5 x 178 ms would only make the Intel's
 fallback to V.90 about 0.9 s slower.
+
+**V.90 over the same round trips (fixed 28 December 2026).** V.90-only calls still leave RTDEd at 0
+above about 370 ms, and two later waits read that as "no delay":
+
+- 9.2.1.2.6 gives INFO1a 700 ms *plus a round trip*. It got 700 ms, so from 300 ms each way INFO1d
+  went out again while INFO1a was arriving. Tone A still steady at the 400 ms cap now marks a
+  long line, and the wait then allows 1000 ms for the round trip.
+- 9.3.2.4 retrains the analogue modem 1500 ms after it starts Ja, and our default 250 ms wait before
+  Sd was not cut to fit. The end of INFO1d to the end of INFO1a, less INFO1a's 72 bits, bounds
+  the round trip (36 ms over the true value on the engine pair). It only shortens the
+  wait; the hold for slmodemd still needs a measured RTDEd.
+
+Engine pair, V.90, both laws, each way: 320-420 ms took 1-4 retrains (25-45 s to CONNECT, one
+call of eight lost) and now connects without one (21.5-24.2 s). 180-300 ms connects 0.24 s sooner,
+because the wait is now cut there too (the Courier's 950 ms arrival limit,
+`docs/v90_hardware_interop.md`). Calls up to 160 ms are identical. 440 ms and above still fails: our
+analogue role's 1260-bit Ja is 580 ms old when it parses, and with 880 ms of round trip and Sd's 48 ms that is
+past 1500 ms with no wait at all.
+
+Emulated 403 Courier (`tools/probe_x2_host_courier.py --modulation v90 --path-delay-ms N`), one call
+each: 200 and 260 ms each way connect at 52000/31200 on both builds with exact data and no
+retrain. The old build's Sd arrived about 1150 ms after Ja began at 200 ms, so the 950 ms limit did
+not bite on this path. At 300, 340 and 400 ms both builds end in V.34 at 2400: after the 400 ms cap
+our receiver takes the rest of Phase 2 a step early, and the Courier's INFO1a then asks for V.34 at
+2400 baud, projected rate 1. That is the cap itself, still open for V.90-only calls. The vendor modems have not
+been tried with this change.

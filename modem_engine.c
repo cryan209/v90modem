@@ -12980,6 +12980,7 @@ static void v90_hold_sd_for_round_trip_locked(void)
     int age_ms;
     int rtd_ms;
     int want_ms;
+    bool cut_only = false;
 
     g_v90_ja_frame_age_bits = -1;
     if (!g_v90 || !g_v34 || g_v92_active || age_bits < 0)
@@ -12987,6 +12988,11 @@ static void v90_hold_sd_for_round_trip_locked(void)
     rtd = v34_get_v90_rtded_samples(g_v34);
     if (rtd <= 0)
         rtd = v34_get_round_trip_delay_samples(g_v34);
+    /* Over about 370 ms RTDEd is not measured.  The bound from INFO1a is good
+     * enough to cut the default wait: 250 ms of it put Sd past 9.3.2.4's
+     * 1500 ms from 320 ms each way.  It is not used to hold Sd back. */
+    if (rtd <= 0 && (rtd = v34_get_v90_long_line_rtd_samples(g_v34)) > 0)
+        cut_only = true;
     if (rtd <= 0)
         return;
     baud = v90_upstream_baud_hz(v90_selected_upstream_baud_locked());
@@ -13005,7 +13011,7 @@ static void v90_hold_sd_for_round_trip_locked(void)
         }
     }
     /* ME_V90_SD_RTD_HOLD=0 disables the round-trip hold (not the cut above). */
-    if (parse_env_int("ME_V90_SD_RTD_HOLD", 1) == 0)
+    if (cut_only || parse_env_int("ME_V90_SD_RTD_HOLD", 1) == 0)
         return;
     /* ME_V90_SD_RTD_MARGIN_MS: the hold's margin past two round trips. */
     want_ms = v90_sd_round_trip_hold_ms(
