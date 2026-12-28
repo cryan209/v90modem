@@ -3440,5 +3440,21 @@ D-Modem callers, one at a time, 60 LCP echoes and 60 pings of 1400 bytes. All 12
 | SM56 | 2959 (x2 line) | 31200 V.42bis |
 
 HSF's upstream was 31200 on the two previous deployments. Four more HSF calls the same day
-all gave 54666/31200, so the 28800 was a one-off. No digital-only caller was tried, so the V.8 fix itself is covered only by
-the offline tests. v90isdn is not call-tested.
+all gave 54666/31200, so the 28800 was a one-off. The V.8 fix and v90isdn were call-tested
+later the same day, below.
+
+**Digital-only callers** (14:50, our own engine dialling in the digital role, `ME_MODE=v90`,
+u-law SIP, PPP with 20 pings of 1400 bytes from a separate network namespace):
+
+| Caller | Answerer | V.8 agrees | Result |
+|---|---|---|---|
+| 34442806 | v90ras (34442806) | V.34, no V.90 | V.34 31200, 20 of 20 |
+| 8261cc13 | v90ras (34442806) | V.34, no V.90 | V.34 31200, 20 of 20 |
+| 8261cc13 | 8261cc13, separate server | V.90 | never reached data |
+
+One call each. The second row shows the answerer's half of the fix is enough. The caller here
+is our engine, not a Courier I-modem.
+
+**v90isdn** (14:53, CLEARMODE, `AT+MS=CLEAR,0`, PPP in HDLC framing): 2691 and 2692 both
+connected at 64000, 20 of 20 pings of 1400 bytes each. The caller was our engine on the same
+host through Asterisk; the 2811 and Diva paths were not called.
