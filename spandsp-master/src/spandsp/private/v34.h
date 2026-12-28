@@ -1267,6 +1267,9 @@ typedef struct
     span_sample_timer_t v90_b_rev_time;
     /*! V.90 9.2.1.1.4 RTDEd in samples, used only for the 9.2.1.2.4 deadline. */
     int v90_rtded;
+    /*! V.90 digital modem: this Phase 2 was entered by a 9.5 retrain, so the
+        wait for the second Tone A reversal keeps its 400 ms cap. */
+    bool v90_phase2_retrain;
     bool v92_info1d_mode;
     /*! \brief V.92 INFO1d Table 17 bit 70: PCM upstream supported by this
         digital endpoint.  Off by default -- the upstream data path is still

@@ -6430,6 +6430,15 @@ static void put_info_bit(v34_rx_state_t *s, int bit, int time_offset)
                 break;
             }
             /*endif*/
+            if (s->v90_mode  &&  !s->calling_party  &&  s->phase2_reversal_count == 1
+                &&  getenv("ME_V90_TEST_MISS_REVERSAL_2"))
+            {
+                /* Test hook: the second Tone A reversal goes undetected, so
+                   v34tx.c's 400 ms cap has to recover Phase 2. */
+                s->persistence2 = 0;
+                break;
+            }
+            /*endif*/
             if (s->phase2_reversal_count < 3)
                 s->phase2_reversal_count++;
             /*endif*/

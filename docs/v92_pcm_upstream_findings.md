@@ -1303,12 +1303,29 @@ slmodemd's 11 are correct: its SUVu carried no acknowledgement for 0.6 s, and sa
 from 2026-11-24 show 10-15. Our first repeat came 100 ms + 1423 symbols (178 ms) after
 the CPd.
 
-**Still open: round trips over about 370 ms.** `V34_TX_STAGE_FIRST_B_SILENCE` waits 400 ms
-for the second Tone A reversal. On the engine pair RTDEd is measured up to 160 ms each way
-(2959 samples); from 180 ms the reversal comes too late, RTDEd stays 0 and CPd still repeats
-early. The pair connects regardless; the Intel was not tried there. The 400 ms cap is left
-alone: on a 9.5 retrain SmartLink sends no second reversal and drops the link about 1.25 s
-in if our Tone B is late. Live calls measured 178 ms.
+**Round trips over about 370 ms (fixed 28 December 2026).** `V34_TX_STAGE_FIRST_B_SILENCE`
+waited 400 ms for the second Tone A reversal, where V.90 9.2.1.2.3 allows 2000 ms. From 180 ms
+each way the cap expired first: the L1/L2 receiver was armed on Tone A, the rest of Phase 2 ran a
+step early, RTDEd stayed 0 and CPd repeated early. Now, when both INFO0 carry the V.92
+capability bit, a first Phase 2 keeps waiting while Tone A is still steady (the peer holds it until
+it hears our reversal). Tone A gone means a missed reversal, and the 400 ms recovery runs as before
+(`ME_V90_TEST_MISS_REVERSAL_2` tests it). A 9.5 retrain keeps the cap: SmartLink sends no second
+reversal there and drops the link about 1.25 s in if our Tone B is late.
+
+Vendor modems through D-Modem's netsim (CT 128), 180-300 ms each way, both directions exact:
+
+| Calls | Before | After |
+|---|---|---|
+| V.92, six vendors, wait applied to every call | 43 of 57 | 52 of 57 |
+| of which Intel | 8 of 17 | 14 of 17 |
+| V.92, five vendors, the version committed | 24 of 25 | 23 of 25 |
+| V.90 SmartLink, wait applied | 24 of 27 (4 at V.90) | 16 of 22 (none) |
+| V.90 HSF, wait applied | 32 of 33 | 28 of 33 |
+
+The last two rows are why the wait needs V.92 at both ends; why those two do worse is not known.
+V.90-only calls, v90ras's included, behave as before. On the engine pair V.90 then still needs 1-4
+retrains at 320-400 ms, and fails at 500 ms each way; V.92 connects at 500 and fails at 700.
+The runs are not repeatable call for call: single calls fail in both builds at any delay.
 
 The V.92 deadlines that log "+5 x 0 ms round trip" read the same unset estimate. They were
 left alone too: they start at 1 s and 5 s, and adding 5 x 178 ms would only make the Intel's

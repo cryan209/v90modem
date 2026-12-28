@@ -388,6 +388,36 @@ static void v90_phase2_consume_l2(v34_state_t *s)
 }
 /*- End of function --------------------------------------------------------*/
 
+enum
+{
+    V90_SECOND_REVERSAL_CAP_BAUDS = 240,        /* 400 ms */
+    V90_SECOND_REVERSAL_LIMIT_BAUDS = 1170,     /* 2000 ms, less the 50 ms already gone */
+    V90_STEADY_TONE_A_BAUDS = 20
+};
+
+/* V.90 9.2.1.2.3 allows 2000 ms from the first Tone A reversal for the second.
+   The 400 ms cap on that wait is ours, and with 180 ms or more of delay each way
+   it expired first: the probe receiver was armed on Tone A, the rest of Phase 2
+   ran a step early and RTDEd was never measured.  The analogue modem holds
+   Tone A until it has heard our reversal (9.2.2.1.4), so Tone A still steady at
+   the cap means the reversal is on its way.  Tone A gone means that we missed it
+   and L1/L2 is here, which is what the cap recovers.  A 9.5 retrain keeps the
+   cap: SmartLink sends no second reversal there.  So does a call without V.92 at
+   both ends: V.92 9.6.1.1.3 needs RTDEd, V.90 does not, and at 180-300 ms each
+   way the SmartLink and HSF V.90 modems connected less often with the longer
+   wait (docs/v92_pcm_upstream_findings.md). */
+static bool v90_second_reversal_still_due(const v34_state_t *s)
+{
+    return !s->tx.v90_phase2_retrain
+           &&  s->tx.v92_info0_capable
+           &&  (s->rx.info0_raw_26_27 & 0x01) != 0      /* INFO0a bit 26 */
+           &&  s->tx.tone_duration < V90_SECOND_REVERSAL_LIMIT_BAUDS
+           &&  s->rx.stage == V34_RX_STAGE_TONE_A
+           &&  s->rx.signal_present
+           &&  s->rx.persistence2 >= V90_STEADY_TONE_A_BAUDS;
+}
+/*- End of function --------------------------------------------------------*/
+
 static void v90_phase2_reset_transactions(v34_state_t *s)
 {
     s->rx.phase2_reversal_count = 0;
@@ -5030,7 +5060,8 @@ static complex_sig_t get_initial_fdx_b_not_b_baud(v34_state_t *s)
                   ||
                   s->rx.received_event == V34_EVENT_L2_SEEN
                   ||
-                  ++s->tx.tone_duration >= 240))
+                  (++s->tx.tone_duration >= V90_SECOND_REVERSAL_CAP_BAUDS
+                   &&  !v90_second_reversal_still_due(s))))
         {
             /* V.90 §9.2.2.1.5: the analogue modem's second Tone A reversal is
                10 ms of tone and then L1 begins immediately.  The Phase 2
@@ -5045,7 +5076,7 @@ static complex_sig_t get_initial_fdx_b_not_b_baud(v34_state_t *s)
                drops the link (observed live 2026-07-22, SmartLink Link Error
                0.96 s into L1).  §9.2.1.1.4/.5 want us receiving L1/L2 and
                answering with Tone B; v90_wait_rx_l2_init() is exactly that.
-               The 400 ms cap (240 bauds) matters most on the §9.5 retrain
+               The 400 ms cap matters most on the §9.5 retrain
                path, where no INFO0a traffic conditions the receiver for
                L1/L2, the peer sends no second reversal at all, and its
                post-L1 Tone B wait (DET_AB) aborts ~1.25 s in — a fresh
@@ -7178,6 +7209,7 @@ static complex_sig_t get_v90_wait_info1a_baud(v34_state_t *s)
             s->tx.tone_duration = 0;
             s->tx.v90_info1a_fast_retries = 0;
             s->tx.stage = V34_TX_STAGE_V90_RETRAIN_SILENCE;
+            s->tx.v90_phase2_retrain = true;
             s->rx.v90_info1d_sent = false;
             s->rx.received_event = V34_EVENT_NONE;
             s->rx.persistence1 = 0;
@@ -7311,6 +7343,7 @@ wait_timeout_check:
             s->tx.tone_duration = 0;
             s->tx.v90_info1a_fast_retries = 0;
             s->tx.stage = V34_TX_STAGE_V90_RETRAIN_SILENCE;
+            s->tx.v90_phase2_retrain = true;
             s->rx.v90_info1d_sent = false;
             s->rx.received_event = V34_EVENT_NONE;
             s->rx.persistence1 = 0;
@@ -13123,6 +13156,7 @@ SPAN_DECLARE(void) v34_v90_start_analogue_retrain(v34_state_t *s)
     s->tx.current_getbaud = get_v90_wait_info1a_baud;
     s->tx.tone_duration = 0;
     s->tx.stage = V34_TX_STAGE_V90_RETRAIN_SILENCE;
+    s->tx.v90_phase2_retrain = true;
     s->rx.received_event = V34_EVENT_NONE;
     s->rx.persistence1 = 0;
     s->rx.persistence2 = 0;
@@ -13427,6 +13461,7 @@ SPAN_DECLARE(void) v34_start_retrain(v34_state_t *s)
     /* 11.5 omits the INFO0 exchange, so FIRST_A must not wait for one. */
     s->tx.retrain_omit_info0 = true;
     s->tx.stage = V34_TX_STAGE_V90_RETRAIN_SILENCE;
+    s->tx.v90_phase2_retrain = true;
     s->rx.received_event = V34_EVENT_NONE;
     s->rx.persistence1 = 0;
     s->rx.persistence2 = 0;
@@ -13487,6 +13522,7 @@ SPAN_DECLARE(void) v34_v90_start_retrain_response(v34_state_t *s)
     s->tx.current_getbaud = get_v90_wait_info1a_baud;
     s->tx.tone_duration = 0;
     s->tx.stage = V34_TX_STAGE_V90_RETRAIN_SILENCE;
+    s->tx.v90_phase2_retrain = true;
     s->rx.received_event = V34_EVENT_NONE;
     s->rx.persistence1 = 0;
     s->rx.persistence2 = 0;
@@ -13502,6 +13538,7 @@ SPAN_DECLARE(void) v34_v90_retrain_after_reversal(v34_state_t *s)
              "Tx - V.90: retrain after a Tone A reversal the application saw; "
              "receiver armed for the second reversal\n");
     v90_phase2_reset_transactions(s);
+    s->tx.v90_phase2_retrain = true;
     /* The first reversal transaction is complete: received and answered. */
     s->rx.phase2_reversal_count = 1;
     s->tx.v90_phase2_reversals_consumed = 1;
@@ -14082,6 +14119,7 @@ SPAN_DECLARE(int) v34_restart(v34_state_t *s, int baud_rate, int bit_rate, bool 
     /* v34_start_retrain() sets this again if this restart is a retrain.  It
        must not survive into an ordinary startup, where INFO0 does arrive. */
     s->tx.retrain_omit_info0 = false;
+    s->tx.v90_phase2_retrain = false;
 
     /* A fresh 12.2/12.3 exchange must not inherit the previous 12.5 mode:
        otherwise its PP would go directly to B1, bypassing TRN and MPh. */
