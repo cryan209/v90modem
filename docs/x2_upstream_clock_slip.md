@@ -39,8 +39,10 @@ although LAPM retransmitted frames affected by the discontinuities.
 The four additional rate-matched V.90 calls (31.2 kbit/s upstream,
 both laws and both +/-100 ppm equivalent directions) also delivered
 65,536 bytes each way. Clean V.34 and V.90 controls passed. The
-Gardner, x2 B1/client/session/symmetric and V.90 renegotiation test
-executables passed.
+Gardner, x2 client/session/symmetric and V.90 renegotiation test
+executables passed. The x2 B1 test was rerun against the fresh 24k
+upstream capture (17/160 sample blocks, 100% fit, silence rejected);
+the separate historical Courier recording was unavailable.
 
 ## Fractional clock drift is a separate control
 
