@@ -14388,6 +14388,29 @@ static bool v90_t3_slip_resync(v34_rx_state_t *s)
         /*endif*/
     }
     /*endfor*/
+    /* A discontinuity at the 8 kHz PCM interface is not generally a
+       whole T/3 sample. At 3200 baud it is exactly 1.2 T/3 samples:
+       the nearest coarse candidate (7/6) leaves ~0.033 sample of timing
+       and carrier error, enough to miss the narrow eye at 31.2 kbit/s.
+       Score the exact physical offsets too, without widening the search
+       or changing the lattice acceptance criterion. */
+    if (s->v90_t3_timing_enabled)
+    {
+        float pcm_step = v90_t3_rate_hz(s)/8000.0f;
+        if (pcm_step <= V34_V90_T3_SLIP_SPAN/6.0f)
+        {
+            for (int sign = -1; sign <= 1; sign += 2)
+            {
+                float offset = sign*pcm_step;
+                float q = v90_t3_score_offset(s, offset);
+                if (q < best)
+                {
+                    best = q;
+                    best_offset = offset;
+                }
+            }
+        }
+    }
     V34_RX_LOG(s->logging, SPAN_LOG_FLOW,
              "Rx - V.90 upstream slip search: base %.3f [%s]\n", base, detail);
     /* ME_V90_SLIP_ROT_SWEEP: at the best offset, is there ANY static rotation

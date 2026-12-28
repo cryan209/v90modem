@@ -1,0 +1,55 @@
+# x2 upstream: one-sample G.711 discontinuities
+
+At a 3200-baud upstream, the T/3 receive stream is 9600 samples/s.
+One missing or duplicated sample in the external 8000 Hz PCM stream
+therefore moves the receive instant by exactly 1.2 T/3 samples. The old
+slip search considered offsets spaced at 1/6 sample (nearest candidate
+7/6 = 1.1667). It also applied the carrier rotation associated with
+that candidate, so a small timing error caused a phase error as well.
+At 31.2 kbit/s the narrow lattice did not reliably reopen.
+
+The candidate now explicitly scores both +/- (internal rate / 8000)
+offsets as well as the original grid. The existing bounded span,
+lattice-distance threshold and relative improvement threshold remain
+unchanged. No symbol-decoder, retrain-budget or LAPM acceptance gate
+has been relaxed.
+
+## Interoperability evidence (2026-12-28)
+
+Peer: libv90modem v0.10.5 (with local x2 negotiation/PCM fixes),
+calling the engine over a length-prefixed 8 kHz G.711 path, 20 ms blocks.
+V.42 LAPM / V.42bis enabled. Payloads are distinct SHAKE-256 bytes in
+both directions, verified as entire streams (not just substrings).
+Ten-second post-transfer hold; impairments started ten seconds after
+both endpoints entered data. The injected deletion/insertion acts at
+the input of the answerer, not at the downstream PCM receiver.
+
+| x2 56,000/31,200 | Baseline | Exact-offset candidate |
+|---|---|---|
+| +50 ppm equivalent, single deletion every 2.5 s | failed, 39,696 / 65,536 upstream bytes | 9 slips, 65,536 bytes each way, 0 retrains |
+| -50 ppm equivalent, single insertion every 2.5 s | failed, 39,569 / 65,536 upstream bytes | 9 slips, 65,536 bytes each way, 0 retrains |
+| +100 ppm equivalent, mu-law | not run | 70 slips, 262,144 bytes each way, 0 retrains |
+| -100 ppm equivalent, mu-law | not run | 71 slips, 262,144 bytes each way, 0 retrains |
+| +100 ppm equivalent, A-law | not run | 70 slips, 262,144 bytes each way, 0 retrains |
+| -100 ppm equivalent, A-law | not run | 71 slips, 262,144 bytes each way, 0 retrains |
+
+All 282 inserted/deleted samples in the four extended runs produced
+qualified upstream timing corrections. Every payload byte arrived,
+although LAPM retransmitted frames affected by the discontinuities.
+The four additional rate-matched V.90 calls (31.2 kbit/s upstream,
+both laws and both +/-100 ppm equivalent directions) also delivered
+65,536 bytes each way. Clean V.34 and V.90 controls passed. The
+Gardner, x2 B1/client/session/symmetric and V.90 renegotiation test
+executables passed.
+
+## Fractional clock drift is a separate control
+
+A 32-tap Blackman-windowed sinc resampler was used to advance/retard
+the input sample clock by 50 ppm continuously, then re-compand it
+to G.711. At 24 and 26.4 kbit/s both directions of drift passed;
+at 31.2 kbit/s the original receiver lost timing before the frequency
+integrator could acquire the offset. A wider fine search alone also
+failed at that rate. The exact-PCM-slip change addresses abrupt
+insertions/deletions only; continuous fractional drift at 31.2 kbit/s
+remains unqualified. No physical ATA/hardware assertions are made
+from these software tests.
