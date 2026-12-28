@@ -18,6 +18,10 @@ EMU = Path(os.environ.get('X2_HOST_EMU_ROOT', ROOT.parent / 'courier-emu'))
 sys.path.insert(0, str(EMU))
 
 
+# Longest wait for the emulated Courier to finish after its call has ended.
+COURIER_TAIL_S = 600
+
+
 def async_octets(packed):
     """Decode 8N1 source bits (dump packing is MSB first)."""
     bits = [(v >> shift) & 1 for v in packed for shift in range(7, -1, -1)]
@@ -497,7 +501,17 @@ def main():
                 assert command[1:3] == ['-m', 'courier_emu']
                 command = [command[0], str(ROOT / 'tools/x2_courier_capture.py'),
                            'cli', *command[3:]]
-        return launch(command, *a, **kw)
+        process = launch(command, *a, **kw)
+        if '--serial-output' in command:
+            # The emulator's harness terminates the Courier 60 s after the
+            # line clears. When a call drops early the guest still has most
+            # of its instructions to run, so that lost the summary, and with
+            # it the reason for the drop. The guest is bounded by
+            # --instructions; leave the overall limit to run_tests.py.
+            wait = process.wait
+            process.wait = lambda timeout=None: wait(
+                None if timeout is None else max(timeout, COURIER_TAIL_S))
+        return process
 
     probe.subprocess.Popen = native_payload
     options = argparse.Namespace(output=output, engine=args.engine,
@@ -534,6 +548,8 @@ def main():
         print(f'INVALID TEST: {exc}', file=sys.stderr)
         return 2
     result['validation_status'] = 'complete_capture'
+    if result['analog_exit'] != 0:
+        print(f"Courier emulator exited {result['analog_exit']}", file=sys.stderr)
     result['serial_capture'] = {'path': str(output / 'courier-dte.bin'),
                                 'bytes': len(serial),
                                 'report_truncated': native.get('serial_truncated', False)}
@@ -591,7 +607,21 @@ def main():
                          'source': 'engine PTY' if args.pty_source else 'waveform receiver bits'}
     (output / 'call.json').write_text(json.dumps(result, indent=2) + '\n')
     print(json.dumps(result['payload'], indent=2))
-    return 0 if all(checks.values()) else 1
+    failed = [name for name, passed in checks.items() if not passed]
+    if failed:
+        # run_tests.py keeps this output but not the capture directory.
+        line = result.get('line', {})
+        print(f"FAILED: {', '.join(failed)}\n"
+              f"line: {line.get('error')}, {line.get('peer_call_state')}, "
+              f"{result['engine']['frames']} engine frames, engine error "
+              f"{result['engine']['error']}\nCourier DTE: {serial_data[-400:]!r}",
+              file=sys.stderr)
+        # No engine log at all if the Courier never dialled.
+        log = output / 'engine.log'
+        trace = [entry for entry in (log.read_text(errors='replace') if log.exists()
+                                     else '').splitlines() if 'TRACE' in entry]
+        print('\n'.join(trace[-30:]), file=sys.stderr)
+    return 1 if failed else 0
 
 
 if __name__ == '__main__':

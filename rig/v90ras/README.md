@@ -3428,6 +3428,12 @@ The sixth (the Courier 403 retrain row, "native summary missing") is unexplained
 passed in every run since. The V.8 fix is not involved: x2 mode offers no V.90 role, and
 the four rows that failed first passed side by side with and without it.
 
+That message was the harness hiding the cause: it stopped the emulated Courier 60 s after the
+call ended, before it wrote its summary, so any early drop read as a missing file. A forced early
+hangup (`S7=15`) reproduces the message on the old probe; the probe now waits, and prints the
+failed checks, the Courier's DTE text and the last 30 engine trace lines. Why that one call dropped
+early is still unknown: ten copies at once (load average above 20) all passed with the same frame count.
+
 D-Modem callers, one at a time, 60 LCP echoes and 60 pings of 1400 bytes. All 120 of 120,
 0 bad frames, no `TX send late`, no service restart:
 
