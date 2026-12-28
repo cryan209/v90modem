@@ -82,6 +82,7 @@ typedef struct {
     unsigned blind_run[K56FLEX_BLIND_RATES];        /* consecutive symbols near that table */
     uint8_t blind_ring[K56FLEX_BLIND_RATES][48];    /* the last 48 symbols sliced to it */
     k56flex_pcm_rx_t blind_rx[K56FLEX_BLIND_RATES]; /* each rate's receiver, initialised once */
+    int data_inverted; /* priming verifies the peer's signed data convention */
 } k56flex_client_t;
 
 k56flex_client_t *k56flex_client_new(const k56flex_client_cfg_t *cfg);

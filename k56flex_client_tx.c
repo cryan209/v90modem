@@ -387,7 +387,9 @@ uint16_t k56flex_jd_rx_sample(k56flex_jd_rx_t *j, int16_t v)
     j->y = (j->y << 1) | y;
     j->d = (j->d << 1) | x;
     j->run = (x == ((j->d >> 16) & 1)) ? j->run + 1 : 0;
-    if (j->run < 32*16)
+    /* SM56-style servers can send J for only 128 samples (four words).
+       Two matching repetitions after the first word still identify J. */
+    if (j->run < 2*16)
         return 0;
     for (unsigned i = 0; i < 16; i++)
         w |= (uint16_t) (((j->d >> (15 - i)) & 1) << i);

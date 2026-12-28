@@ -128,7 +128,7 @@ void k56flex_client_tx_mp_bits(const k56flex_client_tx_cfg_t *cfg, int ack, uint
  * signal whose bits, descrambled with 1 + x^-5 + x^-23, repeat one of V.34
  * Table 18's J words (our server's K56T_GATE_A appends its training_word to
  * the P3 stream).  Fed every received sample (linear); returns 0x8990 or
- * 0x89B0 once that word has repeated for 32 words, otherwise 0.  Polarity,
+ * 0x89B0 once two complete word repetitions match, otherwise 0.  Polarity,
  * pair alignment and word phase are all resolved blind; P3's descrambled
  * ones and the four-level P1 never qualify. */
 typedef struct {

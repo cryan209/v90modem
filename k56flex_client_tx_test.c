@@ -235,7 +235,7 @@ static void jd_detector(void)
         k56flex_jd_rx_init(&j);
         if (c & 4)
             k56flex_jd_rx_sample(&j, 0);            /* shift the pair alignment */
-        for (int b = 0; b < 8000; b++) {
+        for (int b = 0; b < 4064; b++) {
             unsigned x = b < 4000 ? 1 : (word >> (b & 15)) & 1;
             unsigned y = x ^ ((h >> 4) & 1) ^ ((h >> 22) & 1);
             int16_t v = (int16_t) (sign*(y ? 1000 : -1000));
@@ -248,7 +248,7 @@ static void jd_detector(void)
                 }
             }
         }
-        CHECK(got == word  &&  at > 8000  &&  at < 8000 + 2*16*40,
+        CHECK(got == word  &&  at > 8000  &&  at < 8000 + 2*16*4,
               "Jd %04x (case %d) detected as %04x at sample %ld", word, c, got, at);
     }
 }

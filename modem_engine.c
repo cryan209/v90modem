@@ -11885,7 +11885,7 @@ static bool restart_v34_phase2_ex_locked(const char *reason, bool responding)
          * request hangup, and can mask the §11.5.1.2 silence/Tone B TX. */
         me_k56c_reset_locked();
         v34_set_info0_max_baud_difference(g_v34, 0);
-        v34_set_info1c_frequency_offset(g_v34, true, 1);
+        v34_set_info1c_frequency_offset(g_v34, true, g_law == ME_LAW_ALAW ? 9 : 1);
     }
     /* §11.5 always puts silence and then this role's tone on the wire, NOT
        the INFO0 exchange v34_restart() re-enters at.  This must not be scoped
@@ -15418,7 +15418,7 @@ static void start_v34_training(void)
            INFO1c frequency offset 1 (Table 15 bits 40:49), which is what
            starts K56flex on the 7910 (docs/k56flex_implementation.md). */
         v34_set_info0_max_baud_difference(g_v34, 0);
-        v34_set_info1c_frequency_offset(g_v34, true, 1);
+        v34_set_info1c_frequency_offset(g_v34, true, g_law == ME_LAW_ALAW ? 9 : 1);
     }
     if (!g_v34) {
         ME_LOG("[ME] v34_init failed, falling back to V.22bis\n");

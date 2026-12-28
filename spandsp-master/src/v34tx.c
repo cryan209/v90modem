@@ -8086,11 +8086,12 @@ static void info1_baud_init(v34_state_t *s)
         /* K56flex Draft 0.23 4.1 common Phase 2 uses the V.34 Table 16
            INFO1a layout, but legacy HSF 1201efa0 interprets bits 40:49 as
            mode/power/law flags (received INFO1a+0x30), not frequency offset.
-           This explicit mu-law K56 profile must declare K56 enabled, normal
-           power, mu-law: only bit 0 set. A measured -1 instead declares
-           A-law and the peer selects V.34 before the PCM prefix arrives. */
+           Declare K56 enabled at normal power: bit 0 set. The A-law
+           client requests offset 9, so INFO1a must acknowledge A-law with
+           bit 2 as well. Never use the measured frequency-offset value
+           in this proprietary field. */
         if (s->rx.k56_phase2)
-            s->tx.info1a.freq_offset = 1;
+            s->tx.info1a.freq_offset = s->rx.info1c.freq_offset == 9 ? 5 : 1;
         s->tx.txbits = info1a_sequence_tx(&s->tx, &s->tx.info1a);
     }
     /*endif*/

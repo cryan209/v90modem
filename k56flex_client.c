@@ -259,7 +259,7 @@ static void frame_block(k56flex_client_t *c, const uint8_t *o)
     k56flex_train_samples(sh, exp, 8);           /* advance the mirror */
     nb = k56flex_pcm_rx_frame(&c->rx, o, bits);
     if (nb < 0) { c->failed = 1; return; }
-    if (c->fe) { int16_t dl[8]; level_block(c, o, 8, dl); k56flex_rxfe_block(c->fe, c->qfirst, dl, 8, 0); }
+    if (c->fe) { int16_t dl[8]; level_block(c, o, 8, dl); if (c->data_inverted) for (unsigned i=0; i<8; ++i) dl[i] = -dl[i]; k56flex_rxfe_block(c->fe, c->qfirst, dl, 8, 0); }
     if (ph == K56T_PRIME) {
         int i;
         ++c->prime_frames;
@@ -463,6 +463,7 @@ static void frame_symbols(k56flex_client_t *c, const float *y)
     if (!ensure_rx(c)) { c->failed = 1; return; }
     nl = k56flex_pcm_levels(&c->rx.m, lv, 256);
     slice(c, y, 8, lv, nl, o);
+    if (c->data_inverted) for (unsigned i=0; i<8; ++i) o[i] ^= 0x80;
     frame_block(c, o);
 }
 
@@ -496,7 +497,7 @@ static int pair_is_training(const k56flex_client_t *c, const float *y)
    derived signs carry no bits, so the server's DC (which we cannot follow
    here) is not needed either.  A wrong rate or frame phase fails within a
    few bits. */
-static int blind_try(k56flex_client_t *c, unsigned r)
+static int blind_try(k56flex_client_t *c, unsigned r, int invert)
 {
     k56flex_pcm_rx_t *rx = &c->blind_rx[r];
     uint8_t bits[K56FLEX_MAX_FRAME_BITS];
@@ -509,7 +510,10 @@ static int blind_try(k56flex_client_t *c, unsigned r)
     rx->m.phase = 0;
     rx->m.frame = 0;
     for (f = 0; f < 6; ++f) {
-        int n = k56flex_pcm_rx_frame(rx, c->blind_ring[r] + 8*f, bits);
+        uint8_t oct[8];
+        for (unsigned k = 0; k < 8; ++k)
+            oct[k] = c->blind_ring[r][8*f+k] ^ (invert ? 0x80 : 0);
+        int n = k56flex_pcm_rx_frame(rx, oct, bits);
         if (n < 0) return 0;
         for (i = 0; i < (unsigned) n; ++i, ++seen) if (seen >= 23 && !bits[i]) return 0;
     }
@@ -548,6 +552,7 @@ static void blind_start(k56flex_client_t *c)
 static void blind_symbol(k56flex_client_t *c, float y)
 {
     unsigned r, i, hits = 0, chosen = 0;
+    int polarity = 0;
     if (c->blind == 1) blind_start(c);
     for (r = 0; r < K56FLEX_BLIND_RATES; ++r) {
         /* Nearest level by bisection: this runs for every symbol and rate,
@@ -567,8 +572,16 @@ static void blind_symbol(k56flex_client_t *c, float y)
         memmove(c->blind_ring[r], c->blind_ring[r] + 1, sizeof(c->blind_ring[r]) - 1);
         c->blind_ring[r][sizeof(c->blind_ring[r]) - 1] = (uint8_t) k56flex_g711_from_level(c->cfg.law, best);
         c->blind_run[r] = (c->blind_nl[r] && bd <= 16.0f + fabsf((float) best)/12.0f) ? c->blind_run[r] + 1 : 0;
-        if (c->blind_run[r] >= sizeof(c->blind_ring[r]) && blind_try(c, r) && !hits++)
-            chosen = r;
+        if (c->blind_run[r] >= sizeof(c->blind_ring[r])) {
+            /* The SM56-style mu-law mapping uses positive sign bits.
+               Both conventions must pass the same six-frame B1 gate. */
+            for (int inv = 0; inv <= 1; inv++) {
+                if (blind_try(c, r, inv)) {
+                    if (!hits++) { chosen = r; polarity = inv; }
+                    break;
+                }
+            }
+        }
     }
     if (!hits) return;
     /* The lowest rate that decodes; the count is kept for the log. */
@@ -576,6 +589,7 @@ static void blind_symbol(k56flex_client_t *c, float y)
     c->rate_bps = 32000 + 2000*(int) chosen;
     c->rx = c->blind_rx[chosen];
     c->rx_ready = 1;
+    c->data_inverted = polarity;
     c->rate_selected = 1;
     c->prime_frames = 6;
     c->blind = 3;

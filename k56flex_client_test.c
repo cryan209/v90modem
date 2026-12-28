@@ -140,6 +140,35 @@ static void blind_7910(const char *path)
     k56flex_client_free(c);
 }
 
+/* Locally generated libv90modem 0.10.5 Phase 3+ capture. The opposite
+ * PCM polarity must pass the same six-frame blind B1 gate; the old
+ * implementation found the record but delivered no data. */
+static void blind_inverted(const char *path)
+{
+    FILE *f = fopen(path, "rb");
+    CHECK(f != NULL, "open %s", path);
+    if (!f) return;
+    k56flex_client_cfg_t cc = {0};
+    cc.law = K56FLEX_LAW_MU;
+    cc.report_word = 0x89b0;
+    cc.gate_b_pairs = 2;
+    cc.codec_identity = 1;
+    k56flex_client_t *c = k56flex_client_new(&cc);
+    int b;
+    while ((b = fgetc(f)) != EOF && !c->failed) {
+        int16_t x = (int16_t)k56flex_level_from_g711(cc.law,(uint8_t)b);
+        k56flex_client_rx_linear(c,&x,1);
+    }
+    fclose(f);
+    CHECK(c->param_ok && c->final_param_seen && c->rate_bps==52000,
+          "inverted priming rate %d, record %d final %d",c->rate_bps,c->param_ok,c->final_param_seen);
+    CHECK(c->data_inverted && c->data_frames>=128 && !c->failed,
+          "inverted priming polarity %d, frames %u, failed %d",c->data_inverted,c->data_frames,c->failed);
+    printf("inverted libv90modem priming: rate %d, frames %u, bits %u\n",
+           c->rate_bps,c->data_frames,c->data_bits_out);
+    k56flex_client_free(c);
+}
+
 int main(void)
 {
     for (int law = 0; law < 2; law++)
@@ -148,6 +177,7 @@ int main(void)
             prefix((k56flex_law_t)law, 56000, linear);
         }
     blind_7910("reference-data/k56flex-7910/blind-data-ulaw.g711");
+    blind_inverted("reference-data/k56flex-interop/synthetic-lib-52000-priming.g711");
     printf("k56flex_client_test: %d failures\n", failures);
     return failures != 0;
 }
