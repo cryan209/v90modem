@@ -16677,7 +16677,8 @@ static bool v90_t3_cpprime_second_pass(v34_rx_state_t *s)
    samples behind and the 24000 upstream collapsed.  A phase that grows by
    dphi degrees per T/3 sample is a timing drift of 3*dphi/360 samples per
    sample, i.e. -dphi/40 samples per symbol in v34_gardner terms.  Returns
-   0 (no seed) without at least six 0.2 s windows. */
+   0 (no seed) without at least six 0.2 s windows, or four
+   coherent windows on x2's shorter training history. */
 static float v90_t3_clock_freq(const v34_rx_state_t *s, int64_t from, int64_t to,
                                bool *measured)
 {
@@ -16688,22 +16689,28 @@ static float v90_t3_clock_freq(const v34_rx_state_t *s, int64_t from, int64_t to
     double x[MAXW];
     int n = 0;
     double sx = 0.0, sy = 0.0, sxx = 0.0, sxy = 0.0;
+    double min_tone = 1.0;
     double slope;
     float freq;
 
     for (int64_t b = from;  b + W <= to  &&  n < MAXW;  b += STEP)
     {
-        double re = 0.0, im = 0.0;
+        double re = 0.0, im = 0.0, power = 0.0;
 
         for (int64_t k = b;  k < b + W;  k++)
         {
             complexf_t v = v90_t3_raw_get(s, k);
             float p = v.re*v.re + v.im*v.im;
+            power += p;
             int m = (int) (k % 3);
 
             re += p*c3[m];
             im += p*s3[m];
         }
+        if (power > 0.0)
+            min_tone = fmin(min_tone, hypot(re, im)/power);
+        else
+            min_tone = 0.0;
         ph[n] = atan2(im, re);
         if (n > 0)
         {
@@ -16716,7 +16723,7 @@ static float v90_t3_clock_freq(const v34_rx_state_t *s, int64_t from, int64_t to
         n++;
     }
     *measured = false;
-    if (n < 6)
+    if (n < (s->x2_mode ? 4 : 6))
         return 0.0f;
     for (int i = 0;  i < n;  i++)
     {
@@ -16726,6 +16733,20 @@ static float v90_t3_clock_freq(const v34_rx_state_t *s, int64_t from, int64_t to
         sxy += x[i]*ph[i];
     }
     slope = (n*sxy - sx*sy)/(n*sxx - sx*sx);
+    if (n < 6)
+    {
+        /* The x2 B1 anchor gives only about 0.5s of phase history on
+           a fresh receiver. Require a coherent clock line and a close
+           straight-line phase fit before adopting the shorter estimate. */
+        double intercept = (sy - slope*sx)/n, error = 0.0;
+        for (int i = 0;  i < n;  i++)
+        {
+            double residual = ph[i] - intercept - slope*x[i];
+            error += residual*residual;
+        }
+        if (min_tone < 0.01 || error/n > 0.08*0.08)
+            return 0.0f;
+    }
     freq = (float) (-(slope*180.0/M_PI)/40.0);
     if (fabsf(freq) > 0.0015f)
         return 0.0f;

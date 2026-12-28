@@ -55,3 +55,29 @@ failed at that rate. The exact-PCM-slip change addresses abrupt
 insertions/deletions only; continuous fractional drift at 31.2 kbit/s
 remains unqualified. No physical ATA/hardware assertions are made
 from these software tests.
+
+### Continuous drift: shorter qualified x2 clock seed
+
+The timing estimator originally required six overlapping 200-ms
+windows. A fresh x2 B1 sometimes has only 0.5–0.6 s of usable history,
+so the integrator starts at zero even on a continuously skewed clock.
+For x2 only, accept four or five windows if every window has at least
+1% coherent symbol-rate energy and the fitted phase trend's RMS
+residual is at most 0.08 rad. The existing longer estimate and maximum
+clock-offset threshold are unchanged. After the x2 rate change the
+previous measurement is retained if its new B1 window is too short.
+
+With continuously resampled G.711 at +/-50 ppm, applied from the
+beginning of the call, the old receiver lost upstream lock and
+retried without a measured clock seed. The shortened qualified
+estimate gives approximately +/-50 ppm (within about 5 ppm in the
+tested calls), allowing the receiver to enter and retain DATA at
+56,000/31,200. Four 256 KiB duplex transfers passed across both laws
+and both signs with zero retrains, an additional 2 MiB exact.
+When the 50 ppm mismatch starts suddenly mid-call, all four
+256 KiB duplex transfers also pass at the same rate after one
+retrain (2 MiB exact); it now seeds the replacement receiver from
+actual training rather than zero. Two clean and two +100-ppm-
+equivalent hard-slip controls still pass. Continuous +/-100 ppm
+applied during DATA still fails during retraining; that is not a
+qualified rate. All these measurements are software G.711 tests.
