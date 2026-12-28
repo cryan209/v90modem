@@ -392,7 +392,10 @@ enum
 {
     V90_SECOND_REVERSAL_CAP_BAUDS = 240,        /* 400 ms */
     V90_SECOND_REVERSAL_LIMIT_BAUDS = 1170,     /* 2000 ms, less the 50 ms already gone */
-    V90_STEADY_TONE_A_BAUDS = 20
+    V90_STEADY_TONE_A_BAUDS = 20,
+    V90_VERY_LONG_TONE_B_BAUDS = 440,           /* 733 ms: about 290 ms each way */
+    V90_RETRAIN_WAIT_RTDED = 5500,              /* samples: about 310 ms each way */
+    V90_RETRAIN_WAIT_MARGIN_BAUDS = 144         /* the peer's 40 ms, and 200 ms more */
 };
 
 /* V.90 9.2.1.2.3 allows 2000 ms from the first Tone A reversal for the second.
@@ -401,25 +404,51 @@ enum
    ran a step early and RTDEd was never measured.  The analogue modem holds
    Tone A until it has heard our reversal (9.2.2.1.4), so Tone A still steady at
    the cap means the reversal is on its way.  Tone A gone means that we missed it
-   and L1/L2 is here, which is what the cap recovers.  A 9.5 retrain keeps the
-   cap: SmartLink sends no second reversal there.  So does a call without V.92 at
-   both ends: V.92 9.6.1.1.3 needs RTDEd, V.90 does not, and at 180-300 ms each
-   way the SmartLink and HSF V.90 modems connected less often with the longer
-   wait (docs/v92_pcm_upstream_findings.md). */
+   and L1/L2 is here, which is what the cap recovers.
+
+   A call without V.92 at both ends keeps the cap up to about 290 ms each way:
+   V.92 9.6.1.1.3 needs RTDEd, V.90 does not, and at 180-300 ms the SmartLink and
+   HSF V.90 modems connected less often with the longer wait.  Beyond that a USR
+   Courier probed a step early asks for V.34 at 2400 bit/s, so wait.  RTDEd is not
+   known yet; how long Tone B ran before the first Tone A reversal tells the line.
+
+   A 9.5 retrain keeps the cap too, because SmartLink sends no second reversal
+   there, unless the first Phase 2 measured a round trip that the cap cannot
+   cover; then it waits that round trip and no more
+   (docs/v92_pcm_upstream_findings.md). */
 static bool v90_second_reversal_still_due(v34_state_t *s)
 {
-    if (s->tx.v90_phase2_retrain
-        ||  s->rx.stage != V34_RX_STAGE_TONE_A
+    if (s->rx.stage != V34_RX_STAGE_TONE_A
         ||  !s->rx.signal_present
         ||  s->rx.persistence2 < V90_STEADY_TONE_A_BAUDS)
     {
         return false;
     }
     /*endif*/
+    if (s->tx.v90_phase2_retrain)
+    {
+        return s->tx.v90_rtded >= V90_RETRAIN_WAIT_RTDED
+               &&  s->tx.tone_duration < (s->tx.v90_rtded*600)/SAMPLE_RATE + V90_RETRAIN_WAIT_MARGIN_BAUDS;
+    }
+    /*endif*/
     s->tx.v90_long_line = true;
-    return s->tx.v92_info0_capable
-           &&  (s->rx.info0_raw_26_27 & 0x01) != 0      /* INFO0a bit 26 */
+    return ((s->tx.v92_info0_capable
+             &&  (s->rx.info0_raw_26_27 & 0x01) != 0)   /* INFO0a bit 26 */
+            ||  s->tx.v90_tone_b_bauds >= V90_VERY_LONG_TONE_B_BAUDS)
            &&  s->tx.tone_duration < V90_SECOND_REVERSAL_LIMIT_BAUDS;
+}
+/*- End of function --------------------------------------------------------*/
+
+/* In a retrain on a very long line the round trip is known.  A "reversal" before
+   half of it has passed cannot be the answer to ours: both modems opening the
+   retrain at once left one there, it was taken for the answer, and Phase 2 ran a
+   step early again (emulated Courier, 370 ms each way: NO CARRIER). */
+static bool v90_second_reversal_too_early(const v34_state_t *s)
+{
+    return s->tx.v90_phase2_retrain
+           &&  s->tx.v90_rtded >= V90_RETRAIN_WAIT_RTDED
+           &&  s->tx.v90_b_rev_time > 0
+           &&  s->rx.tone_ab_hop_time < s->tx.v90_b_rev_time + s->tx.v90_rtded/2;
 }
 /*- End of function --------------------------------------------------------*/
 
@@ -3718,6 +3747,7 @@ static complex_sig_t get_info0_baud(v34_state_t *s)
 static void info0_baud_init(v34_state_t *s)
 {
     V34_TX_LOG(&s->logging, SPAN_LOG_FLOW, "Tx - info0_baud_init()\n");
+    s->tx.v90_tone_b_bauds = 0;
     if (s->tx.v90_mode  &&  s->tx.calling_party)
         s->tx.retrain_omit_info0 = false;
     /*endif*/
@@ -4657,6 +4687,7 @@ static complex_sig_t get_initial_fdx_b_not_b_baud(v34_state_t *s)
     {
     case V34_TX_STAGE_V90_PHASE2_B:
         /* V.90 digital answerer: Tone B window after INFO0d (§9.2.1.1.1). */
+        s->tx.v90_tone_b_bauds++;
         if (++s->tx.tone_duration % 600 == 0)
         {
             V34_TX_LOG(&s->logging, SPAN_LOG_FLOW,
@@ -4785,6 +4816,7 @@ static complex_sig_t get_initial_fdx_b_not_b_baud(v34_state_t *s)
             break;
         }
         /*endif*/
+        s->tx.v90_tone_b_bauds++;
         /* A completed Tone A reversal commits the peer to 9.2.2.1.3.  Consume
            that transaction before considering a concurrently decoded INFO0a
            repeat; otherwise the repeat regresses both modems to INFO0 recovery
@@ -4987,6 +5019,18 @@ static complex_sig_t get_initial_fdx_b_not_b_baud(v34_state_t *s)
                 v92_short_fallback(s, "no Tone A reversal");
             }
             /*endif*/
+            return zero;
+        }
+        /*endif*/
+        if (s->tx.v90_mode  &&  v90_phase2_reversal_pending(s)  &&  v90_second_reversal_too_early(s))
+        {
+            V34_TX_LOG(&s->logging, SPAN_LOG_FLOW,
+                     "Tx - V.90: Tone A \"reversal\" %d samples after ours, on a round trip of %d; not 9.2.2.1.5's\n",
+                     (int) (s->rx.tone_ab_hop_time - s->tx.v90_b_rev_time), s->tx.v90_rtded);
+            /* Take it out of the count, which the branches below read too. */
+            s->rx.phase2_reversal_count--;
+            s->rx.received_event = V34_EVENT_NONE;
+            s->tx.tone_duration++;
             return zero;
         }
         /*endif*/

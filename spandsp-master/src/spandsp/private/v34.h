@@ -1273,6 +1273,9 @@ typedef struct
     /*! V.90 digital modem: Tone A was still steady 400 ms after our first Tone B
         reversal, so the round trip is longer than that.  Kept for the call. */
     bool v90_long_line;
+    /*! V.90 digital modem: 600 baud units of unbroken Tone B before the first Tone A
+        reversal.  A round trip plus the peer's own 50 ms or more. */
+    int v90_tone_b_bauds;
     /*! On such a line without RTDEd: end of INFO1d to INFO1a received, less INFO1a
         itself.  The round trip plus the peer's processing, in samples. */
     int v90_info1a_rtd;

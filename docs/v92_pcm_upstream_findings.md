@@ -1354,5 +1354,27 @@ each: 200 and 260 ms each way connect at 52000/31200 on both builds with exact d
 retrain. The old build's Sd arrived about 1150 ms after Ja began at 200 ms, so the 950 ms limit did
 not bite on this path. At 300, 340 and 400 ms both builds end in V.34 at 2400: after the 400 ms cap
 our receiver takes the rest of Phase 2 a step early, and the Courier's INFO1a then asks for V.34 at
-2400 baud, projected rate 1. That is the cap itself, still open for V.90-only calls. The vendor modems have not
-been tried with this change.
+2400 baud, projected rate 1.
+
+**V.90-only calls above about 290 ms each way (fixed 28 December 2026).** The cap is now lifted for them
+too, but only on lines that long. RTDEd is not known at that point; how long our Tone B ran before the
+first Tone A reversal is, and it follows the line (Courier: 360, 560, 720, 760, 840, 960 ms at 100, 200,
+280, 300, 340, 400 ms each way). From 733 ms the wait runs to 9.2.1.2.3's 2000 ms while Tone A is steady.
+A 9.5 retrain waits only where the first Phase 2 measured RTDEd of 5500 samples (688 ms) or more, and
+then for that round trip plus 240 ms, since SmartLink sends no second reversal there. A reversal in
+under half the known round trip is dropped (a retrain opened from both ends left one).
+
+| Emulated Courier, each way | Before | After |
+|---|---|---|
+| 100-280 ms | V.90 52000/31200, exact | the same |
+| 300 ms | V.34 2400 | V.90 52000/31200; text arrives, stray characters at later renegotiations |
+| 320-600 ms | V.34 2400 (320, 340, 370, 400 tried) | V.34 31200, connected after 40-61 s |
+| 370 ms | V.34 2400 after 18 s | V.34 2400 after 56 s: both ends open the retrain at once |
+
+365 ms cannot be tried: the emulator stops there on both builds (C51 overlay block not acknowledged).
+One call each; "after" is 320, 340, 350, 360, 375, 380, 400, 450, 500 and 600 ms, the last few of those on
+the build before the early-reversal check. V.90 is out of reach from 320 ms because Sd cannot arrive
+inside the Courier's fixed limit; it retrains and picks V.34. Applying the wait to every V.90 call also
+put stray characters ahead of the text at 200 ms, one more reason to leave shorter lines alone. The
+engine pair is unchanged up to 420 ms, and still fails from 440 ms. The vendor modems have not been
+tried with this change.
