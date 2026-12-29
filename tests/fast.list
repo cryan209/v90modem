@@ -233,6 +233,10 @@ python3 tools/v90_b1_offset_test.py
 @group
 ./at_ms_test
 ./v8_access_test
+# V.8 8.2.2 normal answer timing and explicit legacy SmartLink hold must
+# each carry full duplex data, not merely reach the V.8 success callback.
+./engine_pair_test --both-env ME_MODE=v90 --call-env ME_V90_ROLE=analogue --answer-env ME_V8_SMARTLINK_COMPAT=0 --expect V90 --payload-random-bytes 8192 --seconds 70
+./engine_pair_test --alaw --both-env ME_MODE=v90 --call-env ME_V90_ROLE=analogue --answer-env ME_V8_SMARTLINK_COMPAT=1 --expect V90 --payload-random-bytes 8192 --seconds 70
 ./vpcm_analogue_peer_test
 ./line_monitor_test
 ./v250_ctl_test

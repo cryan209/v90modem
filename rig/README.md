@@ -20,6 +20,16 @@ warning. Its observed RasFinder V.34 calls do not qualify V.90 against us.
 
 ## Local, without SIP: `slm_bridge/slm_bridge.c` + `audio_sock_modem`
 
+**V.8 SmartLink compatibility:** general calls now send JM immediately after
+two matching CMs (V.8 8.2.2). Set `ME_V8_SMARTLINK_COMPAT=1` on the
+v90modem process dedicated to the old SmartLink rig to restore its long ANSam
+hold and extended CJ timeout. The local-pair, tower SmartLink call and QC
+Proxmox harnesses opt in explicitly; use `ME_V8_SMARTLINK_COMPAT=0` (or
+`--ours-env ME_V8_SMARTLINK_COMPAT=0` for the local pair, `OURS_ENV` for
+the QC harness) to test the standards-default timing. Do not set it on the
+general dial-in service: the original ZyXEL Elite times out before that delayed
+JM. This is a V.8 timing option, not an echo canceller change.
+
 The same SmartLink DSP can be run on this machine against the engine with no
 SIP, PBX or container.  `audio_sock_modem` (repo root) is the engine on a Unix
 socket carrying G.711 codewords at 8 kHz, lockstep (n in, n out -- the byte

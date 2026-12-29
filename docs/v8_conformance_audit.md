@@ -51,8 +51,33 @@ the tools are given with each result.
 | 8.2 | answerer: >= 0.2 s of silence before answer tone | `ansam_start_delay_timer` | follows |
 | 7.2 | ANSam 2100 Hz, 15 Hz AM, reversals every 450 ms | spandsp generator, `ANSAM_PR` | follows |
 | 7.4/8.2.2 | JM only after >= 2 identical CM | yes. **Also** a single saved CM at timeout | **deviates** (same fallback) |
-| 8.2.2 | ANSam ends once CM is received | ANSam is **held** after CM is recognised, to fit SmartLink's 4.5 s echo-gate window (comment at the `V8_CM_WAIT` got_cm_jm branch) | **deviates** (peer workaround) |
+| 8.2.2 | ANSam ends once CM is received | ANSam ends upon validated CM by default; only `ME_V8_SMARTLINK_COMPAT=1` holds it for the old SmartLink echo-gate window | follows by default; optional peer workaround |
 | 8.2.3 | JM continues until all 3 octets of CJ are received | yes, plus "carrier drop after CM/JM = CJ" | permitted ("other criteria may be used") |
+
+## 2026-12-30: isolate SmartLink's answer-side timing
+
+The original ZyXEL Elite 2864I ROM sent a valid repeated CM, but its V.8
+timeout ended the attempt at 5.16 s. The global SmartLink hold postponed
+our JM to 5.35 s. A separate early-JM build completed CM/JM/CJ in a real
+closed-loop emulation at 4.205 s. The default engine now takes the same
+early transition; the SmartLink hold and 10 s CJ budget are selected only
+by `ME_V8_SMARTLINK_COMPAT=1`. Without it the normal CJ budget is 5 s,
+as on the existing gateway/single-candidate paths. Nothing else about the
+serializer, receiving criteria or PCM path changes.
+
+Validation: eight state-machine assertions (default/unset, 0, 1, invalid
+value, both endpoint and gateway), plus the 128 existing CM/JM tests.
+Six default assertions fail on the old engine. On the new engine 16
+closed-loop calls using V.34, V.90, V.92 request and x2 with both G.711 laws
+and both policies delivered 8 KiB each way byte-perfect. Against
+libv90modem 0.10.5, 12 calls (both roles, both laws, V.34/V.90/V.92
+requests) also gave exact 8 KiB duplex: one V.92 A-law call originated by
+our modem fell back to V.90. Recording replay of the ZyXEL CM/JM/CJ
+stream starts training at 4.205 s in default mode. Replaying the first
+12 s of the recorded `slm-v90-pay1` SmartLink receive stream with the
+legacy flag produces 96,000 G.711 output bytes identical to the prior
+build, including CM acceptance at 5.380 s and CJ at 6.640 s. These
+are waveform replays, not fresh SmartLink calls.
 
 ## Finding 1: Te was never implemented
 

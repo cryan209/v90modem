@@ -124,6 +124,8 @@ def main():
     ours_pty = os.path.join(args.outdir, "ours-pty")
     procs = []
     env = dict(os.environ)
+    # This harness explicitly targets the old SmartLink DSP, not a generic peer.
+    env.setdefault("ME_V8_SMARTLINK_COMPAT", "1")
     for kv in args.ours_env:
         k, v = kv.split("=", 1)
         env[k] = v

@@ -1712,14 +1712,15 @@ SPAN_DECLARE(int) v8_rx(v8_state_t *s, const int16_t *amp, int len)
             residual_samples = fsk_rx(&s->v21rx, amp, len);
             if (s->got_cm_jm)
             {
-                /* SmartLink's V.8 receiver reports CM before its ANSam echo
-                   gate is fully open.  An immediate ANSam-to-JM handoff is
-                   repeatably demodulated as "... 47 6D" at its 9.6 kHz DSP
-                   input.  Hold ANSam long enough to open that gate, but keep
-                   600 ms of this timer in reserve.  This reproduces the
-                   4.5-second answer-tone window accepted by this receiver and
-                   still leaves time to validate several clean repetitions. */
-                if (s->negotiation_timer > milliseconds_to_samples(600))
+                /* V.8 (11/2000) 8.2.2: transmit JM upon receiving two
+                   identical CM sequences.  Do not hold ANSam until timeout:
+                   an original ZyXEL Elite ended its CM before our delayed
+                   JM.  The old SmartLink receiver needs a longer ANSam echo
+                   gate before JM ("... 47 6D" otherwise); retain that hold
+                   only on explicitly selected SmartLink test lines. */
+                const char *compat = getenv("ME_V8_SMARTLINK_COMPAT");
+                bool smartlink = compat && strcmp(compat, "1") == 0;
+                if (smartlink && s->negotiation_timer > milliseconds_to_samples(600))
                 {
                     s->negotiation_timer -= len;
                     break;
@@ -1741,10 +1742,11 @@ SPAN_DECLARE(int) v8_rx(v8_state_t *s, const int16_t *amp, int len)
                 {
                     /* Stop sending ANSam or ANSam/ and send JM instead */
                     fsk_tx_init(&s->v21tx, &preset_fsk_specs[FSK_V21CH2], get_bit, s);
-                    /* Set the timeout for JM.  Older analogue softmodem DSPs
-                       (2003-era SmartLink) can take 5-6s to validate JM before
-                       they answer with CJ; 5s loses the race, so allow 10s. */
-                    s->negotiation_timer = milliseconds_to_samples(10000);
+                    /* 8.2.3 allows a suitably long timeout for missing CJ.
+                       The normal 5s budget is shared with the gateway and
+                       single-candidate paths; the 10s extension is for the
+                       slow SmartLink receiver only. */
+                    s->negotiation_timer = milliseconds_to_samples(smartlink ? 10000 : 5000);
                     s->state = V8_JM_ON;
                     s->jm_on_samples = 0;
                     conditionally_send_v92(s);

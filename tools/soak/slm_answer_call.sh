@@ -26,6 +26,7 @@ PAY_DELAY=${PAY_DELAY:-50}       # seconds from ATD to the first payload line
 DIR=/root/v90modem/artifacts/$NAME
 case "$ACCT" in 290[5-9]) LAW=SIP_FORCE_PCMA=1 ;; *) LAW=SIP_FORCE_PCMU=1 ;; esac
 
+export ME_V8_SMARTLINK_COMPAT=${ME_V8_SMARTLINK_COMPAT:-1}
 envs=$(env | grep -E '^(ME|V34|V90|VPCM|V42|DS)_' | sed 's/^/-e /' | tr '\n' ' ')
 docker exec v90modem-sip sh -c "mkdir -p $DIR"
 docker exec -d $envs -e $LAW -e ME_LAPM_XID_OPTION_OCTETS=auto -e VPCM_G711_TAP_DIR=$DIR \

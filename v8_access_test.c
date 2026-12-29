@@ -6,9 +6,63 @@
 #include "spandsp-master/src/v8.c"
 #include <stdio.h>
 
+/* Exercise the real receive state machine with a validated CM already
+ * latched: normal V.8 8.2.2 must start JM immediately, while an explicitly
+ * selected SmartLink test line retains the legacy ANSam hold and CJ budget. */
+static int jm_policy_test(const char *setting, int compat, int gateway)
+{
+    if (setting)
+        setenv("ME_V8_SMARTLINK_COMPAT", setting, 1);
+    else
+        unsetenv("ME_V8_SMARTLINK_COMPAT");
+    v8_parms_t p = {0};
+    p.modem_connect_tone = MODEM_CONNECT_TONES_ANSAM_PR;
+    p.v92 = -1;
+    p.gateway_mode = gateway;
+    p.jm_cm.call_function = V8_CALL_V_SERIES;
+    p.jm_cm.modulations = V8_MOD_V90 | V8_MOD_V34;
+    p.jm_cm.nsf = p.jm_cm.t66 = -1;
+    v8_state_t *s = v8_init(NULL, false, &p, NULL, NULL);
+    if (!s) return 1;
+    s->got_cm_jm = true;
+    const int block = 160;
+    const int initial = milliseconds_to_samples(2600);
+    s->negotiation_timer = initial;
+    int16_t silence[160] = {0};
+    v8_rx(s, silence, block);
+    int ok;
+    if (compat)
+    {
+        ok = s->state == V8_CM_WAIT && s->negotiation_timer == initial - block;
+        while (s->negotiation_timer > milliseconds_to_samples(600)
+               && s->state == V8_CM_WAIT)
+            v8_rx(s, silence, block);
+        ok &= s->state == V8_CM_WAIT;
+        v8_rx(s, silence, block);
+    }
+    else
+        ok = s->state != V8_CM_WAIT;
+    ok &= s->state == (gateway ? V8_POST_CM_WAIT : V8_JM_ON);
+    ok &= s->result.status == V8_STATUS_V8_OFFERED;
+    if (!gateway)
+        ok &= s->negotiation_timer == milliseconds_to_samples(compat ? 10000 : 5000);
+    printf("%s JM policy %s gateway=%d\n", ok ? "PASS" : "FAIL",
+           setting ? setting : "unset", gateway);
+    v8_free(s);
+    return !ok;
+}
+
 int main(void)
 {
     int failures = 0;
+    for (int gateway = 0; gateway <= 1; gateway++)
+    {
+        failures += jm_policy_test(NULL, 0, gateway);
+        failures += jm_policy_test("0", 0, gateway);
+        failures += jm_policy_test("1", 1, gateway);
+        failures += jm_policy_test("unexpected", 0, gateway);
+    }
+    unsetenv("ME_V8_SMARTLINK_COMPAT");
     for (int caller = 0; caller <= 1; caller++)
     for (int pcm = 0; pcm <= 7; pcm++)
     for (int v90 = 0; v90 <= 1; v90++)

@@ -60,6 +60,7 @@ SETTINGS = [
     ("ME_V8_ON_EARLY_MEDIA", "0 waits for the 200 OK before starting V.8."),
     ("ME_V8_RING_TIMEOUT_MS", "How long a caller sends CI through ringback (default 60000)."),
     ("ME_V8_CI_REPEATS", "CI repetitions while ringing a hunt group."),
+    ("ME_V8_SMARTLINK_COMPAT", "1 opts into the legacy SmartLink ANSam hold and extended CJ timeout; default 0 replies to validated CM immediately. Set only on known SmartLink test lines."),
     ("ME_V34_ECHO", "Receive-path echo handling: none, notch or canceller."),
     ("ME_V34_RENEG", "0 never initiates a V.34 11.6 rate renegotiation (answering one is unaffected)."),
     ("ME_V34_RETRAIN_ON_LOSS", "Per-call cap on V.34 retrains when the receiver stops decoding (default 4)."),
