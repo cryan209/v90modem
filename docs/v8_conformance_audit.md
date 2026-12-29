@@ -79,6 +79,33 @@ legacy flag produces 96,000 G.711 output bytes identical to the prior
 build, including CM acceptance at 5.380 s and CJ at 6.640 s. These
 are waveform replays, not fresh SmartLink calls.
 
+**Fresh original-ROM qualification:** the new default (no separate patched
+peer) also completes the entire ZyXEL CM/JM/CJ at 4.205 s, with 33,680
+byte-exact A-law codewords each way, 10,104 original DSP frames and no
+faults, IRQ overruns or dropped samples. The firmware proceeds into V.90
+Phase 2; this does not yet establish a V.90 payload connection.
+
+**Native CourierEmu (C++ library):** the 403 and 3453C 2.3.33 original
+firmware connect in both directions, with 16 KiB binary payload each way
+verified on the matched controls. The default answerer accepts the 403's
+CM at 2.940 s and completes V.8 at 3.780 s, compared with 5.380 and
+6.180 s under compatibility; identical 53333/31200 V.90. The 3453C
+accepts CM at 2.860 s and completes V.8 at 3.700 s, versus 5.380 and
+6.360 s under compatibility; identical 52000/36000 V.92. When the
+engine calls the 3453C it reaches 52000/38666 V.92. All payloads and
+peer exit status pass. The 403 also dials our x2 host and transfers
+16 KiB each way; the reverse x2 route times out in TONE_A on both
+old and new engines. See `tools/courier_peer/README.md` for the native
+reproduction path.
+
+The broader 359-test engine/access run had one exact-rate expectation
+change: the downstream V.90 renegotiation now chooses 56000 rather
+than 54666 from 37333. The actual payload still passes, B1d is clean
+and LAPM logs the new 56000 rate. The original binary and the opt-in
+timing both still choose 54666. The test now verifies each precise
+rate under its matched timing arm; both rows pass (360 total covered,
+counting the two replacement rows rather than the obsolete expectation).
+
 ## Finding 1: Te was never implemented
 
 `V8_HEARD_ANSAM` sets a 1 s timer and says it waits "to comply with the spec".
