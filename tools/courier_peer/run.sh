@@ -6,6 +6,11 @@ if (( $# < 6 || $# > 8 )); then
     echo "usage: $0 ROM DSP_ROM MODE out|in BYTES NEW_OUTPUT_DIR [DELAY_MS [SECONDS]]" >&2
     exit 2
 fi
+case "${COURIER_PEER_LAW:-ulaw}" in
+    ulaw|alaw) ;;
+    *) echo "COURIER_PEER_LAW must be ulaw or alaw" >&2; exit 2 ;;
+esac
+export COURIER_PEER_LAW="${COURIER_PEER_LAW:-ulaw}"
 here="$(cd "$(dirname "$0")" && pwd)"
 root="$(cd "$here/../.." && pwd)"
 emu="${COURIER_EMU_ROOT:-$root/../courier-emu}"
@@ -28,6 +33,24 @@ out="$(cd "$out" && pwd)"
     "$emu/courieremulib/build/libcourieremulib.a" -lpthread -o "$out/pcm_call"
 cd "$out"
 export ENGINE_PEER="$engine"
+# Keep legacy phase captures separate in concurrent calls.
+export ME_DUMP_DIR="${ME_DUMP_DIR:-$out}"
 export PCM_CALL_TRACE=1
 # The ordinary default is intentional; no implicit SmartLink workaround.
 ./pcm_call "$rom" "$dsp" "$3" "$4" "$5" "${7:-0}" "${8:-75}" 2>trace.log | tee result.log
+
+# A byte-exact call that negotiated a fallback is useful evidence, but must
+# not silently count as qualification of the requested PCM standard.
+case "$3" in
+    v90|v92)
+        mode="$(printf '%s' "$3" | tr '[:lower:]' '[:upper:]')"
+        if ! grep -Eq "^PASS .*\[CONNECT [^]]*/$mode/" result.log; then
+            echo "Courier did not report $mode" >&2; exit 1
+        fi
+        negotiated="$(grep -E "\] $mode enter DATA after B1: upstream=[0-9]+ downstream=[0-9]+" engine.log | tail -n 1 || true)"
+        if [[ -z "$negotiated" ]]; then
+            echo "Engine did not report $mode data mode" >&2; exit 1
+        fi
+        echo "$negotiated" | tee negotiated.log
+        ;;
+esac

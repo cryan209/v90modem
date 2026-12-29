@@ -30,7 +30,7 @@ struct v90m_callbacks_t {
 static v90m_callbacks_t callbacks{};
 static int send_fd=-1, recv_fd=-1, pty_fd=-1;
 static pid_t child=-1;
-static bool connected=false;
+static bool connected=false, peer_alaw=false;
 static std::string line, pty_path;
 static bool allio(int fd, void *buf, size_t n, bool write_it) {
     uint8_t *p=static_cast<uint8_t *>(buf);
@@ -45,7 +45,14 @@ static bool allio(int fd, void *buf, size_t n, bool write_it) {
         p+=k;n-=size_t(k);
     }return true;
 }
-static void v90m_init(bool) { signal(SIGPIPE,SIG_IGN); }
+static void v90m_init(bool) {
+    signal(SIGPIPE,SIG_IGN);
+    const char *law=getenv("COURIER_PEER_LAW");
+    if(!law || !strcmp(law,"ulaw")) peer_alaw=false;
+    else if(!strcmp(law,"alaw")) peer_alaw=true;
+    else { std::fprintf(stderr,"COURIER_PEER_LAW must be ulaw or alaw\n"); std::exit(2); }
+    std::fprintf(stderr,"network codec: %s\n",peer_alaw?"A-law":"mu-law");
+}
 static void v90m_claim(v90m_callbacks_t *v) { callbacks=*v; }
 static void v90m_set_v8bis(bool) {}
 static void v90m_start_call(int, const char *mode, bool calling) {
@@ -59,7 +66,9 @@ static void v90m_start_call(int, const char *mode, bool calling) {
         int log=open("engine.log",O_CREAT|O_WRONLY|O_TRUNC,0600);
         if(log>=0){dup2(log,2);close(log);}
         setenv("ME_MODE",mode,1);setenv("ME_MEDIA_CLOCK","1",1);
-        if(calling) execl(path,path,pty_path.c_str(),"--call",(char*)nullptr);
+        if(peer_alaw && calling) execl(path,path,pty_path.c_str(),"--alaw","--call",(char*)nullptr);
+        else if(peer_alaw) execl(path,path,pty_path.c_str(),"--alaw",(char*)nullptr);
+        else if(calling) execl(path,path,pty_path.c_str(),"--call",(char*)nullptr);
         else execl(path,path,pty_path.c_str(),(char*)nullptr);
         _exit(127);
     }
@@ -88,9 +97,9 @@ static void poll_pty() {
 static void v90m_process_block(const int16_t *in,int16_t *out,int n,int) {
     if(n<=0 || n>4096) std::exit(2);
     uint8_t frame[4096],h[2]={uint8_t(n),uint8_t(n>>8)};
-    for(int i=0;i<n;++i)frame[i]=linear_to_ulaw(in[i]);
+    for(int i=0;i<n;++i)frame[i]=peer_alaw?linear_to_alaw(in[i]):linear_to_ulaw(in[i]);
     if(!allio(send_fd,h,2,true)||!allio(send_fd,frame,size_t(n),true)||!allio(recv_fd,frame,size_t(n),false)){std::fprintf(stderr,"peer pipe stopped\n");std::exit(2);}
-    for(int i=0;i<n;++i)out[i]=ulaw_to_linear(frame[i]);
+    for(int i=0;i<n;++i)out[i]=peer_alaw?alaw_to_linear(frame[i]):ulaw_to_linear(frame[i]);
     poll_pty();
 }
 static int v90m_put_space(){return connected?64:0;}
