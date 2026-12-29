@@ -42,25 +42,30 @@ static void rx_frame(x2_session_t *s,unsigned body,unsigned n,unsigned delay)
 }
 /* Feed a real coherent Tone B and its phase reversal, rather than advancing
    the transmitter by a timer. Phase-2 receiver state must survive chunk seams. */
-static void phase2_exchange(x2_session_t *s,unsigned block)
+static void phase2_exchange_at(x2_session_t *s,unsigned block,unsigned turn)
 {
     int16_t rx[160];uint8_t tx[160];unsigned pos=0;
     uint64_t start=s->tx_samples;
-    while(pos<1200) {
-        unsigned n=1200-pos;if(n>block)n=block;
+    while(pos<turn+480) {
+        unsigned n=turn+480-pos;if(n>block)n=block;
         for(unsigned j=0;j<n;++j) {
             unsigned k=pos+j;
-            rx[j]=k>=800?0:(int16_t)((k>=720?-3000:3000)*cos(2*PI*1200*(double)((s->rx_samples+j)%20)/8000));
+            rx[j]=k>=turn+80?0:(int16_t)((k>=turn?-3000:3000)*cos(2*PI*1200*(double)((s->rx_samples+j)%20)/8000));
         }
         x2_session_rx(s,rx,n);x2_session_tx(s,tx,n);pos+=n;
     }
     assert(s->a_reversals==2 && s->b_reversed);
-    assert(s->second_a_tx_sample>=start+1032 && s->second_a_tx_sample<=start+1048);
+    assert(s->second_a_tx_sample>=start+turn+312 && s->second_a_tx_sample<=start+turn+328);
+    /* The caller reverses 40 ms after our reversal reaches it. */
+    int64_t there_and_back=(int64_t)(start+turn)-320-(int64_t)s->first_a_tx_sample;
+    if(there_and_back<0)there_and_back=0;
+    assert(llabs((int64_t)s->round_trip-there_and_back)<=8);
     assert(s->stage==X2_PROBE);
     x2_session_tx(s,tx,1); /* Probe does not terminate on a guessed peer ACK. */
     for(unsigned i=0;i<8;++i)x2_session_tx(s,tx,160);
     assert(s->stage==X2_MARKER_WAIT);
 }
+static void phase2_exchange(x2_session_t *s,unsigned block) { phase2_exchange_at(s,block,720); }
 static void info_recovery_test(void)
 {
     x2_session_t s;uint8_t pcm[2048];
@@ -136,6 +141,11 @@ static void phase2_test(void)
         /* Reset the tone duration so all chunk tests have the same clock origin. */
         s.stage_samples=0;
         phase2_exchange(&s,blocks[b]);
+        assert(!s.round_trip);
+        s.a_reversals=s.b_reversed=s.b_present=s.b_stable=s.b_crossing_valid=0;
+        s.stage=X2_TONE_A;s.stage_samples=0;s.sign=0;
+        phase2_exchange_at(&s,blocks[b],1520);
+        assert(s.round_trip>400);
     }
 }
 static void training_test(void)
@@ -379,6 +389,12 @@ static void source_activation_test(void)
         s.stage=X2_RECORD_WAIT;s.upstream_rate_mask=3;
         x2_session_receive_mp(&s,&mp);
         assert(s.mp_valid && s.upstream_rate_n==2 && s.selected_index==1);
+        /* The Megahertz TC110 and TB01R x2 cards' MP offers 33600, which
+         * V.34 Table 2 has at 3429 baud only: 31200 at our 3200. */
+        x2_mp_t card={{0x384,0x3ffe,0,0x300},0};
+        s.upstream_rate_mask=0x3fff;
+        x2_session_receive_mp(&s,&card);
+        assert(s.stage!=X2_FAILED && s.upstream_rate_n==13);
         s.upstream_rate_mask=0;
         x2_session_receive_mp(&s,&mp);assert(s.stage==X2_FAILED);
         /* Malformed MP cannot overwrite accepted parameters. */

@@ -1446,7 +1446,7 @@ static int t400_rx_bit(long i, long odp_at)
     return odp[k] - '0';
 }
 
-static long t400_run(long odp_at, int *fallback_at)
+static long t400_run(long odp_at, int rx_rate, int *fallback_at)
 {
     static data_stack_t s;
     long detected_at = -1;
@@ -1455,6 +1455,10 @@ static long t400_run(long odp_at, int *fallback_at)
     *fallback_at = -1;
     ds_init_v42(&s, false, true, 2400, t400_none, NULL, t400_sink, NULL, t400_event, NULL);
     ds_set_fallback_buffered(&s, true);
+    if (rx_rate) {
+        ds_v42_set_t400_rx_rate(&s, rx_rate);
+        ds_v42_restart_t400(&s, 0);
+    }
     for (int i = 0; i < 1214; i++)
         ds_tx_get_bit(&s);
     for (long i = 0; i < 2400 * 3; i++) {
@@ -1472,13 +1476,16 @@ static long t400_run(long odp_at, int *fallback_at)
 static void test_v42_answerer_t400_on_received_bits(void)
 {
     int fallback_at;
-    long detected = t400_run(1200, &fallback_at);
+    long detected = t400_run(1200, 0, &fallback_at);
 
     CHECK(detected > 1200 && fallback_at < 0,
           "V.42 answerer: ODP 0.5 s in is seen though transmit leads receive by 506 ms (7.2.1.3)");
-    detected = t400_run(-1, &fallback_at);
+    detected = t400_run(-1, 0, &fallback_at);
     CHECK(detected < 0 && fallback_at >= 1790 && fallback_at <= 1810,
           "V.42 answerer: no ODP falls back after T400 = 750 ms of received bits (9.1.1)");
+    detected = t400_run(-1, 4800, &fallback_at);
+    CHECK(detected < 0 && fallback_at >= 3590 && fallback_at <= 3610,
+          "V.42 answerer: T400 is 750 ms at the receive rate where that is the faster (9.1.1)");
 }
 
 static void test_mnp_alternative_then_v14_fallback(void)
