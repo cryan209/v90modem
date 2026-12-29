@@ -39,6 +39,7 @@ DIR=$SRV_DIR/artifacts/$NAME
 case "$ACCT" in 290[5-9]) LAW=SIP_FORCE_PCMA=1 ;; *) LAW=SIP_FORCE_PCMU=1 ;; esac
 
 export ME_V8_SMARTLINK_COMPAT=${ME_V8_SMARTLINK_COMPAT:-1}
+export ME_V92_JP_PHASE=${ME_V92_JP_PHASE:-rounded}
 envs=$(env | grep -E '^(ME|V34|V90|V92|VPCM|V42|V44|DS)_' | sed 's/^/-e /' | tr '\n' ' ')
 slmenvs=$(env | grep -E '^(SLM|DM)_[A-Z0-9_]*=' | grep -vE '^(SLM_(ACCT|PEER)|DM_RS_HEADROOM)=' | sed 's/^/-e /' | tr '\n' ' ')
 

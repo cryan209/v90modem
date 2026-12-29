@@ -26,9 +26,13 @@ typedef struct {
      * acquired reference, for the Jp phase (v92_su_jp_phase). */
     double phase_i, phase_q;
     unsigned phase_blocks;
+    /* Jp's actual 16-bit fraction, including explicit compatibility modes.
+     * Cache the rotation so final Su-bar can be detected at its new phase. */
+    double jp_cos, jp_sin;
 } v92_su_t;
 void v92_su_init(v92_su_t *s, bool alaw);
 v92_su_event_t v92_su_put(v92_su_t *s, uint8_t cw);
+void v92_su_set_jp_phase(v92_su_t *s, uint16_t fraction);
 /* 9.5.1.1.6-8 / Table 22 bits 18:33: the fraction of a symbol, [0, 1), by
  * which the analogue modem should extend Su so that the network A/D samples
  * its pulse on the peak, from the phase of the 144T Su's 1333 1/3 Hz

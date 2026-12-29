@@ -30,6 +30,13 @@ the QC harness) to test the standards-default timing. Do not set it on the
 general dial-in service: the original ZyXEL Elite times out before that delayed
 JM. This is a V.8 timing option, not an echo canceller change.
 
+**V.92 Jp phase:** the default now transmits the measured fractional Su
+extension (Table 22). The same SmartLink harnesses select
+`ME_V92_JP_PHASE=rounded` because that older DSP advances rather than
+extends Su. Override with `ME_V92_JP_PHASE=exact` for a matched test;
+the general engine should not be configured with the legacy rounding merely
+because SmartLink needs it.
+
 The same SmartLink DSP can be run on this machine against the engine with no
 SIP, PBX or container.  `audio_sock_modem` (repo root) is the engine on a Unix
 socket carrying G.711 codewords at 8 kHz, lockstep (n in, n out -- the byte

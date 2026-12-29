@@ -28,6 +28,7 @@ or the makefile, `s` a script, `d` a current doc, `h` `docs/project_history.md`
 | `ME_MODE` | modem_engine.c | Power-on modulation offer (`--mode`); `AT+MS` overrides it per call. |
 | `ME_V90_ROLE` | modem_engine.c | `digital` (default) or `analogue` for V.90/V.92. |
 | `ME_V92_PCM_UPSTREAM` | modem_engine.c | Offer V.92 PCM upstream (Table 18). |
+| `ME_V92_JP_PHASE` | modem_engine.c | Default exact Table 22 fractional Su extension. rounded selects old SmartLink-safe 0/T/2, off sends zero, numeric [0,1) forces that fraction. |
 | `ME_V90_UPSTREAM_3429` | modem_engine.c | 1 enables V.90 6.2's optional 3429-baud upstream (to 33600): as the digital modem INFO0d bit 40 and INFO1d's 3429 row, as the analogue modem 3429 when offered. Off until the live V.34 fallbacks are fixed (docs/dmodem_interop.md). |
 | `ME_DATA_FRAMING` | modem_engine.c | Force `v14` or `lapm`; normally `AT+ES` decides. |
 | `ME_DATA_COMPRESSION` | modem_engine.c | Force a compressor; normally `AT+DS`/`AT+DS44` decide. |
@@ -72,7 +73,7 @@ or the makefile, `s` a script, `d` a current doc, `h` `docs/project_history.md`
 | `ME_G711_CAPTURE` | line_supervisor_test.c, modem_engine.c | Record the wire codewords both ways. |
 | `VPCM_ME_VERBOSE` | modem_engine.c | Engine log verbosity. |
 
-## Live-path switches (186, 16 with no test/script/doc reference)
+## Live-path switches (185, 16 with no test/script/doc reference)
 
 | name | read in | default | refs | nearest comment |
 |---|---|---|---|---|
@@ -223,7 +224,6 @@ or the makefile, `s` a script, `d` a current doc, `h` `docs/project_history.md`
 | `ME_V92_FULL_TRELLIS` | v92_upstream_data.c |  | d | ME_V92_FULL_TRELLIS=1: experimental complete 4D branch metrics. |
 | `ME_V92_JD_EXTRA_REPS` | v90.c |  | d | to move everything after Jd without changing the upstream path. |
 | `ME_V92_JD_SKIP_REPS` | v90.c |  | d | reps (ME_V92_JD_EXTRA_REPS) with no shift in time. |
-| `ME_V92_JP_PHASE` | modem_engine.c |  | d | 2026-11-24), and a number in [0, 1) sends that. |
 | `ME_V92_JP_STATES` | v90.c |  | d | replaces it on §9.5-retrained attempts only. |
 | `ME_V92_JP_STATES_RETRAIN` | v90.c |  | d | replaces it on §9.5-retrained attempts only. |
 | `ME_V92_PRECODER` | modem_engine.c |  | td | ME_V92_PRECODER: 0 no 6.4.2 coefficients, 2 precode whatever the gain, 3 unprecoded + DFE. |

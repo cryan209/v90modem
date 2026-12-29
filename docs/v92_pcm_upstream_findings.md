@@ -453,8 +453,9 @@ Tone-A retrain in 4 of 4 calls, so we add the T/2 to the first Su instead.
 **SmartLink applies the fraction backwards.** It advances where Table 22 says
 extend. Asked for 0.247T, its second TRN1u came 0.247T earlier and its
 response was nearly one tap (1362 with neighbours 23 and -225). ESS
-extends, as the text says. Only 0 and T/2 mean the same both ways, so by
-default the measured extension is **rounded to 0 or T/2**. That leaves at
+extends, as the text says. Only 0 and T/2 mean the same both ways, so the
+November implementation **rounded to 0 or T/2** (now opt-in:
+`ME_V92_JP_PHASE=rounded`; see the December follow-up below). That leaves at
 most T/4 on either kind of modem, a main tap of about 86% or more. Sent
 exactly, the fraction put SmartLink T/2 off: 1159 against 558, and two
 Tone A retrains. D-Modem's digital modem always sends 0x8000 ("back to the
@@ -498,6 +499,64 @@ calls, slmodemd dialling us (`vg_qc.sh`, PQC=0):
   the rounded extension is 0 and Jp is the same as before.
 - Forced to T/2 (`ME_V92_JP_PHASE=0.5`), 2 of 2 calls trained the same way,
   at 36000. A nonzero Jp fraction does not upset slmodemd's Jp handling.
+
+### 2026-12-30: exact Jp phase by default; two receiver fixes
+
+V.92 Table 22 bits 18:33 and 9.5.2.1.8 specify a fractional extension
+in [0,1)T. The original 3453C 2.3.33 Courier firmware benefits from
+the measured extension. In six matched outbound cases at pre-call
+delays 0..5 ms, all 32 KiB each way were exact on both settings:
+old rounding selected 36,000 or 34,666 up (mean 35,555), exact selected
+38,666 or 36,000 (mean 37,777). The first four calls improved 7.9 to
+7.4 s for simultaneous 32 KiB payload, with unchanged 52,000 down.
+Incoming calls were more mixed: 38,666 rounded, 36,000–38,666 exact,
+all payloads exact. It is a timing correction, not a universal rate boost.
+
+**Bug 1 (final Su-bar polarity detector):** our original comparison
+required the final bar to be reversed by about 180 degrees relative
+to returned Su; it ignored the actual Jp adjustment. On libv90modem
+0.10.5 with a simulated analogue-to-digital 65-tap fractional-delay
+filter (0.65T, 8 kHz samples, both G.711 laws), the returned Su's
+fundamental was +129 degrees. Jp asked for 0.850T, so the final bar
+was near 0 degrees, exactly the reversed phase plus 51 degrees.
+The receiver missed it and searched in the middle of TRN1u instead:
+raw sign correlation 0.414 at sample 76566. Independent correlation
+against the actual GPA reference locates second TRN1u at 74690, all
+256 signs agree (absolute polarity), within one sample of the old
+rounded path. Pass the actual emitted Jp into `v92_su`; compare with
+the intended extension and also the ignored/advanced alternatives.
+The phase shift alone does not satisfy the reversal gate. The
+retained 910-codeword excerpt reports the final bar at sample 761,
+nine samples before the reference TRN1u start. 1,152 synthetic
+extension/advance/ignored/negative-control cases pass.
+
+**Bug 2 (moderate split-pulse timing basin):** under the 0.2T simulator,
+Jp asks for 0.301T. TRN1u had a near-integer pulse at -0.020 samples
+(83% of energy in its main tap), but the held equaliser's 0.24
+neighbour ratio was below the old 0.35 split threshold. The resulting
+159.2 DS0 residual meant no designable CPd, forcing V.90. For a genuine
+fractional Jp, use 0.20 instead; the existing near-one-tap guard still
+applies, and whole/half-symbol requests keep 0.35. Retiming to the
+measured pulse and solving the taps restored V.92 on both laws.
+
+| Simulated fractional delay | old rounded upstream (µ/A) | exact with both fixes (µ/A) |
+|---|---:|---:|
+| 0T | 28,000 / 28,000 | 28,000 / 28,000 |
+| 0.2T | 24,000 / 28,000 | 32,000 / 32,000 |
+| 0.65T | 32,000 / 32,000 | 32,000 / 32,000 |
+
+All 12 calls transfer 16 KiB per direction byte-perfect and hold four
+seconds, V.92 throughout the payload. Before the fixes, exact at
+0.65T on both laws and 0.2T µ-law fell back to V.90. The current
+default is exact; `ME_V92_JP_PHASE=rounded` preserves the existing
+0/T/2 SmartLink workaround and the dedicated SmartLink test harnesses
+opt in explicitly. With the final build, another eight matched native
+3453C calls (both directions, pre-call delays 0 and 3 ms) transferred
+64 KiB each way, exact on both timing policies. Both outbound exact
+arms delivered the 64 KiB in 14.7 s versus 15.8 s rounded; one incoming
+exact arm reached 36,000 rather than 38,666, so no general rate-increase
+claim. The 79 focused V.92 engine, Su and Phase-3 line regressions all
+pass with the exact default. No physical ATA/SIP line was changed or qualified.
 
 ### ESS μ-law's first B1u miss was the Phase 3 equaliser's timing basin (2026-11-24)
 

@@ -21517,24 +21517,24 @@ static void v92_su_rx_reset_locked(void)
  * on the ISI capped it at about 30000.  On the peak its response is one
  * tap (29-31 dB with no prefilter at all).
  *
- * The extension (v92_su_jp_phase, from the Su before Su-bar, with Su-bar's
- * half symbol) is sent rounded to 0 or T/2.  SmartLink applies the
- * fraction as an ADVANCE (line taps: asked for 0.247T, its second TRN1u
- * came 0.247T earlier), ESS as the extension Table 22 says, and only 0 and
- * T/2 mean the same both ways.  That leaves at most T/4 on either, a main
- * tap of about 86% or more; the exact fraction put SmartLink T/2 off.
- * ME_V92_JP_PHASE=exact sends it unrounded, =off sends zero (as before
- * 2026-11-24), and a number in [0, 1) sends that. */
+ * Send the measured extension by default (Table 22, 9.5.2.1.8).
+ * SmartLink applies the fraction as an ADVANCE (line taps: asked for
+ * 0.247T, its second TRN1u came 0.247T earlier), so retain the old 0/T/2
+ * rounding only for an explicitly selected peer. The final Su-bar
+ * receiver and second TRN1u timing solver now account for fractional Jp.
+ * ME_V92_JP_PHASE=rounded opts into the old SmartLink-safe correction;
+ * =exact is the default, =off sends zero, and a number in [0, 1) sends that. */
 static void me_v92_jp_phase_locked(void)
 {
     const char *env = getenv("ME_V92_JP_PHASE");
-    bool exact = env && strcmp(env, "exact") == 0;
+    bool rounded = env && strcmp(env, "rounded") == 0;
+    bool exact = !env || !*env || strcmp(env, "exact") == 0;
     double f = 0.0, sent;
     unsigned blocks = 0;
     char how[96];
     long code;
 
-    if (env && *env && !exact) {
+    if (!exact && !rounded) {
         bool off = strcmp(env, "off") == 0;
 
         sent = off ? 0.0 : atof(env);
@@ -21545,7 +21545,7 @@ static void me_v92_jp_phase_locked(void)
     } else {
         sent = exact ? f : (f >= 0.25 && f < 0.75 ? 0.5 : 0.0);
         snprintf(how, sizeof(how), "Su measures %.3fT%s", f,
-                 exact ? ", exact (ME_V92_JP_PHASE)" : ", rounded to 0 or T/2");
+                 exact ? ", exact" : ", rounded to 0 or T/2 (ME_V92_JP_PHASE)");
     }
     sent -= floor(sent);
     code = lround(sent*65536.0);
@@ -21553,6 +21553,8 @@ static void me_v92_jp_phase_locked(void)
         code = 0;
     if (!g_v90 || !v90_set_v92_jp_phase(g_v90, (uint16_t)code))
         return;
+    v92_su_set_jp_phase(&g_v92_su_rx, (uint16_t)code);
+    v92_p3_rx_set_jp_phase(&g_v92_p3_rx, (uint16_t)code);
     ME_LOG("[ME] V.92 9.5.1.1.8: Jp asks for a %.3fT Su extension (%ld/65536, %s, %u Su blocks)\n",
            code/65536.0, code, how, blocks);
 }

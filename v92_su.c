@@ -16,7 +16,17 @@ void v92_su_init(v92_su_t *s, bool alaw)
     memset(s, 0, sizeof(*s));
     s->lock = -1;
     s->alaw = alaw;
+    s->jp_cos = 1.0;
 }
+void v92_su_set_jp_phase(v92_su_t *s, uint16_t fraction)
+{
+    /* 8.6.4 Table 22, 9.5.2.1.8: final Su-bar extends by [0,1) T.
+     * The six-symbol fundamental rotates by [0,pi/3). */
+    const double angle = (2.0*M_PI/6.0)*(fraction/65536.0);
+    s->jp_cos = cos(angle);
+    s->jp_sin = sin(angle);
+}
+
 v92_su_event_t v92_su_put(v92_su_t *s, uint8_t cw)
 {
     int sample = s->alaw ? alaw_to_linear(cw) : ulaw_to_linear(cw);
@@ -100,9 +110,22 @@ v92_su_event_t v92_su_put(v92_su_t *s, uint8_t cw)
             } else if (s->stage == V92_SU_BAR && s->stable >= 1
                        && dot > .35*sqrt(reference*energy)) {
                 event = V92_SU_RETURNED;
-            } else if ((s->stage == V92_SU_ACQUIRED || s->stage == V92_SU_RETURNED)
-                       && s->stable >= 1 && dot < -.85*sqrt(reference*energy)) {
-                event = s->stage == V92_SU_ACQUIRED ? V92_SU_BAR : V92_SU_FINAL;
+            } else if (s->stage == V92_SU_ACQUIRED && s->stable >= 1
+                       && dot < -.85*sqrt(reference*energy)) {
+                event = V92_SU_BAR;
+            } else if (s->stage == V92_SU_RETURNED && s->stable >= 1) {
+                /* A valid Jp moves the final 24T+fraction Su-bar itself.
+                 * Compare against the commanded extension (Table 22).
+                 * libv90modem's 0.850T extension moved the reversed bin
+                 * by +51 degrees: the old zero-shift dot cutoff missed
+                 * it and falsely found a much later periodic TRN1u block.
+                 * Also tolerate an ignored adjustment or the old SmartLink
+                 * advance convention. All three hypotheses remain at
+                 * least 120 degrees from unchanged Su. */
+                double cross = im*s->reference_i-re*s->reference_q;
+                double shifted = dot*s->jp_cos - fabs(cross*s->jp_sin);
+                if (fmin(dot, shifted) < -.85*sqrt(reference*energy))
+                    event = V92_SU_FINAL;
             }
             if (event) {
                 s->stage = event;

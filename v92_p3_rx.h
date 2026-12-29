@@ -181,6 +181,7 @@ typedef struct {
     int      trn1u2_score_x1000; /* raw-sign correlation at that start */
     int      trn1u2_agree_x10;   /* equalised agreement after retraining */
     int      trn1u2_direct_lu;   /* measured constant raw G.711 level, or zero */
+    uint16_t trn1u2_jp_phase; /* actual Table 22 extension sent for this training pass */
     int      trn1u2_state;   /* 0 not expected, 1 searching, 3 retraining,
                                 2 trained, -1 refused */
     int      follow_sample;  /* DS0 sample of the newest codeword followed */
@@ -309,6 +310,7 @@ int v92_p3_rx_follow_ff(const v92_p3_rx_t *rx, double *out, int n);
  * held equaliser's decisions, which decision feedback fed through Su can
  * leave propagating its own errors -- then retrains on it data-aided and
  * runs decision-directed after it. */
+void v92_p3_rx_set_jp_phase(v92_p3_rx_t *rx, uint16_t phase);
 void v92_p3_rx_expect_trn1u2(v92_p3_rx_t *rx, int sample_index);
 
 /* 1 once the second TRN1u is found (score >= 0.50 at its start) and the

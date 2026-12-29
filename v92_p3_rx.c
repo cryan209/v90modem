@@ -1408,6 +1408,13 @@ trn1u_wait:
  * (0.025 off on the clean loopback, where moving to it cost 4.3 -> 13.5 DS0
  * through TRN2u). */
 #define TRN1U2_SPLIT_MIN 0.35
+/* With a genuine fractional extension the second pulse can already be
+ * nearly on the sampling instant while the old taps retain moderate
+ * split-pulse ISI. libv90modem on a 0.2T simulated delay held 0.24 split,
+ * measured -0.020T, and the conservative gate prevented a fresh solve.
+ * Lower the retime threshold only for a nontrivial fractional request,
+ * not the old whole/half-symbol path. */
+#define TRN1U2_FRACTIONAL_SPLIT_MIN 0.20
 
 static bool trn1u2_pulse_phase(const v92_p3_rx_t *rx, int start, double *delta,
                                double *main_share)
@@ -1516,7 +1523,11 @@ static void trn1u2_search(v92_p3_rx_t *rx)
             double want = delta - floor(delta);
             double move = want - (eq->tau - floor(eq->tau));
             double split = trn1u2_tap_split(eq);
-            bool act = split >= TRN1U2_SPLIT_MIN;
+            unsigned phase = rx->trn1u2_jp_phase & 0x7fff;
+            /* 0.02T tolerance around 0, T/2 and 1T. */
+            bool fractional = phase > 1311 && phase < 32768 - 1311;
+            bool act = split >= (fractional ? TRN1U2_FRACTIONAL_SPLIT_MIN
+                                             : TRN1U2_SPLIT_MIN);
 
             move -= floor(move + 0.5);
             fprintf(stderr, "[P3RX] second TRN1u: pulse %+.3f samples from its start "
@@ -1633,6 +1644,12 @@ int v92_p3_rx_follow_ff(const v92_p3_rx_t *rx, double *out, int n)
     for (int i = 0; i < n; i++)
         out[i] = rx->follow_ff[i];
     return n;
+}
+
+void v92_p3_rx_set_jp_phase(v92_p3_rx_t *rx, uint16_t phase)
+{
+    if (rx)
+        rx->trn1u2_jp_phase = phase;
 }
 
 void v92_p3_rx_expect_trn1u2(v92_p3_rx_t *rx, int sample_index)

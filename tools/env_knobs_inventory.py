@@ -27,6 +27,7 @@ SETTINGS = [
     ("ME_MODE", "Power-on modulation offer (`--mode`); `AT+MS` overrides it per call."),
     ("ME_V90_ROLE", "`digital` (default) or `analogue` for V.90/V.92."),
     ("ME_V92_PCM_UPSTREAM", "Offer V.92 PCM upstream (Table 18)."),
+    ("ME_V92_JP_PHASE", "Default exact Table 22 fractional Su extension. rounded selects old SmartLink-safe 0/T/2, off sends zero, numeric [0,1) forces that fraction."),
     ("ME_V90_UPSTREAM_3429", "1 enables V.90 6.2's optional 3429-baud upstream (to 33600): as the digital modem INFO0d bit 40 and INFO1d's 3429 row, as the analogue modem 3429 when offered. Off until the live V.34 fallbacks are fixed (docs/dmodem_interop.md)."),
     ("ME_DATA_FRAMING", "Force `v14` or `lapm`; normally `AT+ES` decides."),
     ("ME_DATA_COMPRESSION", "Force a compressor; normally `AT+DS`/`AT+DS44` decide."),
