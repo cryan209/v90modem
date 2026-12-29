@@ -1877,8 +1877,12 @@ the hardware and each fixed against the native server's own downstream:
    capture's alphabet). We sent the low set, the Courier measured E against
    the wrong levels, its rate metric fell under the floor and it retrained:
    the `MP none` failure of every call on 14 November. On a perfect emulated
-   line with the Courier at S58=0, `ME_X2_HIGH_POWER=0` reproduces that
-   failure exactly, and without it the call connects.
+   line with the Courier at S58=0, sending the low set while announcing the
+   other reproduced that failure exactly. `ME_X2_HIGH_POWER=0` now withdraws
+   the bit as well, and callers then use the low set. IBM's 56K PC Card with
+   TC 1.10.17a needs that: it announces the bit, but its DSP image has only
+   E's -6 dBm table and none of the data ones, and it fails the same way
+   against Ie030002 with S58=16.
 2. **The startup record.** The native server sends no alignment group and
    does not reset at startup: E's mapper and scrambler run on (40002 ones)
    and the record starts on the next six-sample frame boundary, every 96

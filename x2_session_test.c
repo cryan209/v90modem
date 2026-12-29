@@ -66,6 +66,20 @@ static void phase2_exchange_at(x2_session_t *s,unsigned block,unsigned turn)
     assert(s->stage==X2_MARKER_WAIT);
 }
 static void phase2_exchange(x2_session_t *s,unsigned block) { phase2_exchange_at(s,block,720); }
+/* The -6 dBm constellation is used when both ends offer it, and
+ * ME_X2_HIGH_POWER=0 stops offering it as well as using it. */
+static void high_power_test(void)
+{
+    for(unsigned off=0;off<2;++off) {
+        x2_session_t s;uint32_t body;
+        if(off)setenv("ME_X2_HIGH_POWER","0",1);
+        x2_session_init(&s);
+        assert(x2_info_decode(s.info_bits+12,17,&body)==0 && body==(off?0x39ff:0x3dff));
+        rx_frame(&s,0x257b,17,7);
+        assert(s.peer_info_valid && s.high_power==!off);
+    }
+    unsetenv("ME_X2_HIGH_POWER");
+}
 static void info_recovery_test(void)
 {
     x2_session_t s;uint8_t pcm[2048];
@@ -563,6 +577,6 @@ static void reneg_bound_test(void)
 }
 int main(int argc,char **argv)
 {
-    codec_test();info_recovery_test();early_b_reversal_test();phase2_test();training_test();s_bar_test();record_test();source_activation_test();reneg_from_index6_test();reneg_record_length_test();reneg_bound_test();upstream_e_test(argc>1?argv[1]:NULL);if(argc>1)capture_test(argv[1]);
+    codec_test();high_power_test();info_recovery_test();early_b_reversal_test();phase2_test();training_test();s_bar_test();record_test();source_activation_test();reneg_from_index6_test();reneg_record_length_test();reneg_bound_test();upstream_e_test(argc>1?argv[1]:NULL);if(argc>1)capture_test(argv[1]);
     puts("x2 session: INFO codecs, marker semantics, received gates, 105 I-modem frames, recorded MP/E, payload activation, renegotiation from index 6, its record length at every MD and its Tone A/deadline bounds passed");return 0;
 }

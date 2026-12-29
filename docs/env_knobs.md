@@ -236,7 +236,7 @@ or the makefile, `s` a script, `d` a current doc, `h` `docs/project_history.md`
 | `ME_X2_CLIENT_RENEG_INDEX` | modem_engine.c | (int | td | carrier and baud phase (V.90 9.6's seam). |
 | `ME_X2_CLIENT_SILENCE_MS` | modem_engine.c | 1000 | t | Once per call: from the first data mode, not again after |
 | `ME_X2_CONTROL_LAW` | modem_engine.c |  | sd |  |
-| `ME_X2_HIGH_POWER` | x2_session.c |  | d | ME_X2_HIGH_POWER=0: a TEST of the old behaviour, the low set |
+| `ME_X2_HIGH_POWER` | x2_session.c |  | d | 0: do not offer the -6 dBm constellation (IBM's TC 1.10.17a needs this) |
 | `ME_X2_LEC` | modem_engine.c | 1 | d |  |
 | `ME_X2_RETRAIN_ON_LOSS` | modem_engine.c | 0 | td | itself when ITS receiver fails (9.5.2.1), which we now answer. |
 | `ME_X2_SERVER_SILENCE_MS` | modem_engine.c | 1000 | t | ME_X2_SERVER_SILENCE_AFTER_MS=<a>, ME_X2_SERVER_SILENCE_MS=<d>: a TEST |
