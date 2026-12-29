@@ -669,7 +669,9 @@ proper phase adjustment" and completes Jd, so the repetition count is
 ours. After Su-bar, Jd is now held one whole repetition (9 ms) at a time
 until the scrambler reaches a listed state (547923, 38969c), and only when
 one is within 8 repetitions; otherwise Jp starts as before
-(`v92_jd_hold_for_jp()`, `ME_V92_JP_STATES=none` turns it off).
+(`v92_jd_hold_for_jp()`). As of 2026-12-30 this is opt-in, not a general
+default: `ME_V92_JP_STATES=smartlink` preserves these exact initial/retrain
+lists. Other modems finish the current Jd; `none` explicitly disables the hold.
 
 The obvious alternative was to load a fixed state into the scrambler at
 Jp. 8.6.3 constrains only the differential encoder, and the analogue
@@ -796,3 +798,15 @@ it sends Tone A, the digital modem detects it and responds under 9.7.1.2,
 and both laws again transfer 32 KiB exact in each direction without reopening
 LAPM. The probe uses received samples since data entry, not wall time.
 These are software loopback checks, not hardware qualification.
+
+### 2026-12-30: isolate the SmartLink Jd hold
+
+The normal path now completes the current Jd after Su-bar rather than
+searching for a preferred scrambler state. The SmartLink-only harnesses
+explicitly select `ME_V92_JP_STATES=smartlink`, retaining both legacy lists
+and the eight-repetition bound. `v92_startup_test --jp-policy` checks the
+transmitted boundary at 4,752 symbols on the normal path and 4,896/4,968
+for the initial/retrain SmartLink profile. The old default fails this test;
+all 16 new policy cases and 81 focused V.92 regression rows passed.
+The native CourierEmu both-role, both-law checks are recorded in
+[the Courier peer fixture](../tools/courier_peer/README.md).

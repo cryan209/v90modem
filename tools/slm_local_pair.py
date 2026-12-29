@@ -127,6 +127,7 @@ def main():
     # This harness explicitly targets the old SmartLink DSP, not a generic peer.
     env.setdefault("ME_V8_SMARTLINK_COMPAT", "1")
     env.setdefault("ME_V92_JP_PHASE", "rounded")
+    env.setdefault("ME_V92_JP_STATES", "smartlink")
     for kv in args.ours_env:
         k, v = kv.split("=", 1)
         env[k] = v

@@ -77,7 +77,7 @@ fi
 KILL_OURS='for p in $(ps -eo pid=,args= | awk "/[s]ip_v90_modem .*--local-port 5074 /{print \$1}"); do kill $p; done'
 
 ox "$KILL_OURS; sleep 1; mkdir -p $DIR; rm -f /tmp/v90slm; pkill -f '[c]at /tmp/v90slm'; true"
-ox "cd ${SRV_DIR:-/root/v90modem} && ( env ME_V8_SMARTLINK_COMPAT=1 ME_V92_JP_PHASE=rounded SIP_FORCE_PCMU=1 ME_JB_MS=40 ME_MODE=v92 ME_LAPM_XID_OPTION_OCTETS=auto VPCM_G711_TAP_DIR=$DIR $OURS_ENV \
+ox "cd ${SRV_DIR:-/root/v90modem} && ( env ME_V8_SMARTLINK_COMPAT=1 ME_V92_JP_PHASE=rounded ME_V92_JP_STATES=smartlink SIP_FORCE_PCMU=1 ME_JB_MS=40 ME_MODE=v92 ME_LAPM_XID_OPTION_OCTETS=auto VPCM_G711_TAP_DIR=$DIR $OURS_ENV \
     nohup timeout $((HOLD + 90)) ./sip_v90_modem --sip-server asterisk.net.cryan.nz --username $OUR_ACCT --password $OUR_ACCT \
     --local-port 5074 --rtp-port 14100 --pty-link /tmp/v90slm --verbose > $DIR/server.log 2>&1 & ); sleep 5"
 ox "stty -F /tmp/v90slm raw -echo; ( cat /tmp/v90slm > $DIR/pty-rx.bin & ) ; true"

@@ -22676,7 +22676,7 @@ static void prepare_v90_phase3_locked(void)
                      * Jp states, 250 ms with Jp 38969c 1.20-1.26 (4/4
                      * trained, PCM upstream kept), 250 ms alone 1.81, 500 ms
                      * 1.78-1.98.  So V.92 retrains wait 250 ms (and
-                     * v92_jp_states() takes 38969c). */
+                     * the SmartLink ME_V92_JP_STATES profile takes 38969c). */
                     if (g_v92_active)
                         retrain_delay = 250;
                     /* ME_V90_RETRAIN_SD_DELAY_MS (diagnostic): one delay

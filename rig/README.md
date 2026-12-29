@@ -37,6 +37,13 @@ extends Su. Override with `ME_V92_JP_PHASE=exact` for a matched test;
 the general engine should not be configured with the legacy rounding merely
 because SmartLink needs it.
 
+**V.92 Jd repetitions:** the normal transmitter completes its current Jd
+after Su-bar (9.5.1.1.8). On the SmartLink rigs,
+`ME_V92_JP_STATES=smartlink` explicitly selects the old two-state list
+(`547923,38969c` initially, `38969c` on retrain). It may hold up to eight
+extra Jd sequences, without resetting the scrambler. Use
+`ME_V92_JP_STATES=none` to compare unmodified timing.
+
 The same SmartLink DSP can be run on this machine against the engine with no
 SIP, PBX or container.  `audio_sock_modem` (repo root) is the engine on a Unix
 socket carrying G.711 codewords at 8 kHz, lockstep (n in, n out -- the byte

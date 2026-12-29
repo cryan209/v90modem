@@ -202,7 +202,7 @@ or the makefile, `s` a script, `d` a current doc, `h` `docs/project_history.md`
 | `ME_V90_T3_NO_EARLY_CARRIED` | v34rx.c |  | d | The early windows try the templates alone, except for a peer whose last |
 | `ME_V90_T3_NO_FAST` | v34rx.c |  | d | An early look found no B1: the next 125 ms, no budget spent. |
 | `ME_V90_T3_NO_PRELUDE` | v34rx.c |  | d |  |
-| `ME_V90_TRN1D_SYMBOLS` | v90.c |  | sdh | 24796T (3.1 s) of Jd wait. |
+| `ME_V90_TRN1D_SYMBOLS` | v90.c |  | ctsdh | 24796T (3.1 s) of Jd wait. |
 | `ME_V90_TRN2D_SYMBOLS` | v90.c |  | tsdh |  |
 | `ME_V90_UPSTREAM_ADAPT` | modem_engine.c | 1 | d |  |
 | `ME_V90_UPSTREAM_MAX_BPS` | modem_engine.c |  | tsd | mask: otherwise INFO1d can advertise 31200 while MP/B1 expect 21600. |
@@ -222,10 +222,10 @@ or the makefile, `s` a script, `d` a current doc, `h` `docs/project_history.md`
 | `ME_V92_DROP_SUVU` | modem_engine.c | 0 | td | ME_V92_DROP_SUVU=1: test hook, the digital side never hears the SUVu or |
 | `ME_V92_ENABLE` | modem_engine.c | 0 | td | under the ME_V92_ENABLE compatibility alias.  False for an unknown name. |
 | `ME_V92_FULL_TRELLIS` | v92_upstream_data.c |  | d | ME_V92_FULL_TRELLIS=1: experimental complete 4D branch metrics. |
-| `ME_V92_JD_EXTRA_REPS` | v90.c |  | d | to move everything after Jd without changing the upstream path. |
-| `ME_V92_JD_SKIP_REPS` | v90.c |  | d | reps (ME_V92_JD_EXTRA_REPS) with no shift in time. |
-| `ME_V92_JP_STATES` | v90.c |  | d | replaces it on §9.5-retrained attempts only. |
-| `ME_V92_JP_STATES_RETRAIN` | v90.c |  | d | replaces it on §9.5-retrained attempts only. |
+| `ME_V92_JD_EXTRA_REPS` | v90.c |  | td | to move everything after Jd without changing the upstream path. |
+| `ME_V92_JD_SKIP_REPS` | v90.c |  | td | reps (ME_V92_JD_EXTRA_REPS) with no shift in time. |
+| `ME_V92_JP_STATES` | v90.c |  | ctsd | replaces it on §9.5-retrained attempts only. |
+| `ME_V92_JP_STATES_RETRAIN` | v90.c |  | ctd | replaces it on §9.5-retrained attempts only. |
 | `ME_V92_PRECODER` | modem_engine.c |  | td | ME_V92_PRECODER: 0 no 6.4.2 coefficients, 2 precode whatever the gain, 3 unprecoded + DFE. |
 | `ME_V92_RN` | modem_engine.c |  | t | ME_V92_RN=0: no digital-initiated V.92 9.8 rate renegotiation. |
 | `ME_V92_RN_MAX` | modem_engine.c | 2 | td | ME_V92_RN_MAX: digital-initiated V.92 9.8 renegotiations per call. |

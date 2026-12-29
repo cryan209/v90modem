@@ -1307,6 +1307,71 @@ static void test_spec_scr(bool alaw)
     printf("PASS: amended SCR GPC/differential continuity %s\n", alaw ? "PCMA" : "PCMU");
 }
 
+/* V.92 9.5.1.1.8: finish the current Jd after measuring Su-bar,
+ * not two or three additional repetitions selected for a particular DSP.
+ * From 20004 TRN1d symbols and the full Jd mask, the real transmitted
+ * scrambler is 4da0f8 at repetition 66, 547923 at 68, 38969c at 69.
+ * Verify the phase boundary itself, not an internal enable flag. */
+static void test_jp_policy_case(bool alaw, bool retrained,
+                                const char *profile, const char *override,
+                                int expected_repetitions)
+{
+    if (profile) setenv("ME_V92_JP_STATES", profile, 1);
+    else unsetenv("ME_V92_JP_STATES");
+    if (override) setenv("ME_V92_JP_STATES_RETRAIN", override, 1);
+    else unsetenv("ME_V92_JP_STATES_RETRAIN");
+    v90_state_t *tx = v90_init_data_pump(alaw ? V90_LAW_ALAW : V90_LAW_ULAW);
+    assert(tx);
+    v90_enable_v92_phase3(tx);
+    v90_enable_v92_mode(tx);
+    v90_enable_v92_native_cpu_rx(tx);
+    v90_start_phase3(tx, 78);
+    v90_set_retrained_attempt(tx, retrained);
+    assert(v90_handle_rx_event(tx, V90_RX_EVENT_J));
+    uint8_t cw;
+    for (int i = 0; i < 40000 && v90_get_tx_phase(tx) != V90_TX_JD; i++)
+        assert(v90_phase3_tx_codewords(tx, &cw, 1) == 1);
+    assert(v90_get_tx_phase(tx) == V90_TX_JD);
+    int n = 0;
+    while (n < 65*72 + 1) {
+        assert(v90_phase3_tx_codewords(tx, &cw, 1) == 1);
+        n++;
+    }
+    assert(v90_handle_rx_event(tx, V90_RX_EVENT_SU));
+    assert(v90_handle_rx_event(tx, V90_RX_EVENT_SU_BAR));
+    while (v90_get_tx_phase(tx) == V90_TX_JD && n < 80*72) {
+        assert(v90_phase3_tx_codewords(tx, &cw, 1) == 1);
+        n++;
+    }
+    assert(v90_get_tx_phase(tx) == V90_TX_JP);
+    fprintf(stderr, "Jp policy %s %s %s %s: %d Jd symbols (expected %d)\n",
+            alaw ? "PCMA" : "PCMU", retrained ? "retrain" : "initial",
+            profile ? profile : "default", override ? override : "-",
+            n, expected_repetitions*72);
+    assert(n == expected_repetitions*72);
+    v90_free(tx);
+}
+
+static void test_jp_policy(void)
+{
+    setenv("ME_V90_TRN1D_SYMBOLS", "20004", 1);
+    unsetenv("ME_V90_MAX_DOWNSTREAM_RATE");
+    unsetenv("ME_V92_JD_EXTRA_REPS");
+    unsetenv("ME_V92_JD_SKIP_REPS");
+    for (int law = 0; law < 2; law++) {
+        test_jp_policy_case(law, false, NULL, NULL, 66);
+        test_jp_policy_case(law, true, NULL, NULL, 66);
+        test_jp_policy_case(law, false, "smartlink", NULL, 68);
+        test_jp_policy_case(law, true, "smartlink", NULL, 69);
+        test_jp_policy_case(law, true, "smartlink", "382005", 70);
+        test_jp_policy_case(law, false, "none", NULL, 66);
+        test_jp_policy_case(law, false, "79fcae", NULL, 67);
+        /* A target more than eight repetitions away cannot delay Jp. */
+        test_jp_policy_case(law, false, "000000", NULL, 66);
+    }
+    puts("PASS: 16 Jd/Jp timing policy cases, both G.711 laws");
+}
+
 /* BinModem audit findings 4, 6, 7, 9: V.90 Table 14 control-frame handling. */
 static int v90_cp_handler_calls;
 static void v90_cp_count_handler(void *user, const vpcm_cp_diag_t *diag)
@@ -1399,6 +1464,10 @@ static void test_v90_cpt_small_drn(void)
 
 int main(int argc, char **argv)
 {
+    if (argc == 2 && !strcmp(argv[1], "--jp-policy")) {
+        test_jp_policy();
+        return 0;
+    }
     if (argc == 2 && !strcmp(argv[1], "--cpd-optimize")) {
         test_cpd_optimize();
         return 0;

@@ -1168,6 +1168,7 @@ sh -c './engine_pair_test --both-env ME_V90_UPSTREAM_3429=0 --expect V90 --call-
 python3 tools/soak/test_v92_source_compare.py
 ./v92_startup_test
 ./v92_startup_test --cpd-optimize
+./v92_startup_test --jp-policy
 
 env ME_V92_SIPPY_COMPAT=1 ./v92_startup_test --core-only
 ./v92_p3_rx_line_test

@@ -496,13 +496,15 @@ static int v92_jd_extra_reps(void)
  * in short Phase 1 (63 repetitions before 89575b3e/0dfb67f6, 66 after),
  * and PCM upstream came and went with it.
  *
- * So Jd is held, whole repetitions at a time, until the state is one of
- * these, for at most V92_JD_HOLD_MAX_REPS (9 ms each).  The scrambler is
+ * The optional SmartLink profile holds Jd, whole repetitions at a time,
+ * until the state is one of these, for at most V92_JD_HOLD_MAX_REPS
+ * (9 ms each). Other peers finish the current Jd immediately. The scrambler is
  * never stepped: a jump at Jp would be compliant in principle (the
  * descrambler self-synchronises) but costs the analogue modem Jp's framing
  * for 23 bits, and our own analogue receiver, which frames Jp once, then
- * never decodes it.  ME_V92_JP_STATES=<hex,...> replaces the list, =none
- * turns the hold off.  ME_V92_JP_STATES_RETRAIN=<hex,...> (diagnostic)
+ * never decodes it. ME_V92_JP_STATES=smartlink selects the legacy list,
+ * <hex,...> selects an explicit list, and unset/none sends no extra Jd.
+ * ME_V92_JP_STATES_RETRAIN=<hex,...> (diagnostic)
  * replaces it on §9.5-retrained attempts only. */
 #define V92_JD_HOLD_MAX_REPS 8
 static int v92_jp_states(bool retrained, uint32_t *states, int max)
@@ -515,14 +517,12 @@ static int v92_jp_states(bool retrained, uint32_t *states, int max)
     /* A §9.5-retrained V.92 attempt: slmodemd's verdict there takes a
      * different state (38969c, with the 250 ms retrain Sd delay in the
      * engine; 547923 gave ratio 2.19 on every retrain). */
-    if (retrained && (!value || !*value))
-        value = (retrain_value && *retrain_value) ? retrain_value : "38969c";
-    else if (retrained && retrain_value && *retrain_value)
+    if (retrained && retrain_value && *retrain_value)
         value = retrain_value;
-    if (!value || !*value)
-        value = "547923,38969c";
-    if (strcmp(value, "none") == 0)
+    if (!value || !*value || strcmp(value, "none") == 0)
         return 0;
+    if (strcmp(value, "smartlink") == 0)
+        value = retrained ? "38969c" : "547923,38969c";
     for (p = value; *p && n < max; ) {
         char *end;
         unsigned long v = strtoul(p, &end, 16);
