@@ -103,7 +103,7 @@ static int check_fractional_positions(void)
         complexf_t expected = v90_t3_raw_get_frac(s, 3000 + whole, residual);
         float error = fabsf(got.re - expected.re) + fabsf(got.im - expected.im);
         int need = whole + (residual > 1e-4f ? 4 : 0);
-        int ahead = v90_t3_frac_lookahead(frac);
+        int ahead = v90_t3_frac_lookahead(s, frac);
         bool bad = error > 1e-5f || ahead < need;
 
         printf("%s: fractional read %+.2f: equivalent-position error %.6f, "
