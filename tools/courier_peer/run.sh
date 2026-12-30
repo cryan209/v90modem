@@ -52,5 +52,9 @@ case "$3" in
             echo "Engine did not report $mode data mode" >&2; exit 1
         fi
         echo "$negotiated" | tee negotiated.log
+        # CONNECT and the last full B1 train do not describe an in-data
+        # rate change. Preserve the actual accepted rate history separately.
+        grep -E "\] $mode enter DATA after B1: upstream=[0-9]+ downstream=[0-9]+|\] V92 9\.8 reneg complete: upstream=[0-9]+ downstream=[0-9]+|\] V\.90 9\.6 rate renegotiation [0-9]+: (upstream|downstream) [0-9]+ -> [0-9]+ bps" \
+            engine.log > rate-history.log
         ;;
 esac

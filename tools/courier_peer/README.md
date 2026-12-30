@@ -84,3 +84,66 @@ remains separate from fixing the missed transition.
 fractional analogue-path delays, exact/rounded Jp) also negotiated V.92,
 transferred 16 KiB each way byte exact and held idle for 4 s. No physical
 modem settings or production media path were changed.
+
+### First-attempt downstream rate versus receiver adaptation
+
+On the corrected Su-bar receiver, the outgoing 3453C's first-attempt
+CPu selects 50,666 in µ-law (DRN 18, 48 constellation points), 48,000 in
+A-law (DRN 16, 36 points), with 38,666 upstream. The lower downstream
+request is not a limit imposed by the digital modem.
+
+Controlled independent sweeps at the default fixture loss and zero
+pre-call offset:
+- TRN1d: 8,004 / 12,000 / 16,008 / 18,000 / 24,000 / 28,002 / 30,000T,
+  both laws, 14/14 first-attempt V.92, 32 KiB exact each direction.
+  Downstream and upstream rates did not change.
+- TRN2d: 2,040 / 6,000 / 8,004 / 10,002 / 12,000 / 15,996T, both laws,
+  12/12 byte-exact first-attempt V.92. Long TRN2d actually reduced µ-law
+  downstream to 46,666 at 10,002T and above.
+- Jp correction: rounded, off, 0.25/0.5/0.75/0.99T, both laws. No
+  increase in first-attempt downstream; some reduced upstream rate or
+  caused a retrain. Keep the measured correction.
+- A scratch fixture varied only the simulated analogue downstream gain
+  by factors 0.707/0.841/1/1.122/1.189/1.414; all 12 calls were exact.
+  A-law varied 48–50.666 kbit/s and µ-law 48–50.666 kbit/s. Artificial
+  gain is not a protocol fix and has not been added to the engine.
+
+Two 256 KiB duplex calls, one per law, forced a single in-data retrain
+after 3 s. Both increased to 52,000/38,666 and kept the existing payload
+byte-perfect. Their complete TX taps demonstrate that the same training
+was sent before and after retrain: using a disjoint alignment prefix and
+held-out interior, 15,264 TRN1d samples, 19,744/19,904 DIL samples and
+2,238 TRN2d samples **per law** matched byte for byte (74,652 held-out
+G.711 codewords total). This rules out a different transmitted sequence
+over these spans; it does not establish precisely which original
+receiver state causes the different CPu selection.
+
+To reproduce on a fresh output directory (the hook is diagnostic only):
+```sh
+out=/tmp/courier-rate-retrain-new
+COURIER_PEER_LAW=alaw ME_V92_PCM_UPSTREAM=1 ME_V90_RETRAIN_AFTER_MS=3000 \
+    VPCM_G711_TAP_DIR="$out/taps" tools/courier_peer/run.sh \
+    /path/to/3453c.flash /path/to/c52.bin v92 out 262144 "$out" 0 180
+python3 tools/courier_peer/compare_training.py "$out"
+```
+
+The comparator refuses incomplete taps. It fits each phase's sample
+alignment on a short prefix and counts exact codewords on a separate
+held-out interior; it neither resamples nor modifies either stream.
+The trace log is block-quantized, so omit the boundaries and restrict
+TRN2d to its logged length. Run its standalone tests with
+`python3 -m unittest discover -s tools/courier_peer -p 'test_compare_training.py'`.
+
+Two further 256 KiB duplex calls forced one rate renegotiation after
+3 s. The initial renegotiation retained the same rates; the A-law Courier
+subsequently initiated its own renegotiation to 52,000/38,666. Both
+transfers remained byte exact, with no full retrain. Do not artificially
+force a rate upgrade or retrain a healthy connection.
+
+The unforced, zero-offset long calls also passed: 1 MiB in each
+direction on each law (4 MiB total), in 233.1/236.3 s after CONNECT.
+The µ-law call held 50,666/38,666; the A-law call initiated a single
+in-data renegotiation at about 46 s from the engine's call start,
+increasing to 52,000/38,666 without retraining. The runner preserves
+these in-data changes in `rate-history.log`, separately from the
+initial CONNECT report and the last full B1 train in `negotiated.log`.

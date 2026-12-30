@@ -839,3 +839,14 @@ steps, pass. No extra Sd wait, changes to the scrambler or changes to
 the G.711 media path are needed.
 
 The same 81 focused V.92 regression rows also pass with the receiver correction.
+
+The follow-up downstream rate investigation did not justify a new engine
+default. TRN1d and TRN2d sweeps, fractional Jp overrides and a simulated
+analogue-path gain sweep did not consistently improve the first CPu
+request. The first and retrained digital TRN1d/DIL/TRN2d waveforms match
+74,652 held-out G.711 codewords, yet the original Courier requests
+52 kbit/s only after further adaptation. A fresh, unforced A-law call
+then rate-shifted from 48 to 52 kbit/s in data mode, without full retrain,
+and exchanged 1 MiB per direction exactly. See the
+[Courier fixture results](../tools/courier_peer/README.md#first-attempt-downstream-rate-versus-receiver-adaptation)
+for the controlled sweeps, tap comparator and repeatable tests.

@@ -1166,6 +1166,7 @@ sh -c './engine_pair_test --both-env ME_V90_UPSTREAM_3429=0 --expect V90 --call-
 ./engine_pair_test --expect V22BIS --expect-connect 2400 --both-env ME_MODE=v22 --call-at "AT+EWIND=8" --answer-at "AT+EWIND=4" --both-after ATI11 --both-expect "LAPM window        TX 8  RX 8"
 ./engine_pair_test --expect-hangup --both-env ME_MODE=v22 --seconds 60 --answer-env ME_DATA_FRAMING=v14 --call-at "AT+ES=3,2" --call-absent CONNECT --call-after ATI6 --call-expect "NO CARRIER|Originate, failed before data mode|Modem (protocol or training failure)"
 python3 tools/soak/test_v92_source_compare.py
+python3 -m unittest discover -s tools/courier_peer -p test_compare_training.py
 ./v92_startup_test
 ./v92_startup_test --cpd-optimize
 ./v92_startup_test --jp-policy
