@@ -111,7 +111,8 @@ SPAN_DECLARE(bool) v42_tx_drained(const v42_state_t *s);
 
 /* Observe T401 timer recovery without changing LAPM (V.42 8.4.8).
    Return unanswered polls only while actual transmitted I-frames remain
-   outstanding and the peer has not indicated busy. Set *ack to V(A).
+   outstanding and the peer has not indicated busy. Set *ack to V(A)
+   for an established data link, or -1 otherwise.
    The physical layer may use repeated no-progress polls as a recovery cue. */
 SPAN_DECLARE(int) v42_tx_recovery_polls(const v42_state_t *s, int *ack);
 

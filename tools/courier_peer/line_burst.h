@@ -6,6 +6,9 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <string>
+#include <vector>
+#include <utility>
 
 struct CourierLineBurst {
     enum Direction { Up, Down };
@@ -66,5 +69,41 @@ struct CourierLineBurst {
         ++applied[dir];
         changed[dir] += value != sample;
         return int16_t(value);
+    }
+};
+
+/* A chronological, non-overlapping schedule. Each event owns independent
+ * sample counts and noise state; the legacy one-event syntax still works. */
+struct CourierLineBursts {
+    std::vector<CourierLineBurst> events;
+
+    bool parse(const char *spec) {
+        std::vector<CourierLineBurst> parsed;
+        if (spec && *spec) {
+            std::string schedule(spec);
+            size_t start=0;
+            for (;;) {
+                size_t end=schedule.find(',',start);
+                std::string token=schedule.substr(start,end==std::string::npos
+                                                       ? end : end-start);
+                CourierLineBurst burst;
+                if (token.empty() || parsed.size()>=32 || !burst.parse(token.c_str())
+                    || (!parsed.empty() && burst.begin<parsed.back().end))
+                    return false;
+                parsed.push_back(burst);
+                if (end==std::string::npos) break;
+                start=end+1;
+            }
+        }
+        events=std::move(parsed);
+        return true;
+    }
+
+    int16_t apply(int16_t sample, int64_t index, CourierLineBurst::Direction dir) {
+        for (auto &event:events) {
+            if (index<event.begin) break;
+            if (index<event.end) return event.apply(sample,index,dir);
+        }
+        return sample;
     }
 };

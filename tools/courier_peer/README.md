@@ -204,3 +204,45 @@ Combined new native transfers: 4 MiB byte-exact. The independent
 libv90modem 0.10.5 12-case fractional-delay/Jp matrix also passes,
 and the 84 focused V.92/LAPM regression rows pass, including a
 new V.42 timer-recovery observation test (busy and ACK progress controls).
+
+#### Repeated interruptions
+
+The burst value now accepts a chronological comma-separated schedule
+(up to 32 non-overlapping events). Each event is independently counted
+and checked, on the same analogue-only path as before:
+
+```sh
+COURIER_PEER_LAW=ulaw ME_V92_PCM_UPSTREAM=1 \
+    COURIER_PEER_BURST=down:3000:20:0,down:20000:20:0,down:37000:20:0 \
+    tools/courier_peer/run.sh /path/to/3453c.flash /path/to/c52.bin \
+    v92 out 262144 /tmp/courier-repeat 0 180
+```
+
+At `a842b032`, the two-outage calls recovered, but a third 20 ms downstream
+mute at 37 s exhausted the digital modem's lifetime renegotiation limit
+on µ-law. The original firmware then stopped acknowledging at V(A)=117
+and T401/N400 terminated the call. The A-law call happened to recover
+via its own renegotiation. The mixed upstream/downstream/noise controls
+also passed.
+
+The LAPM recovery budget is now separate from the existing noise-driven
+per-call cap. Each episode allows at most `ME_V92_RN_MAX` attempts (2
+by default) without real progress; after 16 cumulative I-frame
+acknowledgements, a later independent outage can be recovered again.
+A new B1 or a peer's rate renegotiation alone does not renew the budget.
+V.42's sequence and timer-recovery behaviour, and the `ME_V92_RN=0`
+disable, are unchanged. The unit test covers modulo-128 ACK wrap,
+no-progress exhaustion, peer ACK progress during outstanding polls
+and a disabled recovery policy.
+
+All six two/three/mixed-outage calls at 256 KiB per direction now pass
+(3 MiB). The formerly failing µ-law case completes without full
+retrain and ends at 52,000/38,666. Four further calls (both roles/laws)
+each apply six individual downstream 20 ms mutes at 3/20/37/54/71/88 s
+following engine CONNECT, exchanging 512 KiB in each direction (4 MiB).
+All pass without full retrain and end at 52,000–54,666/38,666, including
+23 successful digital-initiated LAPM recoveries and independently
+initiated peer rate renegotiations. Transfer time 151–156 s after
+Courier CONNECT. Combined 10 calls, 7 MiB exact, 40 impairment events;
+84 focused V.92/LAPM regression rows pass. Simulated analogue path,
+not physical hardware qualification.

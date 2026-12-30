@@ -1073,7 +1073,7 @@ sip_modem.o:      sip_modem.c      modem_engine.h data_interface.h line_supervis
 line_supervisor.o: line_supervisor.c line_supervisor.h
 v92_qc.o: v92_qc.c v92_qc.h v92_anspcm_decode.h v92_short_phase1_decode.h v91.h
 v92_qc_test.o: v92_qc_test.c v92_qc.h v92_anspcm_decode.h v92_short_phase1_decode.h v91.h
-modem_engine.o:   modem_engine.c   media_perf.h async_capture.h v8bis_modem.h v8bis_fsm.h modem_engine.h v25_automode.h v92_mh.h v92_mh_line.h data_stack.h mnp.h clock_recovery.h v90.h v90_cp_rx.h v91.h v92_p3_rx.h v92_cp_rx.h v92_trn2u.h v92_upstream_rx.h
+modem_engine.o:   modem_engine.c v92_lapm_watch.h   media_perf.h async_capture.h v8bis_modem.h v8bis_fsm.h modem_engine.h v25_automode.h v92_mh.h v92_mh_line.h data_stack.h mnp.h clock_recovery.h v90.h v90_cp_rx.h v91.h v92_p3_rx.h v92_cp_rx.h v92_trn2u.h v92_upstream_rx.h
 clock_recovery.o: clock_recovery.c clock_recovery.h
 media_clock.o:    media_clock.c media_clock.h
 # ATI3/ATI7 name the build.  Rewritten only when git describe changes, so it
@@ -1149,6 +1149,7 @@ vpcm_encode.o:    vpcm_encode.c    v90.h v91.h vpcm_cp.h
 v90_cp_live.o:    v90_cp_live.c    v90_cp_live.h p3_demod.h
 data_stack_test.o: data_stack_test.c data_stack.h
 v42_stress_test.o: v42_stress_test.c data_stack.h
+v42_link_test.o: v42_link_test.c v92_lapm_watch.h
 vpcm_loopback_test.o: vpcm_loopback_test.c v91.h vpcm_cp.h vpcm_call.h vpcm_call_pair.h vpcm_link.h vpcm_v90_session.h v92_cp_rx.h v92_trn2u.h v92_upstream_data.h v92_upstream_rx.h
 
 spandsp: $(SPANDSP_LIB)

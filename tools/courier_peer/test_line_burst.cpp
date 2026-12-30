@@ -40,5 +40,20 @@ int main() {
         CourierLineBurst invalid;
         assert(!invalid.parse(spec));
     }
+    CourierLineBursts seq;
+    assert(seq.parse("up:1:2:0,down:4:1:0,both:6:2:0"));
+    for(int i=0;i<80;++i) {
+        int up = seq.apply(1234,i,CourierLineBurst::Up);
+        int dn = seq.apply(-2345,i,CourierLineBurst::Down);
+        assert(up==((i>=8 && i<24)||(i>=48 && i<64)?0:1234));
+        assert(dn==((i>=32 && i<40)||(i>=48 && i<64)?0:-2345));
+    }
+    assert(seq.events.size()==3 && seq.events[0].applied[0]==16
+           && seq.events[1].applied[1]==8 && seq.events[2].applied[0]==16
+           && seq.events[2].applied[1]==16);
+    assert(!seq.parse("up:1:2:0,down:2:1:0"));
+    assert(!seq.parse("up:1:2:0,"));
+    assert(!seq.parse(",up:1:2:0"));
+    assert(seq.events.size()==3); // invalid schedule does not replace valid one
     std::puts("PASS offline analogue burst boundary, direction, saturation and deterministic noise");
 }

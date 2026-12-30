@@ -6,6 +6,7 @@
  */
 
 #include <spandsp.h>
+#include "v92_lapm_watch.h"
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -2183,8 +2184,49 @@ done:
     return ok;
 }
 
+/* Repeat independent link-loss episodes, then model an endlessly failing
+   renegotiation. Only real cumulative ACK progress renews the budget. */
+static bool lapm_watch_budget(void)
+{
+    v92_lapm_watch_t w;
+    v92_lapm_watch_init(&w);
+    if (v92_lapm_watch_observe(&w,0,119,2)
+        || v92_lapm_watch_observe(&w,1,119,2)
+        || v92_lapm_watch_observe(&w,2,119,2)
+        || !v92_lapm_watch_observe(&w,3,119,2)) return false;
+    v92_lapm_watch_requested(&w);
+    v92_lapm_watch_reset_poll(&w);
+    /* Retry with no ACK progress; successful physical RN did not reset used. */
+    if (v92_lapm_watch_observe(&w,4,119,2)
+        || v92_lapm_watch_observe(&w,6,119,2)
+        || !v92_lapm_watch_observe(&w,7,119,2)) return false;
+    v92_lapm_watch_requested(&w);
+    v92_lapm_watch_reset_poll(&w);
+    if (v92_lapm_watch_observe(&w,0,119,2)
+        || v92_lapm_watch_observe(&w,1,119,2)
+        || v92_lapm_watch_observe(&w,9,119,2)) return false;
+    /* Progress across modulo-128 wrap: 15 frames is not enough. */
+    if (v92_lapm_watch_observe(&w,0,0,2)
+        || v92_lapm_watch_observe(&w,0,6,2)
+        || w.used!=2 || w.acked!=15) return false;
+    if (v92_lapm_watch_observe(&w,0,7,2) || w.used!=0) return false;
+    if (v92_lapm_watch_observe(&w,1,7,2)
+        || v92_lapm_watch_observe(&w,2,7,2)
+        || !v92_lapm_watch_observe(&w,3,7,2)) return false;
+    /* ACK advance during poll 3 makes its old attempts stale. */
+    if (v92_lapm_watch_observe(&w,3,8,2)
+        || v92_lapm_watch_observe(&w,5,8,2)
+        || !v92_lapm_watch_observe(&w,6,8,2)) return false;
+    v92_lapm_watch_requested(&w);
+    v92_lapm_watch_reset_poll(&w);
+    if (w.used!=1 || v92_lapm_watch_observe(&w,9,-1,2)) return false;
+    return !v92_lapm_watch_observe(&w,1,8,0)
+        && !v92_lapm_watch_observe(&w,5,8,0);
+}
+
 int main(void)
 {
+    CHECK(lapm_watch_budget(), "V.92 stalled-LAPM recovery budget requires real ACK progress");
     CHECK(tx_recovery_observation(), "Observe T401 without changing LAPM and exclude far busy");
     static const int rates[] = { 2400, 9600, 28800, 33600 };
     char label[128];

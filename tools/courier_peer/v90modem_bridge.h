@@ -32,7 +32,7 @@ static v90m_callbacks_t callbacks{};
 static int send_fd=-1, recv_fd=-1, pty_fd=-1;
 static pid_t child=-1;
 static bool connected=false, peer_alaw=false;
-static CourierLineBurst line_burst;
+static CourierLineBursts line_burst;
 static int64_t data_samples=0;
 static std::string line, pty_path;
 static bool allio(int fd, void *buf, size_t n, bool write_it) {
@@ -55,7 +55,7 @@ static void v90m_init(bool) {
     else if(!strcmp(law,"alaw")) peer_alaw=true;
     else { std::fprintf(stderr,"COURIER_PEER_LAW must be ulaw or alaw\n"); std::exit(2); }
     if(!line_burst.parse(getenv("COURIER_PEER_BURST"))) {
-        std::fprintf(stderr,"invalid COURIER_PEER_BURST (up|down|both:after_ms:duration_ms:noise_peak)\n");
+        std::fprintf(stderr,"invalid COURIER_PEER_BURST (comma-separated up|down|both:after_ms:duration_ms:noise_peak)\n");
         std::exit(2);
     }
     std::fprintf(stderr,"network codec: %s\n",peer_alaw?"A-law":"mu-law");
@@ -121,13 +121,15 @@ static int v90m_put_space(){return connected?64:0;}
 static int v90m_put_data(const uint8_t *d,int n){auto k=write(pty_fd,d,size_t(n));return k>0?int(k):0;}
 static void v90m_end_call(){
     bool burst_complete=true;
-    if(line_burst.enabled) {
-        std::fprintf(stderr,"analogue burst: up=%llu/%llu down=%llu/%llu modified/applied samples\n",
-            (unsigned long long)line_burst.changed[0],(unsigned long long)line_burst.applied[0],
-            (unsigned long long)line_burst.changed[1],(unsigned long long)line_burst.applied[1]);
-        const uint64_t expected=uint64_t(line_burst.end-line_burst.begin);
-        if(line_burst.applied[0]!=(line_burst.up?expected:0)
-                ||line_burst.applied[1]!=(line_burst.down?expected:0)) {
+    for(size_t j=0;j<line_burst.events.size();++j) {
+        const auto &burst=line_burst.events[j];
+        std::fprintf(stderr,"analogue burst %zu at %lld ms: up=%llu/%llu down=%llu/%llu modified/applied samples\n",
+            j+1,(long long)(burst.begin/8),(unsigned long long)burst.changed[0],
+            (unsigned long long)burst.applied[0],(unsigned long long)burst.changed[1],
+            (unsigned long long)burst.applied[1]);
+        const uint64_t expected=uint64_t(burst.end-burst.begin);
+        if(burst.applied[0]!=(burst.up?expected:0)
+                ||burst.applied[1]!=(burst.down?expected:0)) {
             std::fprintf(stderr,"analogue burst did not run to completion\n");
             burst_complete=false;
         }

@@ -870,3 +870,21 @@ cumulative ACK, poll recovery, phase restart or completed renegotiation.
 No change to LAPM's sequence state, N400 or checkpoint rules; no
 forced increase of upstream constellation spacing for a downstream
 problem. See [the interruption fixture](../tools/courier_peer/README.md#interrupted-analogue-line).
+
+#### Independent later outages (same call)
+
+The initial LAPM recovery used the same lifetime counter as the
+upstream-noise trigger, so a third downstream mute could exhaust it
+despite substantial successful transfer between outages. Keep the
+existing per-call noise limit, but apply `ME_V92_RN_MAX` to LAPM
+physical recovery attempts per no-progress episode. The separate
+watcher earns a new budget only after 16 actual cumulative I-frame
+ACKs (including modulo-128 wrap). It does not clear the budget upon
+new B1 or mere rate renegotiation, so an unresponsive receiver cannot
+force unbounded renegotiations. The episode budget resets only
+on the required verified ACK advancement or a new call, and the same 3-poll
+trigger, busy exclusion and explicit disable remain.
+
+Four native original-ROM calls surviving six successive downstream
+outages without a full retrain ended at 52–54.666 kbit/s down and
+38.666 kbit/s up; see the [repeat fixture](../tools/courier_peer/README.md#repeated-interruptions).
