@@ -810,3 +810,32 @@ for the initial/retrain SmartLink profile. The old default fails this test;
 all 16 new policy cases and 81 focused V.92 regression rows passed.
 The native CourierEmu both-role, both-law checks are recorded in
 [the Courier peer fixture](../tools/courier_peer/README.md).
+
+### 2026-12-30: first Su-bar phase acquisition (original Courier)
+
+The first attempt from an original 3453C (2.3.33) to the digital engine
+retrained in Phase 3, even though valid Su was on the wire. Sweeping the
+initial Sd delay confirmed that the 24.5T burst was being missed at some
+six-slot receiver alignments: 150 and 225/250 ms worked, whereas 0, 100,
+175, 200, 275 and 300 ms needed a retrain on both G.711 laws. Changing Sd
+merely moved the same Su waveform relative to the detector's clock.
+
+The captured µ-law fundamental was about 172 degrees on initial Su,
+about -38 degrees on the short reversal, and -158 degrees on returned
+Su. The hard 180-degree polarity test with normalized dot < -0.85
+missed the distorted 150-degree reversal. The old receiver measured 442
+Su blocks and sent Jp only as the peer started retraining. For the
+24.5T interval in 9.5.2.1.7, match a pure inversion or an inversion with
+a +/- half-symbol (30-degree) phase shift, retaining the energy and
+consecutive-window checks. This is a receiver tolerance, not a change
+to the prescribed 8.5.6 transmitted sequence. Unchanged Su and a
+half-symbol step alone cannot match the reversal hypotheses.
+
+The captured waveform in `v92_su_test` (training tap's decoded µ-law)
+failed four of six alignments on the old code; all six find the actual
+short reversal at sample 198 after the correction. An additional 864
+synthetic phase/law/alignment cases, including non-reversing phase
+steps, pass. No extra Sd wait, changes to the scrambler or changes to
+the G.711 media path are needed.
+
+The same 81 focused V.92 regression rows also pass with the receiver correction.

@@ -433,10 +433,91 @@ static int check_final_jp(void)
     return fails;
 }
 
+/* 9.5.2.1.7: tolerate either half-symbol phase at the short reversal,
+ * but never mistake the returned Su's half-symbol step alone for a bar. */
+static int check_first_bar_shift(void)
+{
+    int cases = 0, fails = 0;
+    for (int law = 0; law < 2; ++law)
+    for (int phase = 0; phase < 12; ++phase)
+    for (int shift = -1; shift <= 1; ++shift)
+    for (int invert = 0; invert < 2; ++invert) {
+        uint8_t cw[320];
+        for (int i = 0; i < (int)sizeof(cw); ++i) {
+            double a = 2.0*M_PI*i/6.0 + M_PI*phase/6.0;
+            if (i >= 168 && i < 193)
+                a += M_PI*invert + M_PI*shift/6.0;
+            else if (i >= 193)
+                a += M_PI*shift/6.0;
+            int16_t y = i < 24 ? 0 : (int16_t)lrint(1800*cos(a));
+            cw[i] = law ? linear_to_alaw(y) : linear_to_ulaw(y);
+        }
+        for (int off = 0; off < 6; ++off) {
+            int bar;
+            int acquired = run(cw, (int)sizeof(cw), off, law, &bar);
+            bool ok = acquired >= 0 && (invert ? bar >= 168 && bar < 193 : bar < 0);
+            cases++;
+            fails += !ok;
+        }
+    }
+    printf("  Initial Su-bar: %d half-symbol and negative-control cases, %d wrong\n",
+           cases, fails);
+    return fails;
+}
+
+/* Original Courier 3453C 2.3.33, mu-law, matching failed first-attempt
+ * V.92 call (Sd delay 0). The training RX tap stores decoded G.711 s16.
+ * Its first Su-bar is around samples 184..208. With no detection, the
+ * returned Su lasts hundreds of ms and the peer retrains. */
+static int check_courier_su(void)
+{
+    static const int16_t wire[] = {
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 8, -8, 8, -8, 16, -16, 24, -24, 32,
+    -40, 56, -64, 80, -96, 112, -132, 164, -180, 212, -244, 292,
+    -324, 372, -428, 492, -556, 652, -716, 844, -1052, 1372, 1628, 1244,
+    1500, -1980, -1116, -1564, 1980, 1052, 1564, -1980, -1116, -1500, 1980, 1116,
+    1500, -1980, -1180, -1436, 1884, 1180, 1436, -1884, -1244, -1372, 1820, 1244,
+    1372, -1820, -1244, -1372, 1820, 1244, 1372, -1820, -1244, -1372, 1820, 1244,
+    1372, -1820, -1244, -1372, 1820, 1244, 1372, -1820, -1244, -1372, 1820, 1244,
+    1372, -1820, -1244, -1372, 1820, 1244, 1372, -1820, -1244, -1372, 1820, 1244,
+    1372, -1820, -1244, -1372, 1820, 1244, 1372, -1820, -1244, -1372, 1820, 1244,
+    1372, -1820, -1244, -1372, 1820, 1244, 1372, -1820, -1244, -1372, 1820, 1244,
+    1372, -1820, -1244, -1372, 1820, 1244, 1372, -1820, -1244, -1372, 1820, 1244,
+    1372, -1820, -1244, -1372, 1820, 1244, 1372, -1820, -1244, -1372, 1820, 1244,
+    1372, -1820, -1244, -1372, 1820, 1244, 1372, -1884, -1244, -1436, 1884, 1180,
+    1436, -1980, -1180, -1500, 1980, 1052, 1628, -2108, -924, -1756, 2236, 780,
+    1980, -2492, -556, -2236, 2748, 196, 2620, -3260, 492, -3772, -1820, -844,
+    -1980, 2492, 524, 2108, -2620, -460, 2108, 196, 2748, -1308, -876, -2364,
+    988, 1180, 2108, -716, -1436, -1756, 396, 1884, 924, 3516, 3132, 492,
+    2492, -988, -1116, -2108, 780, 1308, 1980, -684, -1372, -1884, 620, 1436,
+    1884, -588, -1436, -1820, 588, 1500, 1820, -556, -1500, -1820, 556, 1500,
+    1820, -556, -1500, -1820, 556, 1500, 1820, -556, -1500, -1820, 556, 1500,
+    1820, -556, -1500, -1820, 556, 1500, 1820, -556, -1500, -1820, 556, 1500,
+    1820, -556, -1500, -1820, 556, 1500, 1820, -556, -1500, -1820, 556, 1500,
+    1820, -556, -1500, -1820, 556, 1500, 1820, -556, -1500, -1820, 556, 1500,
+    1820, -556, -1500, -1820, 556, 1500, 1820, -556, -1500, -1820, 556, 1500,
+    1820, -556, -1500, -1820, 556, 1500, 1820, -556, -1500, -1820, 556, 1500,
+    1820, -556, -1500, -1820, 556, 1500, 1820, -556, -1500, -1820, 556, 1500,
+    1820, -556, -1500, -1820, 556, 1500, 1820, -556, -1500, -1820, 556, 1500,
+    1820, -556, -1500, -1820, 556, 1500, 1820, -556, -1500, -1820, 556, 1500,
+    1820, -556, -1500, -1820, 556, 1500, 1820, -556, -1500, -1820, 556, 1500,
+    1820, -556, -1500, -1820, 556, 1500, 1820, -556, -1500, -1820, 556, 1500,
+    1820, -556, -1500, -1820, 556, 1500, 1820, -556, -1500, -1820, 556, 1500,
+    1820, -556, -1500, -1820, 556, 1500, 1820, -556, -1500, -1820, 556, 1500,
+    1820, -556, -1500, -1820,
+    };
+    uint8_t cw[sizeof(wire)/sizeof(wire[0])];
+
+    for (unsigned i = 0; i < sizeof(cw); ++i)
+        cw[i] = linear_to_ulaw(wire[i]);
+    return check("Courier 3453C", cw, (int)sizeof(cw), false, 184, 212);
+}
+
 int main(void)
 {
     uint8_t cw[400];
-    int fails = check_final_jp() + check_jp_shifted_wire();
+    int fails = check_final_jp() + check_jp_shifted_wire() + check_courier_su() + check_first_bar_shift();
 
     /* Su-bar on the wire: attempt 1 at codewords ~304-328, attempt 2 ~305-330. */
     fails += check("slmodemd attempt 1", su_attempt1, (int) sizeof(su_attempt1), false, 304, 330);

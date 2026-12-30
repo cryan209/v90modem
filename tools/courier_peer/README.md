@@ -61,3 +61,26 @@ The SmartLink profile did not add Jd repetitions in these particular calls;
 the independent `v92_startup_test --jp-policy` tests the actual boundary
 where the legacy hold would occur. These results are simulated, not
 qualification of a physical modem or ATA.
+
+### First-attempt V.92 startup (Su-bar receiver correction)
+
+Swept the initial Sd wait on the unmodified engine, then fixed reception of
+the original firmware's short, half-symbol-shifted Su-bar rather than
+selecting an arbitrary wait. See [V.92 startup notes](../../docs/v92_full_startup.md).
+
+16 fresh 3453C calls (both roles, both laws, 0/1/3/5 ms pre-call offsets)
+with the normal initial Sd timing: all negotiated V.92/LAPM/V.42bis on
+their first attempt and transferred 64 KiB each way, byte exact (2 MiB
+total). The Courier-originated calls went from 24.5 s with one Phase 2
+restart to 16.6–16.7 s without a restart. Courier-answering calls trained
+in 18.4–18.5 s. Across all cases downstream was 48,000–52,000 and
+upstream 36,000–38,666. For the directly matched outgoing zero-offset
+case, downstream decreased from 52,000 after retraining to 50,666
+(µ-law) and 48,000 (A-law) on the initial attempt. Upstream remained
+38,666. Its CPu rate request is lower on that attempt; rate optimization
+remains separate from fixing the missed transition.
+
+12 independent libv90modem 0.10.5 originator cases (both laws, 0/0.2/0.65T
+fractional analogue-path delays, exact/rounded Jp) also negotiated V.92,
+transferred 16 KiB each way byte exact and held idle for 4 s. No physical
+modem settings or production media path were changed.

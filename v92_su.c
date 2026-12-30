@@ -27,6 +27,19 @@ void v92_su_set_jp_phase(v92_su_t *s, uint16_t fraction)
     s->jp_sin = sin(angle);
 }
 
+/* 8.5.6 / 9.5.2.1.7: the first reversal lasts 24.5T. Its fundamental
+ * may be shifted by half a symbol (30 degrees) by the analogue modem's
+ * timing transition. Match either half-symbol convention or a pure
+ * inversion. Unchanged Su and the returned Su (+/-30 degrees) are
+ * still far from all three reversal hypotheses. */
+static bool su_first_bar(double i, double q, double ri, double rq)
+{
+    double e = i*i + q*q, r = ri*ri + rq*rq;
+    double dot = i*ri + q*rq, cross = q*ri - i*rq;
+    double shifted = 0.8660254037844386*dot - 0.5*fabs(cross);
+    return e > V92_SU_MIN_ENERGY && fmin(dot, shifted) < -.85*sqrt(r*e);
+}
+
 v92_su_event_t v92_su_put(v92_su_t *s, uint8_t cw)
 {
     int sample = s->alaw ? alaw_to_linear(cw) : ulaw_to_linear(cw);
@@ -73,10 +86,9 @@ v92_su_event_t v92_su_put(v92_su_t *s, uint8_t cw)
         s->slide_q[s->phase] = q[s->phase]*sample;
         if (s->slide_filled < 6) s->slide_filled++;
         if (s->stage == V92_SU_ACQUIRED && s->slide_filled == 6) {
-            double e = s->slide_sum_i*s->slide_sum_i + s->slide_sum_q*s->slide_sum_q;
-            double r = s->reference_i*s->reference_i + s->reference_q*s->reference_q;
-            double d = s->slide_sum_i*s->reference_i + s->slide_sum_q*s->reference_q;
-            s->bar_run = (e > V92_SU_MIN_ENERGY && d < -.85*sqrt(r*e)) ? s->bar_run+1 : 0;
+            s->bar_run = su_first_bar(s->slide_sum_i, s->slide_sum_q,
+                                      s->reference_i, s->reference_q)
+                       ? s->bar_run+1 : 0;
             if (s->bar_run >= 6) {
                 event = V92_SU_BAR;
                 s->stage = event;
@@ -111,7 +123,7 @@ v92_su_event_t v92_su_put(v92_su_t *s, uint8_t cw)
                        && dot > .35*sqrt(reference*energy)) {
                 event = V92_SU_RETURNED;
             } else if (s->stage == V92_SU_ACQUIRED && s->stable >= 1
-                       && dot < -.85*sqrt(reference*energy)) {
+                       && su_first_bar(re, im, s->reference_i, s->reference_q)) {
                 event = V92_SU_BAR;
             } else if (s->stage == V92_SU_RETURNED && s->stable >= 1) {
                 /* A valid Jp moves the final 24T+fraction Su-bar itself.
