@@ -109,6 +109,12 @@ SPAN_DECLARE(v42_release_result_t) v42_get_release_result(const v42_state_t *s);
    acknowledged. The control function must separately drain its source. */
 SPAN_DECLARE(bool) v42_tx_drained(const v42_state_t *s);
 
+/* Observe T401 timer recovery without changing LAPM (V.42 8.4.8).
+   Return unanswered polls only while actual transmitted I-frames remain
+   outstanding and the peer has not indicated busy. Set *ack to V(A).
+   The physical layer may use repeated no-progress polls as a recovery cue. */
+SPAN_DECLARE(int) v42_tx_recovery_polls(const v42_state_t *s, int *ack);
+
 SPAN_DECLARE(void) v42_stop(v42_state_t *s);
 
 /*! Set the busy status of the local end of a V.42 context.

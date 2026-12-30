@@ -2277,6 +2277,17 @@ SPAN_DECLARE(bool) v42_tx_drained(const v42_state_t *s)
            && s->lapm.info_acked == s->lapm.info_put;
 }
 
+SPAN_DECLARE(int) v42_tx_recovery_polls(const v42_state_t *s, int *ack)
+{
+    if (ack)
+        *ack = s ? s->lapm.va : -1;
+    if (!s || s->suspended || s->lapm.state != LAPM_DATA
+        || s->lapm.configuring || s->lapm.far_busy
+        || s->lapm.tx_high == s->lapm.va)
+        return 0;
+    return s->lapm.retry_count;
+}
+
 SPAN_DECLARE(void) v42_stop(v42_state_t *ss)
 {
     lapm_state_t *s;

@@ -2070,6 +2070,13 @@ static bool           g_v92_rn_ack_seen = false;  /* SUVu'/CPu' arrived */
 static double         g_v92_rn_resid[V92_RN_RESID_WINDOW];
 static int            g_v92_rn_resid_n = 0;
 static int            g_v92_rn_refits_seen = -1;
+/* V.42 8.4.8 repeated unanswered polls with unchanged V(A), while real
+ * I-frames remain outstanding. This observes LAPM; never treats a peer
+ * command as its final response or rewinds sequence state ourselves. */
+static int            g_v92_lapm_poll_ack = -1;
+static int            g_v92_lapm_poll_base = 0;
+static int            g_v92_lapm_poll_seen = 0;
+
 /* The data levels the slicer was given, and how close the equaliser's
  * output lands on them once data arrives: the same figure the offline
  * chain test reports, so a live call and the model can be compared. */
@@ -11159,6 +11166,33 @@ static double me_v92_rn_ratio(void)
     }
     return cached;
 }
+/* V.92 9.8 permits either end to initiate rate renegotiation in data
+ * mode. A downstream-only analogue interruption can leave our upstream
+ * demodulator perfectly trained while the peer no longer acknowledges
+ * I-frames. Original Courier 3453C on a 20 ms outage sent its own RR(P)
+ * polls but never answered ours with RR(F); three unanswered T401 polls
+ * with unchanged V(A) justify a physical resync before N400 teardown.
+ * No changes to the V.42 checkpoint rules or the CPd noise margin. */
+static bool me_v92_lapm_recovery_due_locked(void)
+{
+    int ack;
+    int polls = v42_tx_recovery_polls(g_data_stack.v42, &ack);
+    if (!polls) {
+        g_v92_lapm_poll_ack = -1;
+        g_v92_lapm_poll_base = g_v92_lapm_poll_seen = 0;
+        return false;
+    }
+    if (ack != g_v92_lapm_poll_ack || polls < g_v92_lapm_poll_seen) {
+        /* Start from the first observed poll, but don't count polls
+         * before an observed cumulative ACK advanced or a resync ended. */
+        g_v92_lapm_poll_base = polls == 1 &&
+            (g_v92_lapm_poll_ack < 0 || polls < g_v92_lapm_poll_seen) ? 0 : polls;
+        g_v92_lapm_poll_ack = ack;
+    }
+    g_v92_lapm_poll_seen = polls;
+    return polls - g_v92_lapm_poll_base >= 3;
+}
+
 static void me_v92_rn_check_locked(void)
 {
     const v92_p3_eq_t *eq;
@@ -11172,8 +11206,19 @@ static void me_v92_rn_check_locked(void)
         || !g_v92_upstream_rx_active || !g_v92_upstream_rx.locked
         || !g_v92_upstream_slicer_set || g_v92_p3_rx.eq_law < 0
         || v90_get_tx_phase(g_v90) != V90_TX_DATA
-        || v90_rate_renegotiation_active(g_v90) || g_v92_ru_heard)
+        || v90_rate_renegotiation_active(g_v90) || g_v92_ru_heard
+        || v90_rate_renegotiation_pending(g_v90)
+        || g_lapm_hangup != LAPM_HANGUP_NONE)
         return;
+    if (me_v92_lapm_recovery_due_locked()) {
+        g_v92_rn_floor = 0.0;
+        if (v90_request_rate_renegotiation(g_v90)) {
+            ME_LOG("[ME] V.92 9.8: requesting physical resync after %d unanswered LAPM polls, V(A)=%d\n",
+                   g_v92_lapm_poll_seen - g_v92_lapm_poll_base, g_v92_lapm_poll_ack);
+            trace_phase("V92 9.8 reneg requested: LAPM transmit stalled");
+        }
+        return;
+    }
     eq = &g_v92_p3_rx.eq[g_v92_p3_rx.eq_law];
     lu = me_v92_lu_rx_locked();
     if (g_v92_rn_refits_seen < 0)
@@ -11413,6 +11458,8 @@ static void me_v92_rn_rx_done_locked(void)
     g_report_rx_rate = upstream;
     g_v92_rn_resid_n = 0;
     g_v92_rn_refits_seen = -1;
+    g_v92_lapm_poll_ack = -1;
+    g_v92_lapm_poll_base = g_v92_lapm_poll_seen = 0;
     ME_LOG("[ME] V.92 9.8 rate renegotiation %d complete: upstream PCM %d bps "
            "(CPd designed on %.2f DS0), downstream %d bps\n",
            g_v92_rn_count, upstream, v90_get_v92_upstream_design_sigma(g_v90), downstream);
@@ -11706,6 +11753,8 @@ static void cleanup_v34_v90_training_locked(void)
     g_v92_startup_b1u_attempted = false;
     g_v92_rn_resid_n = 0;   /* measured on the connection before this one */
     g_v92_rn_refits_seen = -1;
+    g_v92_lapm_poll_ack = -1;
+    g_v92_lapm_poll_base = g_v92_lapm_poll_seen = 0;
     g_v92_aided_refits = false;
     g_v92_aided_frames_seen = 0;
     g_v92_p4_refits_seen = 0;
@@ -12255,6 +12304,8 @@ static bool restart_v90_phase2_locked(const char *reason)
     g_v92_startup_b1u_attempted = false;
     g_v92_rn_resid_n = 0;   /* measured on the connection before this one */
     g_v92_rn_refits_seen = -1;
+    g_v92_lapm_poll_ack = -1;
+    g_v92_lapm_poll_base = g_v92_lapm_poll_seen = 0;
     g_v92_aided_refits = false;
     g_v92_aided_frames_seen = 0;
     g_v92_p4_refits_seen = 0;
@@ -17812,6 +17863,8 @@ static void v92_call_state_reset_locked(void)
     g_v92_rn_arm_pending = false;
     g_v92_rn_resid_n = 0;
     g_v92_rn_refits_seen = -1;
+    g_v92_lapm_poll_ack = -1;
+    g_v92_lapm_poll_base = g_v92_lapm_poll_seen = 0;
 }
 
 /* Called by sip_modem.c when the SIP call media becomes active */

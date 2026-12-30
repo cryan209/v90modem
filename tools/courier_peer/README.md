@@ -147,3 +147,60 @@ in-data renegotiation at about 46 s from the engine's call start,
 increasing to 52,000/38,666 without retraining. The runner preserves
 these in-data changes in `rate-history.log`, separately from the
 initial CONNECT report and the last full B1 train in `negotiated.log`.
+
+### Interrupted analogue line
+
+The optional offline `COURIER_PEER_BURST=direction:after_ms:duration_ms:noise_peak`
+inserts an analogue impairment on the fixture's 8 kHz path: `up` immediately
+before the network ADC, `down` immediately after the DAC, or `both`.
+The offset is from the engine's DTE CONNECT (not the later Courier DTE
+CONNECT). A zero peak means silence; a nonzero peak adds deterministic
+uniform noise in linear G.711 sample units, saturating at int16 limits.
+No digital codewords are transcoded, no samples are added or deleted,
+and the live SIP media path is unchanged. The fixture reports actual
+modified/applied sample counts, and rejects an incomplete injection.
+
+For example, interrupt just the downstream analogue signal for 20 ms:
+
+```sh
+COURIER_PEER_LAW=ulaw ME_V92_PCM_UPSTREAM=1 \
+    COURIER_PEER_BURST=down:3000:20:0 tools/courier_peer/run.sh \
+    /path/to/3453c.flash /path/to/c52.bin v92 out 65536 /tmp/courier-burst 0 140
+tools/courier_peer/test_line_burst.sh
+```
+
+The unmodified engine (`3c6e43e2`) passed all 6 upstream mutes
+(20/100/400 ms, both laws), with the ordinary upstream resync/retrain
+mechanisms, and all four 400 ms noise bursts (peak 1,000, both laws and
+directions). All six downstream mutes failed, including the shortest:
+both modems remained in V.92, but the original Courier's LAPM stopped
+advancing N(R). With 20 ms of downstream silence, the µ-law link
+stalled at V(A)=91 (A-law 86); the peer continued sending RR(P=1)
+commands, not final responses to our polls. Eventually T401/N400
+terminated the connection with the upstream slicer reporting zero
+rejected PCM frames. Two additional 20 ms unmodified control calls
+with single-SREJ offered, in both call roles, also failed.
+
+On diagnostic repeats, a normal digital-initiated 9.8 renegotiation
+5.5 s into data mode restored both directions in both laws, without
+reopening LAPM or a full retrain. A forced Phase 2 retrain was also
+successful, but costs more time. The failure is not grounds for
+loosening V.42's P/F checkpoint rules.
+
+The recovery trigger fixes all six formerly failing downstream cases:
+20/100/400 ms in both laws, each 64 KiB in each direction, exact. The
+digital modem observes three unanswered LAPM polls with unchanged V(A),
+then performs a single V.92 9.8 renegotiation, completing it 2.36–2.38 s
+later at the same downstream and upstream rate. No full retrain. All
+16 impaired cases (including the original upstream and noise controls)
+pass; the 3 upstream cases that retrained before still recover that way.
+
+Eight more 128 KiB duplex calls cover both call roles and laws, four
+clean and four 20 ms downstream mutes. All pass, with no spurious
+LAPM-triggered renegotiation on the clean lines and exactly one
+LAPM-triggered physical recovery in each muted call. Three of the
+longer muted calls then legitimately rate-shift to 52,000/38,666.
+Combined new native transfers: 4 MiB byte-exact. The independent
+libv90modem 0.10.5 12-case fractional-delay/Jp matrix also passes,
+and the 84 focused V.92/LAPM regression rows pass, including a
+new V.42 timer-recovery observation test (busy and ACK progress controls).

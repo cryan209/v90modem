@@ -850,3 +850,23 @@ then rate-shifted from 48 to 52 kbit/s in data mode, without full retrain,
 and exchanged 1 MiB per direction exactly. See the
 [Courier fixture results](../tools/courier_peer/README.md#first-attempt-downstream-rate-versus-receiver-adaptation)
 for the controlled sweeps, tap comparator and repeatable tests.
+
+### 2026-12-30: downstream interruption with healthy upstream
+
+An original Courier's receive-side outage can leave LAPM deadlocked even
+when the digital upstream receiver is still clean. In the offline fixture
+a 20 ms downstream analogue mute left the Courier emitting RR polls
+with an unchanged N(R), and our own RR queries unanswered. This is
+timer recovery (V.42 8.4.8), not a reason to count a peer command as
+a final response. A legal V.92 9.8 renegotiation restored both ends
+and the same LAPM link.
+
+The digital engine observes V.42's unanswered-poll count and V(A).
+If three polls expire without acknowledgement progress, transmitted
+I-frames are still outstanding and the peer is not busy, request one
+physical renegotiation (9.8), using the existing per-call limit,
+`ME_V92_RN` policy and other in-data guards. The watcher resets on a
+cumulative ACK, poll recovery, phase restart or completed renegotiation.
+No change to LAPM's sequence state, N400 or checkpoint rules; no
+forced increase of upstream constellation spacing for a downstream
+problem. See [the interruption fixture](../tools/courier_peer/README.md#interrupted-analogue-line).

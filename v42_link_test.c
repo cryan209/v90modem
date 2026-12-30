@@ -2135,8 +2135,57 @@ static bool run_odp_spacing_case(int bit_rate, int ones_between, int ones_after)
     return ok;
 }
 
+/* Observe a real unanswered T401 series without changing LAPM recovery.
+   Busy peers, idle links, ACK progress and a final response are distinct. */
+static bool tx_recovery_observation(void)
+{
+    endpoint_t ep = {0};
+    ack_wire_t w = {0};
+    v42_state_t *rx = v42_init(NULL,false,false,get_payload,put_payload,&ep);
+    hdlc_tx_state_t *peer = hdlc_tx_init(NULL,false,1,false,NULL,NULL);
+    hdlc_rx_state_t *wire = hdlc_rx_init(NULL,false,false,1,capture_ack_wire,&w);
+    bool ok = false;
+    int ack = -1;
+    if (!rx || !peer || !wire) goto done;
+    v42_set_status_callback(rx,status_changed,&ep);
+    v42_set_bit_rate(rx,9600);
+    v42_set_n400(rx,20);
+    v42_restart(rx);
+    hdlc_tx_flags(peer,16);
+    const uint8_t sabme[] = {3,0x7f};
+    if (hdlc_tx_frame(peer,sabme,sizeof(sabme))) goto done;
+    pump_ack_wire(rx,peer,wire,384);
+    if (!ep.connected || v42_tx_recovery_polls(rx,&ack)!=0 || ack!=0) goto done;
+    ep.tx_len = 256;
+    pump_ack_wire(rx,peer,wire,2800);
+    if (w.info!=2 || v42_tx_recovery_polls(rx,&ack)!=0) goto done;
+    pump_ack_wire(rx,peer,wire,9600*4);
+    if (v42_tx_recovery_polls(rx,&ack)<3 || ack!=0) goto done;
+    /* Peer commands still update V(A), but are not final responses. */
+    const uint8_t progress[] = {3,1,3};
+    if (hdlc_tx_frame(peer,progress,sizeof(progress))) goto done;
+    pump_ack_wire(rx,peer,wire,384);
+    if (v42_tx_recovery_polls(rx,&ack)<3 || ack!=1) goto done;
+    const uint8_t busy[] = {3,5,2};
+    if (hdlc_tx_frame(peer,busy,sizeof(busy))) goto done;
+    pump_ack_wire(rx,peer,wire,384);
+    if (v42_tx_recovery_polls(rx,&ack)!=0 || !v42_get_far_busy_status(rx)) goto done;
+    const uint8_t final[] = {1,1,5}; /* F=1, ACK both I-frames */
+    if (hdlc_tx_frame(peer,final,sizeof(final))) goto done;
+    pump_ack_wire(rx,peer,wire,384);
+    ok = v42_tx_recovery_polls(rx,&ack)==0 && ack==2
+      && v42_tx_drained(rx) && ep.connected && !w.disc;
+done:
+    if (!ok) fprintf(stderr,"recovery observation: poll=%d ACK=%d I=%d\n",w.poll,ack,w.info);
+    if (wire) hdlc_rx_free(wire);
+    if (peer) hdlc_tx_free(peer);
+    if (rx) v42_free(rx);
+    return ok;
+}
+
 int main(void)
 {
+    CHECK(tx_recovery_observation(), "Observe T401 without changing LAPM and exclude far busy");
     static const int rates[] = { 2400, 9600, 28800, 33600 };
     char label[128];
 
