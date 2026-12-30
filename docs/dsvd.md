@@ -11,6 +11,7 @@ specification is in `ITU Docs`; the protocol below was read off a USRobotics Spo
 | Protocol | `dsvd.c/.h` |
 | Coders | `dsvd_codec.c/.h` |
 | Engine end, WAV files | `dsvd_voice.c/.h` |
+| Microphone and loudspeaker | `dsvd_audio.h`, `dsvd_audio_dev.c` (pjmedia) |
 
 ## Use
 
@@ -20,8 +21,15 @@ specification is in `ITU Docs`; the protocol below was read off a USRobotics Spo
 - handset: 0 down, 1 up (rings the far end), 2 up whenever the far one is. Obeyed during a call.
 - codec: 0 any, 1 TrueSpeech, 2 Opus, 3 GSM 06.10, 4 ADPCM (G.726, 16 kbit/s), 5 G.729A.
 
-There is no microphone or loudspeaker yet. `ME_DSVD_RX_WAV` records what is heard and
-`ME_DSVD_TX_WAV` is said once as the voice path opens.
+`sip_v90_modem --voice-mic default --voice-speaker default` gives it sound devices; part of
+a device's name picks another, and a wrong name lists them. They are open only while both
+handsets are up, and the **microphone only with the handset at 1**: a call that is answered
+automatically is listen-only until `AT+DSVD=1,1`. Echo is cancelled when both are open.
+Silence is not sent, which leaves the line to the data. macOS asks once whether the terminal
+may use the microphone; if that is refused, silence is all it gives.
+
+`ME_DSVD_RX_WAV` records what is heard and `ME_DSVD_TX_WAV` is said once as the voice path
+opens, before the microphone.
 
 ## Coders
 

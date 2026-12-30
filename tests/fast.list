@@ -1600,5 +1600,6 @@ sh -c 'VPCM_ME_VERBOSE=1 ME_V34_SPAN_FLOW_LOG=1 ./v90_engine_replay reference-da
 ./engine_pair_test --alaw --expect V90 --delay-frames 20 --both-at AT+PIG=0 --both-env ME_MODE=v90 --call-env ME_V90_ROLE=analogue --answer-env ME_V34_SPAN_FLOW_LOG=1 --answer-log 'RTDEd 6' --answer-nolog 'peer retrain detected; following' --payload-random-bytes 2048 --seconds 60
 # DSVD voice beside LAPM (docs/dsvd.md): the protocol, the coders, and a call with data under it.
 ./dsvd_test
+./dsvd_audio_test
 ./engine_pair_test --expect V34 --both-env ME_MODE=v34 --both-at AT+DSVD=1,1,3 --both-log "DSVD: voice path open" --payload-random-bytes 8192 --seconds 60
 ./engine_pair_test --alaw --expect V34 --both-env ME_MODE=v34 --answer-at AT+DSVD=1 --call-at AT+DSVD=0 --both-nolog "DSVD: agreed" --payload-random-bytes 8192 --seconds 60

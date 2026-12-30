@@ -28,6 +28,7 @@
 
 # Project binaries
 dsvd_test
+dsvd_audio_test
 g729a.build/
 async_capture_test
 media_perf_test

@@ -5,7 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { RATE = 16000, WAV_HEAD = 44, TX_MAX_S = 600 };
+enum { RATE = DSVD_AUDIO_RATE, WAV_HEAD = 44, TX_MAX_S = 600 };
 
 static void put32(uint8_t *p, uint32_t v)
 {
@@ -123,17 +123,20 @@ static void cb_event(void *ctx, dsvd_event_t event)
 static void hear(dsvd_voice_t *v, const uint8_t *packet, int len)
 {
     int16_t pcm[DSVD_CODEC_MAX_PCM], wide[2 * DSVD_CODEC_MAX_PCM];
-    const int n = dsvd_codec_decode(v->codec, packet, len, pcm);
+    int n = dsvd_codec_decode(v->codec, packet, len, pcm);
 
-    if (n <= 0 || !v->rx)
+    if (n <= 0)
         return;
-    if (dsvd_codec_rate(v->codec) == RATE) {
-        async_capture_push(v->rx, pcm, (size_t) n * 2);
-        return;
-    }
-    for (int i = 0; i < 2 * n; i++)
-        wide[i] = halfband(&v->up, i & 1 ? 0 : twice(pcm[i / 2]));
-    async_capture_push(v->rx, wide, (size_t) n * 4);
+    if (dsvd_codec_rate(v->codec) != RATE) {
+        for (int i = 0; i < 2 * n; i++)
+            wide[i] = halfband(&v->up, i & 1 ? 0 : twice(pcm[i / 2]));
+        n *= 2;
+    } else
+        memcpy(wide, pcm, (size_t) n * 2);
+    if (v->rx)
+        async_capture_push(v->rx, wide, (size_t) n * 2);
+    if (v->audio && v->audio->has_speaker)
+        dsvd_ring_put(&v->audio->speaker, wide, (unsigned) n);
 }
 
 static void cb_voice(void *ctx, const uint8_t *packet, int len, int lost)
@@ -147,22 +150,15 @@ static void cb_voice(void *ctx, const uint8_t *packet, int len, int lost)
     hear(v, packet, len);
 }
 
-static void speak(dsvd_voice_t *v)
+static void send_pcm(dsvd_voice_t *v, const int16_t *in)
 {
-    int16_t pcm[RATE * DSVD_CODEC_PACKET_MS / 1000] = { 0 };
-    const size_t want = sizeof(pcm) / 2;
-    size_t n = v->tx_len - v->tx_pos;
+    int16_t pcm[DSVD_PACKET_PCM];
     uint8_t packet[DSVD_MAX_PACKET];
     int len;
 
-    if (!n || !v->codec)
-        return;
-    if (n > want)
-        n = want;
-    memcpy(pcm, v->tx_pcm + v->tx_pos, n * 2);
-    v->tx_pos += n;
+    memcpy(pcm, in, sizeof(pcm));
     if (dsvd_codec_rate(v->codec) != RATE)
-        for (size_t i = 0; i < want; i++) {
+        for (int i = 0; i < DSVD_PACKET_PCM; i++) {
             const int16_t s = halfband(&v->down, pcm[i]);
 
             if (!(i & 1))
@@ -173,7 +169,73 @@ static void speak(dsvd_voice_t *v)
         dsvd_send(&v->dsvd, packet, len);
 }
 
-void dsvd_voice_start(dsvd_voice_t *v, v42_state_t *v42, bool calling_party, int codec)
+static void speak_file(dsvd_voice_t *v)
+{
+    int16_t pcm[DSVD_PACKET_PCM] = { 0 };
+    size_t n = v->tx_len - v->tx_pos;
+
+    if (n > DSVD_PACKET_PCM)
+        n = DSVD_PACKET_PCM;
+    memcpy(pcm, v->tx_pcm + v->tx_pos, n * 2);
+    v->tx_pos += n;
+    send_pcm(v, pcm);
+}
+
+bool dsvd_gate(dsvd_gate_t *g, const int16_t *pcm, bool *first)
+{
+    enum { QUIET = 40 * 40, HOLD = 6 };         /* 360 ms */
+    double e = 0;
+    bool loud;
+
+    for (int i = 0; i < DSVD_PACKET_PCM; i++)
+        e += (double) pcm[i] * pcm[i];
+    e /= DSVD_PACKET_PCM;
+    /* The floor falls at once and climbs 3 dB in 1.4 s, so that a noise that
+       stays becomes the quiet. */
+    g->floor = g->floor == 0 || e < g->floor ? e + 1 : g->floor * 1.03;
+    loud = e > QUIET && e > 6 * g->floor;
+    *first = loud && !g->hold && g->have_before;
+    if (loud)
+        g->hold = HOLD;
+    else if (g->hold)
+        g->hold--;
+    return loud || g->hold;
+}
+
+static void speak_mic(dsvd_voice_t *v)
+{
+    int16_t pcm[DSVD_PACKET_PCM];
+
+    while (dsvd_ring_have(&v->audio->mic) >= DSVD_PACKET_PCM) {
+        bool first, send;
+
+        dsvd_ring_get(&v->audio->mic, pcm, DSVD_PACKET_PCM);
+        send = dsvd_gate(&v->gate, pcm, &first);
+        if (first)
+            send_pcm(v, v->gate.before);
+        if (send)
+            send_pcm(v, pcm);
+        memcpy(v->gate.before, pcm, sizeof(pcm));
+        v->gate.have_before = !send;
+    }
+}
+
+static void ask_devices(dsvd_voice_t *v, bool mic, bool speaker)
+{
+    if (!v->audio)
+        return;
+    mic = mic && v->audio->has_mic;
+    if (mic && !v->mic_open) {
+        dsvd_ring_get(&v->audio->mic, NULL, DSVD_RING);
+        memset(&v->gate, 0, sizeof(v->gate));
+    }
+    v->mic_open = mic;
+    atomic_store(&v->audio->want_mic, mic);
+    atomic_store(&v->audio->want_speaker, speaker && v->audio->has_speaker);
+}
+
+void dsvd_voice_start(dsvd_voice_t *v, v42_state_t *v42, bool calling_party, int codec,
+                      dsvd_audio_t *audio)
 {
     static const uint8_t any[] = { DSVD_CODEC_OPUS, DSVD_CODEC_G729A, DSVD_CODEC_GSM, DSVD_CODEC_ADPCM,
                                    DSVD_CODEC_TRUESPEECH };
@@ -192,6 +254,7 @@ void dsvd_voice_start(dsvd_voice_t *v, v42_state_t *v42, bool calling_party, int
     }
     v->active = true;
     v->v42 = v42;
+    v->audio = audio;
     dsvd_init(&v->dsvd, &cfg);
     v42_set_aux_handler(v42, cb_frame, v);
     if (tx && *tx)
@@ -222,13 +285,20 @@ void dsvd_voice_tick(dsvd_voice_t *v, int samples, int handset)
         dsvd_link_up(&v->dsvd);
     dsvd_tick(&v->dsvd, ms);
     dsvd_hook(&v->dsvd, handset == 1 || (handset == 2 && v->dsvd.far_up));
-    if (!dsvd_talking(&v->dsvd)) {
+    if (!dsvd_talking(&v->dsvd) || !v->codec) {
         v->samples_to_packet = 0;
+        ask_devices(v, false, false);
+        return;
+    }
+    ask_devices(v, handset == 1 && dsvd_codec_speaks(v->dsvd.codec) && v->tx_pos == v->tx_len, true);
+    if (v->tx_pos == v->tx_len) {
+        if (v->mic_open)
+            speak_mic(v);
         return;
     }
     for (v->samples_to_packet += samples; v->samples_to_packet >= 8 * DSVD_CODEC_PACKET_MS;
          v->samples_to_packet -= 8 * DSVD_CODEC_PACKET_MS)
-        speak(v);
+        speak_file(v);
 }
 
 void dsvd_voice_stop(dsvd_voice_t *v)
@@ -239,6 +309,7 @@ void dsvd_voice_stop(dsvd_voice_t *v)
                 v->dsvd.tx_packets);
     if (v->active)
         v42_set_aux_handler(v->v42, NULL, NULL);
+    ask_devices(v, false, false);
     if (v->rx) {
         async_capture_stats_t st;
         FILE *f;

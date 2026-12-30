@@ -288,6 +288,9 @@ bool me_rx_g711_slip_permitted(void);
  * V.90 uses different codeword tables for µ-law and A-law networks.
  */
 void me_set_law(me_law_t law);
+/* A microphone and loudspeaker for AT+DSVD voice (dsvd_audio.h).  Before any
+ * call; must stay until me_destroy(). */
+void me_set_voice_audio(void *dsvd_audio);
 me_law_t me_get_law(void);
 
 /* V.8 6.5/Table 7: network access is independent of the V.90 role.

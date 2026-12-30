@@ -62,6 +62,11 @@ bool dsvd_codec_available(dsvd_codec_id_t id)
     }
 }
 
+bool dsvd_codec_speaks(dsvd_codec_id_t id)
+{
+    return id != DSVD_CODEC_NONE && id != DSVD_CODEC_TRUESPEECH;
+}
+
 int dsvd_codec_rate(const dsvd_codec_t *c)
 {
     return c->id == DSVD_CODEC_OPUS ? OPUS_RATE : 8000;

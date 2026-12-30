@@ -349,6 +349,7 @@ static data_ring_t downstream_ring; /* data → modem → SIP (downstream TX) */
 static data_ring_t upstream_ring;   /* SIP → modem → data (upstream RX) */
 static data_stack_t g_data_stack;
 static dsvd_voice_t g_voice;    /* DSVD beside it */
+static dsvd_audio_t *g_voice_audio;
 static bool g_gui_enabled;
 static ds_framing_t g_data_framing = DS_FRAMING_V14;
 /* ME_DATA_FRAMING=transparent, clear channel only: no framing of ours at all,
@@ -1393,7 +1394,8 @@ static int data_stack_start_online_ex(int bit_rate, bool calling_party, bool red
 
         di_get_v250_settings(&voice);
         if (voice.dsvd[0])
-            dsvd_voice_start(&g_voice, g_data_stack.v42, calling_party, voice.dsvd[2]);
+            dsvd_voice_start(&g_voice, g_data_stack.v42, calling_party, voice.dsvd[2],
+                             g_voice_audio);
     }
     return result;
 }
@@ -26471,6 +26473,11 @@ void me_get_diag_snapshot(me_diag_snapshot_t *snapshot)
     snapshot->g711_raw_v90_tx_octets = g_g711_raw_v90_tx_octets;
     snapshot->g711_linear_tx_octets = g_g711_linear_tx_octets;
     pthread_mutex_unlock(&g_state_mtx);
+}
+
+void me_set_voice_audio(void *dsvd_audio)
+{
+    g_voice_audio = dsvd_audio;
 }
 
 void me_set_law(me_law_t law)

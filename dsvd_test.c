@@ -277,7 +277,7 @@ static void test_links(int codec, bool errors)
         v42_restart(v42[i]);
         setenv(i ? "ME_DSVD_RX_WAV" : "ME_DSVD_TX_WAV", i ? rx : tx, 1);
         unsetenv(i ? "ME_DSVD_TX_WAV" : "ME_DSVD_RX_WAV");
-        dsvd_voice_start(&v[i], v42[i], i == 0, codec);
+        dsvd_voice_start(&v[i], v42[i], i == 0, codec, NULL);
         dsvd_voice_link_up(&v[i]);
     }
     for (int ms20 = 0; ms20 < 500; ms20++) {        /* 10 s at 28800 */
@@ -329,6 +329,149 @@ static void test_links(int codec, bool errors)
     unlink(rx);
 }
 
+/* ---- microphone and loudspeaker, without a device ----------------------- */
+
+static void test_ring(void)
+{
+    static dsvd_audio_t a;
+    int16_t in[320], out[320];
+    int gaps = 0, silent = 0;
+
+    for (int i = 0; i < 320; i++)
+        in[i] = (int16_t) (i + 1);
+    dsvd_ring_put(&a.speaker, in, 320);
+    dsvd_audio_play(&a, out, 320);
+    CHECK(out[0] == 0 && dsvd_ring_have(&a.speaker) == 320, "waits for the target");
+    for (int i = 0; i < 100; i++)
+        dsvd_ring_put(&a.speaker, in, 320);
+    CHECK(dsvd_ring_have(&a.speaker) == DSVD_RING, "full, not overrun");
+    dsvd_audio_play(&a, out, 320);
+    CHECK(dsvd_ring_have(&a.speaker) == DSVD_PLAY_TARGET - 320, "cut back to the target");
+    dsvd_ring_get(&a.speaker, NULL, DSVD_RING);
+    a.playing = false;
+
+    /* 60 ms packets that come 0-40 ms late, a device 200 ppm slow, 5 min. */
+    for (long t = 0, next = 0, k = 0; t < 300000; t++) {
+        if (t == next) {
+            for (int i = 0; i < 3; i++)
+                dsvd_ring_put(&a.speaker, in, 320);
+            k++;
+            next = k * 60 + k * 7919 % 41;
+        }
+        if (t % 20 == 0 && (t / 20) % 5000 != 4999) {
+            dsvd_audio_play(&a, out, 320);
+            if (t > 1000) {
+                silent += out[319] == 0;
+                gaps += !a.playing;
+            }
+        }
+        if (dsvd_ring_have(&a.speaker) > DSVD_PLAY_MAX + 960)
+            gaps++;
+    }
+    CHECK(gaps == 0 && silent == 0, "%d gaps, %d silent", gaps, silent);
+}
+
+static void test_gate(void)
+{
+    static dsvd_gate_t g;
+    int16_t pcm[DSVD_PACKET_PCM];
+    unsigned r = 1;
+    int sent_quiet = 0, sent_loud = 0, firsts = 0;
+
+    /* Noise of 60 throughout; 1.2 s of a tone 30 dB up in every 6 s. */
+    for (int k = 0; k < 500; k++) {
+        const bool loud = k % 100 >= 50 && k % 100 < 70;
+        bool first, send;
+
+        for (int i = 0; i < DSVD_PACKET_PCM; i++) {
+            r = r * 1103515245 + 12345;
+            pcm[i] = (int16_t) ((int) (r >> 16) % 208 - 104
+                                + (loud ? 2700 * sin(2 * M_PI * 300 * i / 16000) : 0));
+        }
+        send = dsvd_gate(&g, pcm, &first);
+        g.have_before = !send;
+        firsts += first;
+        if (loud)
+            sent_loud += send;
+        else
+            sent_quiet += send;
+    }
+    CHECK(sent_loud == 100 && firsts == 5, "loud %d of 100, starts %d", sent_loud, firsts);
+    CHECK(sent_quiet <= 30, "%d quiet packets sent", sent_quiet);
+}
+
+/* A talks into its microphone and is heard from B's loudspeaker; B's own
+ * microphone must stay shut, since B's handset only followed. */
+static void test_live(int codec)
+{
+    static dsvd_audio_t audio[2];
+    static dsvd_voice_t v[2];
+    bytes_t bytes[2] = { { 0 } };
+    v42_state_t *v42[2];
+    bool b_mic = false, a_mic = false, early = false;
+    double e = 0, m = 0;
+    long spoken = 0, n = 0;
+
+    if (!dsvd_codec_available(codec))
+        return;
+    memset(audio, 0, sizeof(audio));
+    unsetenv("ME_DSVD_TX_WAV");
+    unsetenv("ME_DSVD_RX_WAV");
+    for (int i = 0; i < 2; i++) {
+        audio[i].has_mic = audio[i].has_speaker = true;
+        v42[i] = v42_init(NULL, i == 0, false, get_bytes, put_bytes, &bytes[i]);
+        v42_restart(v42[i]);
+        dsvd_voice_start(&v[i], v42[i], i == 0, codec, &audio[i]);
+        dsvd_voice_link_up(&v[i]);
+    }
+    for (int k = 0; k < 500; k++) {
+        const int handset = k >= 50 && k < 400 ? 1 : k < 50 ? 2 : 0;
+        int16_t pcm[320];
+        double re = 0, im = 0;
+
+        for (int b = 0; b < 576; b++) {
+            int x = v42_tx_bit(v42[0]), y = v42_tx_bit(v42[1]);
+
+            v42_rx_bit(v42[1], x);
+            v42_rx_bit(v42[0], y);
+        }
+        dsvd_voice_tick(&v[0], 160, handset);
+        dsvd_voice_tick(&v[1], 160, 2);
+        early |= k < 50 && (atomic_load(&audio[0].want_mic) || atomic_load(&audio[0].want_speaker));
+        a_mic |= atomic_load(&audio[0].want_mic);
+        b_mic |= atomic_load(&audio[1].want_mic);
+        if (atomic_load(&audio[0].want_mic)) {
+            /* half a second of quiet, then the tone */
+            for (int i = 0; i < 320; i++, spoken++)
+                pcm[i] = (int16_t) (spoken < 8000 ? spoken % 7 : 8000 * sin(2 * M_PI * 600 * spoken / 16000));
+            dsvd_ring_put(&audio[0].mic, pcm, 320);
+        }
+        if (!atomic_load(&audio[1].want_speaker))
+            continue;
+        dsvd_audio_play(&audio[1], pcm, 320);
+        if (pcm[0] == 0 && pcm[319] == 0)
+            continue;
+        for (int i = 0; i < 320; i++) {
+            e += (double) pcm[i] * pcm[i];
+            re += pcm[i] * cos(2 * M_PI * 600 * i / 16000);
+            im += pcm[i] * sin(2 * M_PI * 600 * i / 16000);
+        }
+        m += 2 * (re * re + im * im) / 320;
+        n += 320;
+    }
+    CHECK(!early && a_mic, "the devices wait for the handsets");
+    CHECK(!b_mic, "answering by itself must not open the microphone");
+    CHECK(!atomic_load(&audio[0].want_mic) && !atomic_load(&audio[1].want_speaker),
+          "off once the handset is down");
+    CHECK(n > 60000 && m / e > 0.95, "%s: heard %.1f s, tone %.2f", dsvd_codec_name(codec),
+          n / 16000.0, m / e);
+    CHECK(bytes[1].bad == 0 && bytes[1].rx > 15000, "data beside it");
+    for (int i = 0; i < 2; i++) {
+        dsvd_voice_stop(&v[i]);
+        v42_free(v42[i]);
+    }
+}
+
 int main(void)
 {
     test_vi_calls();
@@ -338,6 +481,10 @@ int main(void)
         test_links(id, false);
         test_links(id, true);
     }
+    test_ring();
+    test_gate();
+    for (int id = DSVD_CODEC_OPUS; id < DSVD_CODECS; id++)
+        test_live(id);
     printf("dsvd_test: %d checks, %d failures\n", checks, failures);
     return failures != 0;
 }

@@ -24,6 +24,7 @@
  */
 
 #include "modem_engine.h"
+#include "dsvd_audio.h"
 #include "line_supervisor.h"
 #include "data_interface.h"
 #include "v250_ctl.h"
@@ -2018,6 +2019,7 @@ static void print_usage(FILE *f, const char *argv0)
         "          [--local-port port] [--rtp-port port] [--rtp-ptime 10|20]\n"
         "          [--bind-addr ip] [--mode v21|b103|b212|v23c|x2|x2-symm|k56|v22|v22-1200|v32|v32bis|v34|v90|v91|v92] [--verbose]\n"
         "          [--auto-answer rings] [--connect-timeout seconds] [--profile file]\n"
+        "          [--voice-mic name|default] [--voice-speaker name|default]\n"
         "          [--lines N [--recycle]]\n"
         "\n"
         "--gui-loopback runs a local echo peer with selectable test profiles.\n"
@@ -2030,6 +2032,10 @@ static void print_usage(FILE *f, const char *argv0)
         "by AT&W/AT&Y; without it they last until exit.\n"
         "--connect-timeout sets S7 likewise (default 120 s, 1-255): a dial or\n"
         "answer that has not reached CONNECT by then ends with NO CARRIER.\n"
+        "\n"
+        "--voice-mic and --voice-speaker give AT+DSVD voice sound devices, by part of\n"
+        "their name; a wrong name lists them. The microphone is live only while the\n"
+        "handset is up by command, AT+DSVD=1,1 (docs/dsvd.md).\n"
         "\n"
         "--ata-server enables a local single-endpoint registrar; optional auth via\n"
         "ATA_TEST_USER and ATA_TEST_PASSWORD (realm modem-test).\n"
@@ -2095,6 +2101,7 @@ int main(int argc, char *argv[])
      * CONNECT, so 60 s would cut calls that complete. */
     int connect_timeout = 120;
     const char *profile = NULL;
+    const char *voice_mic = NULL, *voice_speaker = NULL;
     char        bind_addr_buf[64];
     int         local_port  = 5060;
     int         rtp_port    = 0;
@@ -2171,6 +2178,10 @@ int main(int argc, char *argv[])
             }
         } else if (!strcmp(a, "--profile") && has_val) {
             profile = argv[++i];
+        } else if (!strcmp(a, "--voice-mic") && has_val) {
+            voice_mic = argv[++i];
+        } else if (!strcmp(a, "--voice-speaker") && has_val) {
+            voice_speaker = argv[++i];
         } else if (!strcmp(a, "--connect-timeout") && has_val) {
             connect_timeout = atoi(argv[++i]);
             if (connect_timeout < 1 || connect_timeout > 255) {
@@ -2190,7 +2201,8 @@ int main(int argc, char *argv[])
                 "--sip-server", "--username", "--password", "--pty-link",
                 "--control-link", "--data-link",
                 "--local-port", "--rtp-port", "--rtp-ptime", "--bind-addr", "--mode",
-                "--line-index", "--answer-stagger"
+                "--line-index", "--answer-stagger",
+                "--voice-mic", "--voice-speaker"
             };
             bool missing = false;
 
@@ -2385,9 +2397,23 @@ int main(int argc, char *argv[])
         status = pjsip_endpt_register_module(pjsua_get_pjsip_endpt(), &ata_module);
         if (status != PJ_SUCCESS) { fprintf(stderr, "ATA registrar initialization failed\n"); return 1; }
     }
+    if (voice_mic || voice_speaker) {
+        dsvd_audio_t *voice = dsvd_audio_open(pjsua_get_pool_factory(), voice_mic, voice_speaker);
+
+        if (!voice) {
+            if (aud_subsys_inited)
+                pjmedia_aud_subsys_shutdown();
+            pjsua_destroy();
+            me_destroy();
+            return 2;
+        }
+        me_set_voice_audio(voice);
+    }
+
     status = pjsua_start();
     if (status != PJ_SUCCESS) {
         PJ_LOG(1, ("sip_modem", "pjsua_start failed"));
+        dsvd_audio_close();
         if (aud_subsys_inited)
             pjmedia_aud_subsys_shutdown();
         pjsua_destroy();
@@ -2641,6 +2667,7 @@ int main(int argc, char *argv[])
      * Destroy its CoreAudio factories before pjsua_destroy() invalidates
      * that factory and the mutexes allocated from it.  The error paths above
      * use the same ordering. */
+    dsvd_audio_close();
     if (aud_subsys_inited)
         pjmedia_aud_subsys_shutdown();
     pjsua_destroy();

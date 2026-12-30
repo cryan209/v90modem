@@ -25,6 +25,8 @@ typedef struct dsvd_codec dsvd_codec_t;
 
 const char *dsvd_codec_name(dsvd_codec_id_t id);
 bool dsvd_codec_available(dsvd_codec_id_t id);
+/* There is no TrueSpeech encoder. */
+bool dsvd_codec_speaks(dsvd_codec_id_t id);
 dsvd_codec_t *dsvd_codec_open(dsvd_codec_id_t id);
 void dsvd_codec_close(dsvd_codec_t *c);
 int dsvd_codec_rate(const dsvd_codec_t *c);         /* samples/s */

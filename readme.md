@@ -144,6 +144,7 @@ Start-up options set the power-on state:
 | `--pty-link path` | One console for commands and data (`+++` / `ATO`) |
 | `--control-link path --data-link path` | A command console that always speaks AT, and a data-only port |
 | `--mode name` | Power-on modulation offer (default `v90`): `v21`, `b103`, `b212`, `v23c`, `v22`, `v22-1200`, `v32`, `v32bis`, `v34`, `v90`, `v92`, `v91`, `k56`, `x2`, `x2-symm`, `clear`, `clear56`, `v120`, `v120-56`, `v110` |
+| `--voice-mic name`, `--voice-speaker name` | Sound devices for DSVD voice (`AT+DSVD`), `default` or part of a name ([docs/dsvd.md](docs/dsvd.md)) |
 | `--auto-answer rings`, `--connect-timeout s` | Factory S0 (default 2) and S7 (default 120 s) |
 | `--profile file` | Keep `AT&W` profiles and stored numbers across restarts ([details](docs/at_stored_profiles.md)) |
 | `--lines N [--recycle]` | N lines, one worker process each ([multi-line](docs/multi_line.md)) |
