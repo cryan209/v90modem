@@ -35,6 +35,7 @@ void v250_ctl_reset(v250_ctl_t *c)
     c->ds[2] = 1024;
     c->ds[3] = 32;
     c->mnp5 = 1;
+    c->dsvd[1] = 2;
     /* +EB, +EFCS: the only values supported.  +ETBM: 6.5.6 recommends 1,1,20;
      * a DTE-requested hang-up discards pending transmit data here, so TD is 0,
      * and received data is already in the DTE's port, so RD 1 is what
@@ -126,6 +127,7 @@ typedef struct {
 static const range_param_t range_params[] = {
     /* Vendor extension, not an ITU-T V.250 command. */
     { "MNP5",  1, { 0 },        { 1 },           false, NULL, { 0 } },
+    { "DSVD",  3, { 0, 0, 0 },  { 1, 2, 5 },     false, NULL, { 0 } },
     { "EB",    3, { 0, 0, 0 },  { 0, 0, 0 },     false, NULL, { 0 } },
     { "EFCS",  1, { 0 },        { 0 },           false, NULL, { 0 } },
     { "ETBM",  3, { 0, 1, 0 },  { 0, 2, 30 },    false, NULL, { 0 } },
@@ -157,6 +159,7 @@ static int *range_store(v250_ctl_t *c, const char *name)
 {
     if (!strcmp(name, "MNP5"))  return &c->mnp5;
     if (!strcmp(name, "DS44"))  return c->ds44;
+    if (!strcmp(name, "DSVD"))  return c->dsvd;
     if (!strcmp(name, "ICF"))   return c->icf;
     if (!strcmp(name, "IFC"))   return c->ifc;
     if (!strcmp(name, "EB"))    return c->eb;

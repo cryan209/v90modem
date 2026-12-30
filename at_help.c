@@ -111,6 +111,7 @@ static const at_help_entry_t plus_rows[] = {
     { "+DS=d,n,s,l", "V.42bis: direction, required, dict, string",    "+DS?" },
     { "+DR=0/1",   "Report +DR before CONNECT",                       "+DR?" },
     { "+DS44=d,n,...", "V.44 offer (with V.42bis): direction, required, ...", "+DS44?" },
+    { "+DSVD=e,h,c", "Vendor: DSVD voice on, handset 0 down 1 up 2 auto, codec", "+DSVD?" },
     { "+TLDL=0/1", "Local digital loop of the DTE data (in a call)",  "+TLDL?" },
     { "+TTER=t,l,n,p", "Bit/block error test on the loop",            "+TTER?" },
     { "+TNUM?",    "Error counts of the last test",                   "+TNUM?" },

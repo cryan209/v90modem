@@ -229,6 +229,7 @@ const char *wordlist[] =
     "+DR",      /* V.250 6.6.2 - Data compression reporting */
     "+DS",      /* V.250 6.6.1 - Data compression */
     "+DS44",    /* V.250 6.6.2 - V.44 data compression */
+    "+DSVD",    /* Vendor extension - DSVD 1.0 voice */
     "+EB",      /* V.250 6.5.2 - Break handling in error control operation */
     "+EFCS",    /* V.250 6.5.4 - 32-bit frame check sequence */
     "+EFRAM",   /* V.250 6.5.8 - Frame length */

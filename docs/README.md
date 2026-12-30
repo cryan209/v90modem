@@ -121,6 +121,7 @@ Where to start:
 | [clear_channel_v120.md](clear_channel_v120.md), [v120_conformance_audit.md](v120_conformance_audit.md) | Clear channel, V.110, V.120 |
 | [channel_descriptor.md](channel_descriptor.md) | Channel descriptor |
 | [v70_dsvd.md](v70_dsvd.md) | V.70 DSVD |
+| [dsvd.md](dsvd.md) | DSVD 1.0 voice (`AT+DSVD`), as the Sportster Vi speaks it |
 | [nonstandard_modulation_inventory.md](nonstandard_modulation_inventory.md) | Non-standard modulations: what exists and what we lack |
 | [x2_implementation.md](x2_implementation.md), [x2_v34_upstream_review.md](x2_v34_upstream_review.md), [x2_upstream_clock_slip.md](x2_upstream_clock_slip.md) | x2 server and analogue client |
 | [k56flex_implementation.md](k56flex_implementation.md) | K56flex |

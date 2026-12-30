@@ -31,6 +31,8 @@ SETTINGS = [
     ("ME_V90_UPSTREAM_3429", "1 enables V.90 6.2's optional 3429-baud upstream (to 33600): as the digital modem INFO0d bit 40 and INFO1d's 3429 row, as the analogue modem 3429 when offered. Off until the live V.34 fallbacks are fixed (docs/dmodem_interop.md)."),
     ("ME_DATA_FRAMING", "Force `v14` or `lapm`; normally `AT+ES` decides."),
     ("ME_DATA_COMPRESSION", "Force a compressor; normally `AT+DS`/`AT+DS44` decide."),
+    ("ME_DSVD_RX_WAV", "File for the speech heard on a DSVD call (`AT+DSVD`)."),
+    ("ME_DSVD_TX_WAV", "WAV file to say on a DSVD call (16-bit mono, 8 or 16 kHz)."),
     ("ME_V42_T400_MS", "V.42 T400 (9.1.1)."),
     ("ME_JB_MS", "Fixed RX jitter buffer depth in ms (default 200; 0 = pjmedia adaptive)."),
     ("ME_V8", "0 replaces V.8 with V.25 ANS."),

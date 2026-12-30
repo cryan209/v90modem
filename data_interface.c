@@ -894,7 +894,7 @@ static void profile_settings(const di_profile_t *sp, pf_profile_t *out)
 {
     static const char *const params[] = {
         "MR", "ER", "DR", "ES", "DS", "DS44", "MNP5", "EB", "EFCS", "ETBM", "EWIND", "EFRAM",
-        "IPR", "ICF", "IFC", "ILRR", "MSC", "PCW", "PMH", "PMHT", "PIG", "PQC", "PSS"
+        "IPR", "ICF", "IFC", "ILRR", "MSC", "PCW", "PMH", "PMHT", "PIG", "PQC", "PSS", "DSVD"
     };
     static const int sregs[] = { 0, 2, 3, 4, 5, 6, 7, 8, 10, 12 };
     char info[160];
@@ -1275,7 +1275,7 @@ static void info_settings(page_t *pg)
     static const int sregs[] = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 12 };
     static const char *const v250_reads[] = {
         "MR?", "ER?", "DR?", "ES?", "DS?", "EWIND?", "EFRAM?", "ETBM?", "IPR?", "ICF?", "IFC?", "MSC?",
-        "PCW?", "PMH?", "PMHT?", "PIG?", "PQC?", "PSS?", "MNP5?"
+        "PCW?", "PMH?", "PMHT?", "PIG?", "PQC?", "PSS?", "MNP5?", "DSVD?"
     };
     char line[160];
     v250_ctl_t cfg;

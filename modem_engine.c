@@ -27,6 +27,7 @@
 #include "line_monitor.h"
 #include "at_ms.h"
 #include "data_stack.h"
+#include "dsvd_voice.h"
 #include "mnp.h"
 #include "clear_channel.h"
 #include "clock_recovery.h"
@@ -347,6 +348,7 @@ static int dring_read(data_ring_t *r, uint8_t *buf, int max) {
 static data_ring_t downstream_ring; /* data → modem → SIP (downstream TX) */
 static data_ring_t upstream_ring;   /* SIP → modem → data (upstream RX) */
 static data_stack_t g_data_stack;
+static dsvd_voice_t g_voice;    /* DSVD beside it */
 static bool g_gui_enabled;
 static ds_framing_t g_data_framing = DS_FRAMING_V14;
 /* ME_DATA_FRAMING=transparent, clear channel only: no framing of ours at all,
@@ -1048,6 +1050,7 @@ static void data_stack_link_event(void *user_data, ds_link_event_t event)
                    st.k, st.n401, st.optimisation);
         } else
             ME_LOG("[ME] V.42 LAPM connected\n");
+        dsvd_voice_link_up(&g_voice);
             /* A retrained V.92 PCM-upstream attempt has proven itself. */
             g_v92_data_since_ms = 0;
         if (!g_data_connect_reported && !g_data_link_failed
@@ -1122,6 +1125,7 @@ static void data_stack_prepare(int bit_rate)
     ds_framing_t framing = (g_data_framing == DS_FRAMING_V42)
                          ? DS_FRAMING_V14 : g_data_framing;
 
+    dsvd_voice_stop(&g_voice);
     ds_release(&g_data_stack);
     ds_init(&g_data_stack,
             framing,
@@ -1204,6 +1208,7 @@ static int data_stack_start_online_ex(int bit_rate, bool calling_party, bool red
     g_data_rx_first_bit_seen = false;
     g_data_t400_deferred = false;
     g_data_t400_hold_until_samples = 0;
+    dsvd_voice_stop(&g_voice);
     ds_release(&g_data_stack);
     /* Whatever the training-time placeholder framing (data_stack_prepare)
        assembled from the line is not data.  It used to vanish because every
@@ -1383,6 +1388,13 @@ static int data_stack_start_online_ex(int bit_rate, bool calling_party, bool red
     if (result == 0 && g_data_stack.v42
         && (g_v90_answer_confirm_lapm || (g_v90a_v34_active && redetect)))
         v42_require_peer_confirmation(g_data_stack.v42);
+    if (result == 0 && g_data_stack.v42) {
+        v250_ctl_t voice;
+
+        di_get_v250_settings(&voice);
+        if (voice.dsvd[0])
+            dsvd_voice_start(&g_voice, g_data_stack.v42, calling_party, voice.dsvd[2]);
+    }
     return result;
 }
 
@@ -17649,6 +17661,7 @@ void me_destroy(void)
     cleanup_v34_v90_training_locked();
     v91_live_reset();
     if (g_echo_can) { modem_echo_can_segment_free(g_echo_can);   g_echo_can = NULL; }
+    dsvd_voice_stop(&g_voice);
     ds_release(&g_data_stack);
     g711_taps_close();
     training_pcm_taps_close();
@@ -18366,6 +18379,7 @@ void me_on_sip_disconnected_status(int sip_status)
     cleanup_v34_v90_training_locked();
     v91_live_reset();
     if (g_echo_can) { modem_echo_can_segment_free(g_echo_can);   g_echo_can = NULL; }
+    dsvd_voice_stop(&g_voice);
     ds_release(&g_data_stack);
     if (g_cc_active) {
         ME_LOG("[ME] %s: tx %llu frames/%llu bytes, rx %llu frames/%llu bytes, "
@@ -26760,6 +26774,16 @@ int me_tx_g711(uint8_t *codewords, int count)
     g_tx_from_g711 = true;
     n = me_tx_g711_impl(codewords, count);
     g_tx_from_g711 = false;
+    if (n > 0) {
+        pthread_mutex_lock(&g_state_mtx);
+        if (g_voice.active) {
+            v250_ctl_t cfg;
+
+            di_get_v250_settings(&cfg);
+            dsvd_voice_tick(&g_voice, n, cfg.dsvd[1]);
+        }
+        pthread_mutex_unlock(&g_state_mtx);
+    }
     if (codewords && n > 0)
         lm_feed_g711(LM_TX, codewords, n, g_law == ME_LAW_ALAW);
     me_media_timing_note("tx", t0, codewords && n > 0 ? n : 0, token);

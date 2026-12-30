@@ -171,6 +171,33 @@ CFLAGS = -Wall -Wextra -O2 -g $(FP_CFLAGS) \
 #   ARCH_SUFFIX = arm64-apple-darwin23.0.0
 # Or run: ls $(HOMEBREW_PREFIX)/lib/libpj-*.a | sed 's/.*libpj-//' | sed 's/\.a//'
 
+# DSVD's optional coders (dsvd_codec.h): Opus, and libavcodec's TrueSpeech.
+ifeq ($(shell pkg-config --exists opus 2>/dev/null && echo yes),yes)
+  DSVD_CFLAGS += -DDSVD_HAVE_OPUS $(shell pkg-config --cflags opus)
+  SYSTEM_LIBS += $(shell pkg-config --libs opus)
+endif
+ifeq ($(shell pkg-config --exists "libavcodec >= 59.37" libavutil 2>/dev/null && echo yes),yes)
+  DSVD_CFLAGS += -DDSVD_HAVE_AVCODEC $(shell pkg-config --cflags libavcodec libavutil)
+  SYSTEM_LIBS += $(shell pkg-config --libs libavcodec libavutil)
+endif
+# G.729A too, from the ITU's own source (v70_g729a.h says why it is not here):
+#   make G729A_SRC=<dir>/Software/G729_Release3/g729AnnexA/c_code
+# after a `make clean`.
+ifneq ($(G729A_SRC),)
+  DSVD_CFLAGS += -DDSVD_HAVE_G729A
+  SYSTEM_LIBS += libg729a.a
+.DEFAULT_GOAL := all
+dsvd_codec.o: libg729a.a
+libg729a.a: v70_g729a.c v70_g729a.h
+	rm -rf g729a.build $@; mkdir g729a.build
+	for f in "$(G729A_SRC)"/*.C; do b=`basename "$$f" .C`; case $$b in CODER|DECODER) continue;; esac; \
+	  $(CC) -w -O2 -D__unix__=1 -x c -c "$$f" -o g729a.build/$$b.o || exit 1; done
+	$(CC) -Wall -Wextra -O2 -D__unix__=1 -I"$(G729A_SRC)" -c v70_g729a.c -o g729a.build/v70_g729a.o
+	$(AR) rcs $@ g729a.build/*.o
+	rm -rf g729a.build
+endif
+dsvd_codec.o: CFLAGS += $(DSVD_CFLAGS)
+
 LDFLAGS = $(PJ_LIBS) $(SPANDSP_LIB) $(SYSTEM_LIBS)
 
 # libusb, for the Conexant HSF USB modem line interface (hsf_fxo.c).  Only the
@@ -179,6 +206,7 @@ LIBUSB_CFLAGS := $(shell pkg-config --cflags libusb-1.0 2>/dev/null || echo "-I$
 LIBUSB_LIBS   := $(shell pkg-config --libs libusb-1.0 2>/dev/null || echo "-L$(HOMEBREW_PREFIX)/lib -lusb-1.0")
 
 SRCS   = k56flex_client_tx.c k56flex_startup.c k56flex_upstream_pcm.c k56flex_upstream.c v8bis_modem.c v8bis_fsm.c v8bis_ie.c v8bis_msg.c v8bis_tones.c profile_file.c line_monitor.c at_help.c v250_ctl.c at_test.c legacy_pcm_decode.c k56flex_client.c k56flex_rxfe.c at_ms.c clear_channel.c v25_automode.c k56flex_train.c k56flex_probe.c k56flex_v8bis.c k56flex.c x2.c x2_sym.c v34_line_ec.c v92_mh.c v92_mh_line.c v92_qc.c v92_anspcm_decode.c v92_short_phase1_decode.c v92_rn.c v92_rsig.c v92_tone_a.c v92_analogue_audio.c v92_analogue_phase4.c v92_analogue_phase3.c v92_su.c sip_modem.c modem_engine.c v90_analogue_linear.c v90_analogue_fse.c v90_analogue_sd.c v34_pp_fit.c v90_sounder.c clock_recovery.c media_clock.c data_interface.c fax_class2.c data_stack.c mnp.c mnp5.c v44.c v90.c v90_cp_rx.c v90_cp_live.c v90_analogue_tx.c v90_analogue_rx.c v90_analogue_phase3.c v90_analogue_phase4.c v90_dil_measure.c v90_dil_presets.c p3_demod.c v91.c vpcm_cp.c vpcm_g711_stream.c vpcm_call.c vpcm_call_pair.c vpcm_link.c vpcm_v91_session.c v92_phase3_decode.c v92_phase3_ru.c v92_ja_decode.c v92_p3_rx.c v92_p3_eq.c v92_prefilter.c v92_phase4_decode.c v92_cp_rx.c v92_trn2u.c v92_upstream_data.c v92_upstream_rx.c x2_session.c x2_client.c x2_mp_rx.c line_supervisor.c near_echo.c v90_analogue_pr4.c
+SRCS += dsvd.c dsvd_codec.c dsvd_voice.c
 SRCS += vfc_mapper.c vfc_signature.c vfc_frame.c vfc_trellis.c async_capture.c
 OBJS   = $(SRCS:.c=.o)
 TARGET = sip_v90_modem
@@ -191,6 +219,8 @@ V92_REPLAY_OBJS = tools/v92_trn2u_replay.o v92_trn2u.o v92_cp_rx.o vpcm_cp.o
 DATA_STACK_TEST_OBJS = data_stack_test.o data_stack.o mnp.o mnp5.o v44.o
 V42_STRESS_TEST_OBJS = v42_stress_test.o data_stack.o mnp.o mnp5.o v44.o
 V44_TEST_OBJS = v44_test.o v44.o
+DSVD_TEST_OBJS = dsvd_test.o dsvd.o dsvd_codec.o dsvd_voice.o async_capture.o
+TEST_TARGETS += dsvd_test
 V42_LINK_TEST_OBJS = v42_link_test.o
 V42_THROUGHPUT_TEST_OBJS = v42_throughput_test.o
 # V.70 DSVD: V.76 multiplex, V.75 control entity, V.70 terminal.  Not in SRCS: nothing
@@ -548,6 +578,9 @@ port_data_rx_test: $(PORT_DATA_RX_TEST_OBJS)
 
 port_cp_stream_test: $(PORT_CP_STREAM_TEST_OBJS) spandsp
 	$(CC) $(PORT_CP_STREAM_TEST_OBJS) -o $@ $(SPANDSP_LIB) $(SYSTEM_LIBS)
+
+dsvd_test: $(DSVD_TEST_OBJS) spandsp
+	$(CC) $(DSVD_TEST_OBJS) -o $@ $(SPANDSP_LIB) $(SYSTEM_LIBS) -lpthread
 
 v44_test: $(V44_TEST_OBJS)
 	$(CC) $(V44_TEST_OBJS) -o $@

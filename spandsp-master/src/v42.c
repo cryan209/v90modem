@@ -2091,6 +2091,13 @@ SPAN_DECLARE(void) lapm_receive(void *user_data, const uint8_t *frame, int len, 
        parsed from stale buffer octets, and a burst of line noise that
        happened to pass the FCS was acted on whatever its address: it is the
        address check that turns most such frames back into nothing. */
+    if (len >= 2  &&  (frame[0] & 0xFD) != 0x01  &&  (frame[0] & 0x01)
+        &&  ss->aux_put  &&  !s->hdlc_rx.dual_crc)
+    {
+        lapm_frame_log(ss, "rx-aux", frame, len);
+        ss->aux_put(ss->aux_user_data, frame, len);
+        return;
+    }
     if (len < 2  ||  (frame[0] & 0xFD) != 0x01)
         return;
     if ((frame[1] & LAPM_FRAMETYPE_MASK) != LAPM_FRAMETYPE_U  &&  len < 3)
@@ -2859,6 +2866,34 @@ SPAN_DECLARE(void) v42_set_status_callback(v42_state_t *s, span_modem_status_fun
 {
     s->lapm.status_handler = status_handler;
     s->lapm.status_user_data = user_data;
+}
+/*- End of function --------------------------------------------------------*/
+
+SPAN_DECLARE(void) v42_set_aux_handler(v42_state_t *s, span_put_msg_func_t put, void *user_data)
+{
+    s->aux_put = put;
+    s->aux_user_data = user_data;
+}
+/*- End of function --------------------------------------------------------*/
+
+SPAN_DECLARE(int) v42_tx_aux_frame(v42_state_t *s, const uint8_t *frame, int len)
+{
+    v42_frame_t *f;
+    int used;
+
+    if (s->lapm.state != LAPM_DATA  ||  s->suspended
+        ||  len < 2  ||  len > (int) sizeof(f->buf)
+        ||  (frame[0] & 0xFD) == 0x01  ||  !(frame[0] & 0x01))
+        return -1;
+    /* The queue is the data link's own: leave it half. */
+    used = s->lapm.ctrl_put - s->lapm.ctrl_get;
+    if (used < 0)
+        used += V42_CTRL_FRAMES;
+    if (used >= V42_CTRL_FRAMES/2  ||  (f = get_next_free_ctrl_frame(&s->lapm)) == NULL)
+        return -1;
+    memcpy(f->buf, frame, len);
+    f->len = len;
+    return 0;
 }
 /*- End of function --------------------------------------------------------*/
 

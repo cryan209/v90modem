@@ -55,6 +55,7 @@ typedef struct {
     /* 6.5.2-6.5.8.  Only the values this DCE can honour are accepted; see the
      * test responses in v250_ctl.c. */
     int eb[3];              /* +EB: break selection, timed, default length */
+    int dsvd[3];            /* vendor +DSVD: enable, handset, codec (dsvd_voice.h) */
     int efcs;               /* +EFCS: 16-bit FCS only */
     int etbm[3];            /* +ETBM: pending TD, pending RD, timer */
     int ewind[2];           /* +EWIND: transmit, receive (0 = as transmit) */

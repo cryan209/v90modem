@@ -453,6 +453,12 @@ static void test_courier_aliases(void)
           "vendor +MNP5 readback");
     check(v250_ctl_command(&c,"MNP5=2",out,sizeof(out))==V250_CTL_ERROR && c.mnp5,
           "invalid +MNP5 changes nothing");
+    check(v250_ctl_command(&c,"DSVD?",out,sizeof(out))==V250_CTL_OK && !strcmp(out,"+DSVD: 0,2,0"),
+          "vendor +DSVD: off, handset automatic, any codec");
+    check(v250_ctl_command(&c,"DSVD=1,,3",out,sizeof(out))==V250_CTL_OK
+          && c.dsvd[0]==1 && c.dsvd[1]==2 && c.dsvd[2]==3, "+DSVD keeps what is left out");
+    check(v250_ctl_command(&c,"DSVD=1,3",out,sizeof(out))==V250_CTL_ERROR && c.dsvd[1]==2,
+          "invalid +DSVD changes nothing");
     check(v250_ctl_alias(&c, "&H0") == V250_CTL_OK && c.ifc[0] == 2 && c.ifc[1] == 0, "&H0 is +IFC=,0");
     check(v250_ctl_alias(&c, "&R1") == V250_CTL_OK && c.ifc[0] == 0 && c.ifc[1] == 0, "&R1 is +IFC=0");
     check(v250_ctl_alias(&c, "&H2") == V250_CTL_ERROR && v250_ctl_alias(&c, "&I1") == V250_CTL_ERROR

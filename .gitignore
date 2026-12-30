@@ -27,6 +27,8 @@
 .libs/
 
 # Project binaries
+dsvd_test
+g729a.build/
 async_capture_test
 media_perf_test
 vfc_mapper_test

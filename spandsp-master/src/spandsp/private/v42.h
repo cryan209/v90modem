@@ -231,6 +231,10 @@ struct v42_state_s
 
     v42_stats_t stats;
 
+    /*! Takes the frames for any DLCI but the data link's */
+    span_put_msg_func_t aux_put;
+    void *aux_user_data;
+
     /*! \brief Error and flow logging control */
     logging_state_t logging;
 };

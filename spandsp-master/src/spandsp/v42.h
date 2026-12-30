@@ -252,6 +252,15 @@ SPAN_DECLARE(void) v42_line_restored(v42_state_t *s);
 
 SPAN_DECLARE(bool) v42_is_suspended(const v42_state_t *s);
 
+/*! Take the frames received for any DLCI but the data link's, whole and with
+    a good FCS.  Without a handler they are discarded, as V.42 8.1.3 e) has it.
+    Kept over v42_restart(). */
+SPAN_DECLARE(void) v42_set_aux_handler(v42_state_t *s, span_put_msg_func_t put, void *user_data);
+
+/*! Queue a frame for another DLCI, address octet first, ahead of any I-frame.
+    \return 0 if OK, -1 if the link is not up or the queue has no room. */
+SPAN_DECLARE(int) v42_tx_aux_frame(v42_state_t *s, const uint8_t *frame, int len);
+
 /*! Release a V.42 context.
     \param s The V.42 context.
     \return 0 if OK */
