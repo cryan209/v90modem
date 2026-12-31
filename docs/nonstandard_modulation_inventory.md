@@ -24,7 +24,7 @@ in V.8bis. `%19S2` carries an X2 string.
 | x2 | Asymmetric digital server and byte-exact-bearer analogue client, plus symmetric DS0 mode. Checked traffic against original Courier/I-modem firmware, including client LAPM/V.42bis; rate and role limits remain (`x2_implementation.md`). |
 | V.32bis, V.22(bis), V.21, V.23, Bell 103/212A, V.110, V.120 | wired |
 | **V.32terbo** | **absent.** `AT+MS=V32TERBO` is accepted and falls back to V.32bis |
-| **HST** (USR) | **absent.** same fallback |
+| **HST** (USR) | No callable datapump; same fallback. Offline 450 bit/s back-channel recovery passes FCS on original Courier captures ([hst_implementation.md](hst_implementation.md)). |
 | **V.FC** (Rockwell V.Fast Class) | No callable datapump; same fallback. Original firmware peers now connect at 28800/VFC. C signature bits, frame/shell packing and lattice trellis RX match native vectors; waveform training/integration remain (`vfc_implementation.md`, 2026-10-22). |
 | **MNP 2-5** | MNP 2-4 **yes** (V.42 Annex A, `docs/mnp.md`, 2026-10-21, no foreign peer yet); MNP 5 absent. MICA and the Courier both carry it |
 | V.34 with terbo | not applicable to the datapump; it is a V.8/V.34 negotiation switch in MICA (`%15S0` vs `%15S1`) |

@@ -34,6 +34,8 @@ python3 tools/mt5634mu_diag_test.py
 ./vfc_frame_test
 ./vfc_frame_codec_test
 ./vfc_trellis_test
+# Original Courier HST 450 bit/s back-channel frames, including an 8 kHz PCMU replay.
+python3 tools/test_hst_backchannel_replay.py
 
 ./fax_v34_preamble_test
 ./legacy_pcm_decode_test
