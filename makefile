@@ -207,7 +207,7 @@ LIBUSB_LIBS   := $(shell pkg-config --libs libusb-1.0 2>/dev/null || echo "-L$(H
 
 SRCS   = k56flex_client_tx.c k56flex_startup.c k56flex_upstream_pcm.c k56flex_upstream.c v8bis_modem.c v8bis_fsm.c v8bis_ie.c v8bis_msg.c v8bis_tones.c profile_file.c line_monitor.c at_help.c v250_ctl.c at_test.c legacy_pcm_decode.c k56flex_client.c k56flex_rxfe.c at_ms.c clear_channel.c v25_automode.c k56flex_train.c k56flex_probe.c k56flex_v8bis.c k56flex.c x2.c x2_sym.c v34_line_ec.c v92_mh.c v92_mh_line.c v92_qc.c v92_anspcm_decode.c v92_short_phase1_decode.c v92_rn.c v92_rsig.c v92_tone_a.c v92_analogue_audio.c v92_analogue_phase4.c v92_analogue_phase3.c v92_su.c sip_modem.c modem_engine.c v90_analogue_linear.c v90_analogue_fse.c v90_analogue_sd.c v34_pp_fit.c v90_sounder.c clock_recovery.c media_clock.c data_interface.c fax_class2.c data_stack.c mnp.c mnp5.c v44.c v90.c v90_cp_rx.c v90_cp_live.c v90_analogue_tx.c v90_analogue_rx.c v90_analogue_phase3.c v90_analogue_phase4.c v90_dil_measure.c v90_dil_presets.c p3_demod.c v91.c vpcm_cp.c vpcm_g711_stream.c vpcm_call.c vpcm_call_pair.c vpcm_link.c vpcm_v91_session.c v92_phase3_decode.c v92_phase3_ru.c v92_ja_decode.c v92_p3_rx.c v92_p3_eq.c v92_prefilter.c v92_phase4_decode.c v92_cp_rx.c v92_trn2u.c v92_upstream_data.c v92_upstream_rx.c x2_session.c x2_client.c x2_mp_rx.c line_supervisor.c near_echo.c v90_analogue_pr4.c
 SRCS += dsvd.c dsvd_codec.c dsvd_voice.c dsvd_audio_dev.c
-SRCS += vfc_mapper.c vfc_signature.c vfc_frame.c vfc_trellis.c async_capture.c
+SRCS += vfc_mapper.c vfc_signature.c vfc_frame.c vfc_trellis.c async_capture.c hst_startup.c
 OBJS   = $(SRCS:.c=.o)
 TARGET = sip_v90_modem
 TEST_TARGETS = v90_reneg_engine_test media_clock_test jbuf_gap_test v90_b1_state_test k56flex_7910_p1_test k56flex_startup_test k56flex_upstream_pcm_test k56flex_upstream_test line_monitor_test near_echo_test v34_line_ec_test v90_analogue_pr4_test v90_analogue_fse_timing_test v92_b1u_lock_test v250_ctl_test at_test_test pcm_ber_test v56_loopback_test legacy_pcm_decode_test at_ms_test console_test clear_channel_test k56flex_client_test k56flex_train_test k56flex_probe_test k56flex_v8bis_test k56flex_test mica_qam_test x2_test v42bis_test mnp5_test v44_test v92_startup_test port_cp_stream_test port_data_rx_test port_v34_fixed_test port_v34_fixed_lms_test port_v34_fixed_solve_test vpcm_loopback_test vpcm_decode vpcm_encode v92_trn2u_replay data_stack_test v42_stress_test v42_link_test v42_throughput_test v34_phase2_decode_test v34_mp_test v34_info1a_validate_test v34_phase4_16pt_test v34_data_test v34_gardner_test fax_class_test fax_class2_test fax_v34_preamble_test v90_upstream_replay v90_engine_replay v34_duplex_test v34_fdm_test v32bis_spandsp_test v32bis_duplex_test bell212a_test v22bis_s1_test v32bis_engine_pair_test engine_pair_test v90_engine_peer v92_proc_eval_test v90_analogue_tx_test v90_analogue_rx_test v90_reneg_silence_test v90_analogue_sd_test v34_pp_fit_test v34_hdx_test v92_p3_rx_line_test v92_mh_test v92_mh_line_test v92_qc_test v92_su_test v92_qc_engine_test v92_mh_retrain_test v92_rn_test v92_rsig_test v92_tone_a_test x2_session_test x2_client_test x2_sym_test x2_b1_test v8bis_test v8bis_fsm_test v8bis_modem_test v76_test v75_test v70_test v70_v34_test
@@ -254,6 +254,8 @@ VFC_FRAME_TEST_OBJS = vfc_frame_test.o vfc_frame.o
 VFC_FRAME_CODEC_TEST_OBJS = vfc_frame_codec_test.o vfc_frame.o
 VFC_TRELLIS_TEST_OBJS = vfc_trellis_test.o vfc_trellis.o vfc_mapper.o
 TEST_TARGETS += vfc_mapper_test vfc_signature_test vfc_frame_test vfc_frame_codec_test vfc_trellis_test
+HST_STARTUP_TEST_OBJS = hst_startup_test.o hst_startup.o
+TEST_TARGETS += hst_startup_test
 V250_CTL_TEST_OBJS = v250_ctl_test.o v250_ctl.o
 NEAR_ECHO_TEST_OBJS = near_echo_test.o near_echo.o
 MEDIA_CLOCK_TEST_OBJS = media_clock_test.o media_clock.o
@@ -395,7 +397,8 @@ v90-apple-line-test: v90_analogue_rx_test
 # Offline HST forward replay needs NumPy and SciPy (requirements-tools.txt).
 HST_PYTHON ?= python3
 .PHONY: hst-replay-test
-hst-replay-test:
+hst-replay-test: hst_startup_test
+	./hst_startup_test
 	$(HST_PYTHON) tools/test_hst_backchannel_replay.py
 	$(HST_PYTHON) tools/test_hst_forward_replay.py
 
@@ -628,6 +631,9 @@ line_supervisor_test.o: line_supervisor_test.c line_supervisor.c line_supervisor
 
 v250_ctl_test: $(V250_CTL_TEST_OBJS)
 	$(CC) $(V250_CTL_TEST_OBJS) -o $@
+
+hst_startup_test: $(HST_STARTUP_TEST_OBJS) spandsp
+	$(CC) $(HST_STARTUP_TEST_OBJS) -o $@ $(SPANDSP_LIB) $(SYSTEM_LIBS)
 
 vfc_mapper_test: $(VFC_MAPPER_TEST_OBJS)
 	$(CC) $(VFC_MAPPER_TEST_OBJS) -o $@
@@ -1293,7 +1299,7 @@ clean:
 	rm -f mt5634mu_bridge
 	rm -f modem_gui_native
 	rm -rf "Modem GUI.app"
-	rm -f half_v90modem.o $(MT5634MU_BULK_WRITE_TEST_OBJS) $(K56FLEX_STARTUP_TEST_OBJS) $(K56FLEX_UPSTREAM_PCM_TEST_OBJS) $(K56FLEX_UPSTREAM_TEST_OBJS) audio_sock_modem audio_sock_modem.o slm_bridge v90_engine_peer v90_engine_peer.o engine_pair_test engine_pair_test.o k56flex_7910_p1_test.o k56flex_client_test.o k56flex_train_test.o k56flex_probe_test.o k56flex_v8bis_test.o k56flex_test.o mica_qam_test.o mica_qam.o x2_test.o x2_sym_test.o v42bis_test.o mnp5_test.o $(OBJS) $(TARGET) $(TEST_OBJS) $(DECODE_OBJS) $(LEGACY_PCM_DECODE_TEST_OBJS) $(V92_REPLAY_OBJS) $(V92_STARTUP_TEST_OBJS) $(V92_P3_RX_LINE_TEST_OBJS) $(DATA_STACK_TEST_OBJS) $(V42_STRESS_TEST_OBJS) $(V44_TEST_OBJS) $(V42_LINK_TEST_OBJS) $(V42_THROUGHPUT_TEST_OBJS) $(FAX_CLASS_TEST_OBJS) $(FAX_CLASS2_TEST_OBJS) $(V34_PHASE2_DECODE_TEST_OBJS) $(V34_MP_TEST_OBJS) $(V34_DATA_TEST_OBJS) $(V34_DUPLEX_TEST_OBJS) $(V56_LOOPBACK_TEST_OBJS) $(AT_TEST_TEST_OBJS) $(PCM_BER_TEST_OBJS) $(V90_ANALOGUE_TX_TEST_OBJS) $(V90_ANALOGUE_RX_TEST_OBJS) $(V92_MH_TEST_OBJS) $(V92_MH_LINE_TEST_OBJS) $(V92_MH_RETRAIN_TEST_OBJS) $(V92_RN_TEST_OBJS) $(V92_RSIG_TEST_OBJS) $(V92_TONE_A_TEST_OBJS) $(TEST_TARGETS) v34_duplex_test *.d tools/*.d $(APPLE_USB_MODEM_PROBE_OBJS) apple_usb_modem_probe apple_usb_modem_audio \
+	rm -f half_v90modem.o $(HST_STARTUP_TEST_OBJS) $(MT5634MU_BULK_WRITE_TEST_OBJS) $(K56FLEX_STARTUP_TEST_OBJS) $(K56FLEX_UPSTREAM_PCM_TEST_OBJS) $(K56FLEX_UPSTREAM_TEST_OBJS) audio_sock_modem audio_sock_modem.o slm_bridge v90_engine_peer v90_engine_peer.o engine_pair_test engine_pair_test.o k56flex_7910_p1_test.o k56flex_client_test.o k56flex_train_test.o k56flex_probe_test.o k56flex_v8bis_test.o k56flex_test.o mica_qam_test.o mica_qam.o x2_test.o x2_sym_test.o v42bis_test.o mnp5_test.o $(OBJS) $(TARGET) $(TEST_OBJS) $(DECODE_OBJS) $(LEGACY_PCM_DECODE_TEST_OBJS) $(V92_REPLAY_OBJS) $(V92_STARTUP_TEST_OBJS) $(V92_P3_RX_LINE_TEST_OBJS) $(DATA_STACK_TEST_OBJS) $(V42_STRESS_TEST_OBJS) $(V44_TEST_OBJS) $(V42_LINK_TEST_OBJS) $(V42_THROUGHPUT_TEST_OBJS) $(FAX_CLASS_TEST_OBJS) $(FAX_CLASS2_TEST_OBJS) $(V34_PHASE2_DECODE_TEST_OBJS) $(V34_MP_TEST_OBJS) $(V34_DATA_TEST_OBJS) $(V34_DUPLEX_TEST_OBJS) $(V56_LOOPBACK_TEST_OBJS) $(AT_TEST_TEST_OBJS) $(PCM_BER_TEST_OBJS) $(V90_ANALOGUE_TX_TEST_OBJS) $(V90_ANALOGUE_RX_TEST_OBJS) $(V92_MH_TEST_OBJS) $(V92_MH_LINE_TEST_OBJS) $(V92_MH_RETRAIN_TEST_OBJS) $(V92_RN_TEST_OBJS) $(V92_RSIG_TEST_OBJS) $(V92_TONE_A_TEST_OBJS) $(TEST_TARGETS) v34_duplex_test *.d tools/*.d $(APPLE_USB_MODEM_PROBE_OBJS) apple_usb_modem_probe apple_usb_modem_audio \
 	    tools/apple_usb_modem_coupler.o apple_usb_modem_coupler
 	rm -f $(V8BIS_TEST_OBJS) $(V8BIS_FSM_TEST_OBJS) $(V8BIS_MODEM_TEST_OBJS) $(V70_STACK_OBJS) per.o h245_schema.o v76_test.o v75_test.o v70_test.o v70_v34_test.o
 

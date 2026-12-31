@@ -126,7 +126,7 @@ Where to start:
 | [x2_implementation.md](x2_implementation.md), [x2_v34_upstream_review.md](x2_v34_upstream_review.md), [x2_upstream_clock_slip.md](x2_upstream_clock_slip.md) | x2 server and analogue client |
 | [k56flex_implementation.md](k56flex_implementation.md) | K56flex |
 | [vfc_implementation.md](vfc_implementation.md) | V.FC |
-| [hst_implementation.md](hst_implementation.md) | HST forward and back-channel replay, role reversal and framing |
+| [hst_implementation.md](hst_implementation.md) | HST V.22bis startup, forward and back-channel replay, and role reversal |
 | [courier_firmware_analysis.md](courier_firmware_analysis.md) | Courier `SV25.XMD` firmware |
 | [mica_qam_firmware.md](mica_qam_firmware.md) | MICA QAM engine and overlay 8E |
 

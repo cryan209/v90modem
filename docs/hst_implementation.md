@@ -1,4 +1,4 @@
-# USRobotics HST: offline forward and back-channel receivers
+# USRobotics HST: startup and offline channel receivers
 
 `AT+MS=HST` still selects the existing automode fallback (V.32bis or
 V.22bis). There is no HST call path in `modem_engine.c` yet.
@@ -106,11 +106,71 @@ make hst-replay-test HST_PYTHON=.venv/bin/python
 .venv/bin/python tools/hst_forward_replay.py reference-data/hst-forward/after-0.wav
 ```
 
+## Entry from V.22bis: XID, DM, then carrier loss
+
+SUP0305/DSP0529 first trains **V.22bis at 2400**, not an HST-specific QAM
+preamble. The unmodified vendored V.22bis RX (ITU-T V.22bis §6.3.1.1) trains
+on a recording from each Courier role. No DSP state or decoded bits are
+injected. The host-to-DSP nibbles preceding the flags carry standard V.42
+§7.2 detection: caller `11 91` (DC1 with alternating parity), answerer
+`45 43` (E, C), with nine extra mark bits between characters. On 8 kHz PCMU
+replay, ordinary vendored HDLC RX accepts these CRC-16 frames:
+
+| Sender | Fixed `&N8`, `&K0` on both sides | FCS bytes |
+|---|---|---|
+| Caller | `03 af 82 80 00 13 03 03 8a 89 00 05 02 04 00 06 02 04 00 07 01 0f 08 01 0f ff ff 03 48 53 54 c0 02 05 40` | `ac 86` |
+| Answerer | Same XID (including address `03`, control `af`) | `ac 86` |
+| Caller | `01 0f` (V.42 §8.2.4.11 DM, F clear) | `68 ee` |
+
+The first part of the XID is the normal `82` format and `80` LAPM group.
+The private tail is `ff ff 03 "HST" c0 02 <options> <rate-mask>`. Do not
+search for an `HST` substring or follow the `ff ff` as if it were an
+ordinary group length. With V.42bis allowed, the observed `f0 00 0f` group
+with ID `V42` precedes this tail; it shifts the caller's XID completion by
+60 ms and DM completion by 123 ms. It does not replace the HST tail.
+
+| Matching profile at both ends | Measured options / rate mask | CONNECT |
+|---|---|---:|
+| `&N4` | `05 04` | 4800 |
+| `&N5` | `05 08` | 7200 |
+| `&N6` | `05 10` | 9600 |
+| `&N7` | `05 20` | 12000 |
+| `&N8` | `05 40` | 14400 |
+| `&N0` | `07 1c` | 9600 |
+
+In the fixed-14400, no-compression run, the closing flags for caller XID,
+answerer XID and caller DM are at 7.239, 7.401 and 7.456 s respectively
+in the supervisor TX logs. The caller then changes codec mode at 7.510 s
+(TX 3000 / RX 7200 Hz) and goes AC-quiet; the answerer changes at 7.619 s
+(TX 7200 / RX 3000 Hz), **108 ms later**. The caller does not wait for an
+answerer UA here. A B0 run delays the XID exchange by about 3.38 s but
+transmits the same three frames and connects at 14400. These are measured
+transitions from a single profile, not specified timers or a proof that
+DM alone causes the answerer to switch.
+
+**Negative control:** a fixed `&N8` caller against a fixed `&N6` answerer
+sent the same initial HST XID. The answerer replied with an **ordinary
+LAPM XID with no HST tail**. On V.22bis they sent `03 7f` (SABME) and
+`03 73` (UA); neither entered the HST codec modes or reported CONNECT.
+Do not treat ordinary XID, UA, or standalone DM as evidence for HST.
+
+`hst_startup.[ch]` parses and builds this observed XID profile without FCS
+(the HDLC layer owns framing). It does not negotiate a rate, send DM, or
+attach to the live engine. The fast regression `hst_startup_test` decodes
+the matched, compressed and mismatched profiles from
+`reference-data/hst-startup/`, and verifies byte-exact XID generation.
+Those are 8 kHz PCMU conversions starting at 4.2 s in the original TX WAV.
+
+```sh
+make hst_startup_test
+./hst_startup_test
+./hst_startup_test caller reference-data/hst-startup/14400-0.ulaw
+```
+
 ## Next step
 
-Qualify the initial 2400-bit/s handshake (the 1991 firmware trains at 2400
-before switching to HST; see `courier-emu/docs/hst-1991-timer-and-handshake.md`).
-Use synchronized traces to distinguish requests, grants and acknowledgments
-around a reversal and measure their timers. These results are needed for the
-startup and ARQ state machines; steady-window decoding is not enough to
-advertise HST on a real call.
+Exercise a native Courier against a replacement V.22bis endpoint that sends
+these XIDs and DM, and verify the carrier-loss handoff in both roles. Use
+synchronized captures around subsequent reversals to distinguish requests,
+grants and acknowledgments. The frame codec and steady-channel decoders are
+not yet a live HST datapump or ARQ engine.
