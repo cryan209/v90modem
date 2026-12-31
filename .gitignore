@@ -38,6 +38,7 @@ vfc_frame_test
 vfc_frame_codec_test
 vfc_trellis_test
 hst_startup_test
+hst_v22_peer_probe
 sip_v90_modem
 modem_gui_native
 Modem GUI.app/

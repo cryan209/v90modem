@@ -1,0 +1,280 @@
+// Isolated live audio proof of the 1991 Courier's V.22bis -> HST handoff.
+// Requires the sibling courier-emu source and locally supplied SUP0305/DSP0529
+// ROMs. The emulator and this endpoint exchange only line samples. No HST
+// waveform is synthesized here; stop when the native DSP changes codec rates.
+#include "hst_supervisor.hpp"
+#include "hst_codec.hpp"
+extern "C" {
+#define SPANDSP_EXPOSE_INTERNAL_STRUCTURES
+#include <spandsp.h>
+#include "hst_startup.h"
+}
+
+#include <memory>
+
+namespace {
+constexpr int fs = 8000;
+// V.42 §7.2.1, with the nine additional mark bits observed on SUP0305.
+constexpr char odp[] = "01000100011111111110100010011111111111";
+constexpr char adp[] = "01010001011111111110110000101111111111";
+constexpr unsigned period = sizeof(odp) - 1;
+static_assert(period == 38 && sizeof(odp) == sizeof(adp));
+enum class Trial { normal, plain_xid, no_tone_kick, hold_carrier, omit_dm };
+
+class Peer {
+    v22bis_state_t *modem;
+    hdlc_rx_state_t *rx;
+    hdlc_tx_state_t *tx;
+    const bool caller;
+    const Trial trial;
+    bool flags = false, detection = false, failed = false;
+    int sample = 0, bits = 0, hits = 0, last_hit = -100, age = 0, dm_bit = -1;
+    uint64_t shift = 0, pattern = 0;
+    unsigned tone_sample = 0, tone_blocks = 0;
+    double tone_i = 0, tone_q = 0, tone_energy = 0;
+
+    void queue(const uint8_t *frame, size_t len, int preamble) {
+        if (hdlc_tx_flags(tx, preamble) || hdlc_tx_frame(tx, frame, len))
+            failed = true;
+    }
+    void xid(int preamble) {
+        uint8_t body[HST_STARTUP_XID_MAX];
+        const hst_startup_offer_t offer{5, HST_RATE_14400, false};
+        auto len = hst_startup_build_xid(body, sizeof(body), &offer);
+        // Negative control: retain the ordinary LAPM group, omit the fixed
+        // ten-octet SUP0305 group (ff ff 03 HST c0 02 options rates).
+        if (trial == Trial::plain_xid && len > 10)
+            len -= 10;
+        if (!len)
+            failed = true;
+        else
+            queue(body, len, preamble);
+    }
+    static void frame(void *user, const uint8_t *p, int n, int ok) {
+        auto& s = *static_cast<Peer*>(user);
+        if (!ok || n < 2)
+            return;
+        std::fprintf(stderr, "%.4f RX", s.sample/double(fs));
+        for (int i = 0; i < n; ++i)
+            std::fprintf(stderr, " %02x", p[i]);
+        std::fputc('\n', stderr);
+        if (n == 2 && p[0] == 0x03 && p[1] == 0x7f)
+            s.got_sabme = true;
+        hst_startup_offer_t o{};
+        if (!s.got_xid && hst_startup_parse_xid(p, n, &o) && (o.rates & HST_RATE_14400)) {
+            s.got_xid = true;
+            if (!s.caller) {
+                s.flags = true;
+                s.xid(8);
+            } else if (s.trial != Trial::plain_xid && s.flags) {
+                if (s.trial != Trial::omit_dm) {
+                    const uint8_t dm[] = {1, 15};
+                    s.queue(dm, sizeof(dm), 16);
+                }
+                s.dm_bit = s.bits;
+            }
+        } else if (!s.caller && s.got_xid && hst_startup_is_dm(p, n)) {
+            s.got_dm = true;
+        }
+    }
+    static void put(void *user, int b) {
+        auto& s = *static_cast<Peer*>(user);
+        if (b == SIG_STATUS_TRAINING_SUCCEEDED) {
+            s.trained = v22bis_get_current_bit_rate(s.modem) == 2400;
+            std::fprintf(stderr, "%.4f trained at %d\n", s.sample/double(fs),
+                         v22bis_get_current_bit_rate(s.modem));
+        }
+        if (b < 0 || !s.trained)
+            return;
+        ++s.age;
+        s.shift = ((s.shift << 1) | b) & ((1ULL << period) - 1);
+        if (!s.detection && s.shift == s.pattern) {
+            s.hits = (s.age == s.last_hit + int(period)) ? s.hits + 1 : 1;
+            s.last_hit = s.age;
+            if (s.hits == 2) {
+                s.detection = true;
+                if (s.caller) {
+                    s.flags = true;
+                    s.xid(50);
+                }
+                std::fprintf(stderr, "%.4f RX %s\n", s.sample/double(fs), s.caller ? "ADP" : "ODP");
+            }
+        }
+        hdlc_rx_put_bit(s.rx, b);
+    }
+    static int get(void *user) {
+        auto& s = *static_cast<Peer*>(user);
+        ++s.bits;
+        // DM has address/control octets and a 16-bit FCS; 190 bits allows
+        // the 16-flag lead-in, stuffed frame and trailing flags to drain.
+        if (s.dm_bit >= 0 && s.bits - s.dm_bit >= 190) {
+            s.sent_dm = s.trial != Trial::omit_dm;
+            s.muted = s.trial != Trial::hold_carrier;
+        }
+        if (s.flags)
+            return hdlc_tx_get_bit(s.tx);
+        if (!s.caller && !s.detection)
+            return 1;
+        return (s.caller ? odp : adp)[(s.bits - 1) % period] - '0';
+    }
+    void watch_answer_tone(int16_t in) {
+        if (!caller || trial == Trial::no_tone_kick || kicked || trained)
+            return;
+        // 40 ms contains exactly 89 periods of the Courier B1 answer tone.
+        constexpr unsigned window = fs * 40 / 1000;
+        const double phase = 2 * 3.14159265358979323846 * 2225 * tone_sample / fs;
+        tone_i += in * std::cos(phase);
+        tone_q += in * std::sin(phase);
+        tone_energy += double(in) * in;
+        if (++tone_sample != window)
+            return;
+        if (tone_energy > window * 100.0 * 100.0 &&
+            2 * (tone_i*tone_i + tone_q*tone_q) > 0.85 * window * tone_energy)
+            ++tone_blocks;
+        else
+            tone_blocks = 0;
+        tone_sample = 0;
+        tone_i = tone_q = tone_energy = 0;
+        if (tone_blocks < 30 || modem->rx.training != V22BIS_RX_TRAINING_STAGE_UNSCRAMBLED_ONES_SUSTAINING)
+            return;
+        // Lab policy only: 2225 Hz is not V.22bis USB1 (2250 Hz). After
+        // 1.2 s of it, start a standard 100 ms S1; restore the nominal
+        // carrier before acquiring the answerer's modulated S1/ones.
+        kicked = true;
+        modem->tx.training = V22BIS_TX_TRAINING_STAGE_U0011;
+        modem->tx.training_count = 0;
+        modem->tx.timed_s11_after_s1 = true;
+        modem->rx.carrier_phase_rate = dds_phase_rate(2400);
+        modem->rx.training = V22BIS_RX_TRAINING_STAGE_SCRAMBLED_ONES_AT_1200;
+        modem->rx.training_count = 0;
+        modem->rx.pattern_repeats = 0;
+        std::fprintf(stderr, "%.4f 2225 Hz -> V.22bis S1\n", sample/double(fs));
+    }
+public:
+    bool trained = false, got_dm = false, got_xid = false, got_sabme = false;
+    bool sent_dm = false, muted = false, kicked = false;
+    Peer(bool call, Trial test) : caller(call), trial(test) {
+        for (unsigned i = 0; i < period; ++i)
+            pattern = (pattern << 1) | ((caller ? adp : odp)[i] - '0');
+        rx = hdlc_rx_init(nullptr, false, false, 2, frame, this);
+        tx = hdlc_tx_init(nullptr, false, 2, false, nullptr, nullptr);
+        modem = v22bis_init(nullptr, 2400, V22BIS_GUARD_TONE_NONE, caller, get, this, put, this);
+    }
+    ~Peer() {
+        if (modem)
+            v22bis_free(modem);
+        if (tx)
+            hdlc_tx_free(tx);
+        if (rx)
+            hdlc_rx_free(rx);
+    }
+    bool good() const { return modem && rx && tx && !failed; }
+    int16_t advance(int16_t in) {
+        ++sample;
+        // Simulated call supervision: wait for the native firmware to dial
+        // or answer; its own V.22bis clock is not set by the probe.
+        if (sample < 4240 * fs / 1000 || !good() || muted)
+            return 0;
+        watch_answer_tone(in);
+        int16_t out = 0;
+        v22bis_rx(modem, &in, 1);
+        v22bis_tx(modem, &out, 1);
+        return out;
+    }
+};
+} // namespace
+
+int main(int argc, char **argv) {
+    if (argc < 5 || argc > 6 || (std::strcmp(argv[3], "caller") && std::strcmp(argv[3], "answerer"))) {
+        std::fprintf(stderr, "usage: %s SUP-ROM DSP-ROM native-role trace.log "
+                     "[--plain-xid|--no-2225-kick|--hold-carrier|--omit-dm]\n", argv[0]);
+        return 2;
+    }
+    const bool courier_calls = !std::strcmp(argv[3], "caller");
+    Trial trial = Trial::normal;
+    if (argc == 6) {
+        if (courier_calls && !std::strcmp(argv[5], "--plain-xid"))
+            trial = Trial::plain_xid;
+        else if (!courier_calls && !std::strcmp(argv[5], "--no-2225-kick"))
+            trial = Trial::no_tone_kick;
+        else if (!courier_calls && !std::strcmp(argv[5], "--hold-carrier"))
+            trial = Trial::hold_carrier;
+        else if (!courier_calls && !std::strcmp(argv[5], "--omit-dm"))
+            trial = Trial::omit_dm;
+        else
+            return 2;
+    }
+    Peer peer(!courier_calls, trial);
+    courier_hst::Hst board;
+    if (!peer.good() || !board.load(argv[1]))
+        return 2;
+    std::ifstream in(argv[2], std::ios::binary);
+    std::vector<uint8_t> rom(131072);
+    if (!in.read(reinterpret_cast<char*>(rom.data()), rom.size()) || in.peek() != EOF)
+        return 2;
+    std::unique_ptr<FILE, decltype(&std::fclose)> log(std::fopen(argv[4], "w"), std::fclose);
+    if (!log) {
+        std::perror(argv[4]);
+        return 2;
+    }
+    courier_hst::VariableDsp dsp;
+    dsp.init(rom, log.get());
+    dsp.use_line(fs);
+    dsp.dialtone(courier_calls);
+    dsp.highpass(100);
+    dsp.run(26000);
+    std::array<uint8_t, 512> profile;
+    profile.fill(255);
+    int last_reply = -1;
+    board.set_native_link([&](uint16_t word) {
+        if (word != 0x7f3f)
+            std::fprintf(log.get(), "%.4f send %04x\n", dsp.seconds(), word);
+        if (courier_calls && word == 0x0d3f)
+            dsp.dialtone(false);
+        const int reply = dsp.exchange(word);
+        if (reply != 0x3f7f && reply != last_reply) {
+            std::fprintf(log.get(), "%.4f reply %04x\n", dsp.seconds(), reply);
+            last_reply = reply;
+        }
+        while (dsp.line_due()) {
+            const int16_t heard = static_cast<int16_t>(std::clamp(dsp.say()*0.5, -32768., 32767.));
+            dsp.hear(peer.advance(heard)*0.5);
+        }
+        return reply;
+    }, profile, log.get());
+    char init[] = "ATX4&A3&N8&H1&K0", dial[] = "ATDT123", answer[] = "ATA";
+    char *cmds[] = {init, courier_calls ? dial : answer};
+    if (board.begin(board.message_period(), true, 2, cmds, 9800000))
+        return 2;
+    bool switched = false;
+    while (peer.good() && !board.finished() && dsp.seconds() < 10.5) {
+        board.advance();
+        const auto [tx, rx] = dsp.rates();
+        switched = courier_calls ? tx == 3000 && rx == 7200 : tx == 7200 && rx == 3000;
+        if (switched) {
+            std::fprintf(stderr, "%.4f native HST codec %.0f/%.0f Hz\n", dsp.seconds(), tx, rx);
+            break;
+        }
+    }
+    std::printf("native_switch=%d V22bis=%d XID=%d RX_DM=%d TX_DM=%d mute=%d 2225_kick=%d faults=%llu restarts=%u gaps=%llu\n",
+                switched, peer.trained, peer.got_xid, peer.got_dm, peer.sent_dm, peer.muted, peer.kicked,
+                static_cast<unsigned long long>(dsp.faults()), dsp.resets(),
+                static_cast<unsigned long long>(dsp.gaps()));
+    if (!peer.good() || dsp.faults() || dsp.resets() || dsp.gaps())
+        return 1;
+    switch (trial) {
+    case Trial::plain_xid:
+        return !(peer.trained && peer.got_xid && peer.got_sabme
+                 && !switched && !peer.got_dm && !peer.muted);
+    case Trial::no_tone_kick:
+        return switched || peer.trained || peer.kicked;
+    case Trial::hold_carrier:
+        return !(peer.trained && peer.got_xid && peer.sent_dm && !switched && !peer.muted);
+    case Trial::omit_dm:
+        return !(peer.trained && peer.got_xid && !peer.sent_dm && !switched && peer.muted);
+    case Trial::normal:
+        return !(peer.trained && switched && peer.got_xid
+                 && (courier_calls ? peer.got_dm : peer.sent_dm && peer.muted));
+    }
+    return 2;
+}

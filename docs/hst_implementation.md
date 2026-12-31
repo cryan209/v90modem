@@ -167,10 +167,51 @@ make hst_startup_test
 ./hst_startup_test caller reference-data/hst-startup/14400-0.ulaw
 ```
 
+## Active V.22bis endpoint against the native Courier
+
+`tools/hst_v22_peer_probe.cpp` replaces one board in the call with our
+vendored SpanDSP V.22bis, HDLC, and `hst_startup` XID. It exchanges only 8 kHz
+line samples with the original SUP0305/DSP0529, at half amplitude each way;
+no replies or DSP state are injected into the native peer. Success is a
+native codec-rate change, **not HST training complete or CONNECT**. The
+probe stops at the rate change and does not transmit either HST waveform.
+
+| Native role | One change from the positive run | Observed through end of trial |
+|---|---|---|
+| Caller | None | Our answerer trains at 2400, receives HST XID then DM; native switches to TX 3000 / RX 7200 Hz at 7.401 s |
+| Answerer | None | Our caller trains at 2400, receives HST XID, sends DM and mutes; native switches to TX 7200 / RX 3000 Hz at 7.314 s |
+| Caller | Ordinary XID reply without HST tail | Native sends ordinary `03 7f` SABME and repeats it; no HST switch |
+| Answerer | Send DM but keep the 2400 carrier and flags | No HST switch |
+| Answerer | Mute at the same point without sending DM | No HST switch |
+| Answerer | Do not handle the 2225 Hz answer tone | No 2400 training or HST switch |
+
+The native answerer in this B1 profile sends **2225 Hz**, not the 2250 Hz
+USB1 expected by the stock V.22bis caller. Our lab endpoint waits for
+1.2 s of confirmed 2225 Hz, kicks off ordinary 100 ms S1, and resets the
+local RX carrier estimate to 2400 Hz before acquisition. The native
+answerer then trains normally. This is a lab policy for this special
+answer-tone path, not a global V.22bis change. In the two positive calls
+there were no native DSP faults, resets or line underruns. The controls
+ran to 10.5 s; they establish that neither DM nor carrier loss alone is
+sufficient in this tested profile, not timer values for every firmware.
+
+```sh
+make hst_v22_peer_probe HST_COURIER_DIR=../courier-emu
+# R is the local SUP0305/DSP0529 ROM directory used in the native pair above.
+./hst_v22_peer_probe "$R/courier-dual-standard-SUP0305-80188.rom" \
+    "$R/courier-dual-DSP0529-tms320c25-words-be.bin" answerer artifacts/hst-answerer.log
+```
+
+Repeat with `caller` for the other native role. Optional controls are
+`--plain-xid` for the native caller and `--hold-carrier`, `--omit-dm`, or
+`--no-2225-kick` for the native answerer. The probe is not part of `make test`:
+it needs the sibling emulator and local ROMs.
+
 ## Next step
 
-Exercise a native Courier against a replacement V.22bis endpoint that sends
-these XIDs and DM, and verify the carrier-loss handoff in both roles. Use
-synchronized captures around subsequent reversals to distinguish requests,
-grants and acknowledgments. The frame codec and steady-channel decoders are
-not yet a live HST datapump or ARQ engine.
+Keep the live probe running into asymmetric HST training. Use the native
+caller and answerer to establish the waveform and timing of each direction
+before integrating either into the engine. Use synchronized captures around
+subsequent reversals to distinguish requests, grants and acknowledgments.
+The startup proof and steady-channel decoders are not yet a live HST
+datapump or ARQ engine.
