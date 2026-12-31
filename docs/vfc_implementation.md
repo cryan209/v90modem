@@ -31,6 +31,23 @@ implementation**, long checked payload traffic or physical-hardware results.
 The probe now defaults to S54=192. `--inherit-v8` retains the original negative
 control; `--enable-v8` sets S54=0 for the fully enabled comparison.
 
+## Fixed 3200-baud reference calls
+
+A fresh 4.03 firmware pair repeat at the default `S54=192` reached
+`CONNECT 28800/VFC/NONE` and exchanged both markers. With `--baud-index 4`
+(`S54=239`, V.8 disabled and only the 3200 offer enabled), independent pairs
+also reached `CONNECT 24000/VFC/NONE` and `CONNECT 26400/VFC/NONE`, with both
+markers byte-exact in each call. The dominant 2360–3480 Hz line of the
+mean-removed analytic-envelope power, measured over one-second online
+windows at 35, 45 and 60 s, was 3200 Hz on both TX taps of each constrained
+pair, versus 3429 Hz for the default pair. These are native waveform and
+marker references, not results from our datapump.
+
+Use the probe command below with `--baud-index 4 --rate 24000` or
+`--baud-index 4 --rate 26400` and a fresh output directory. These give a fixed
+3200-baud reference for examining the remaining startup waveforms before
+attempting the 3429-baud mode.
+
 ## Implemented: signature and frame coding
 
 `vfc_signature.c` packs the raw 64-bit proprietary identifier: `ROCK` followed

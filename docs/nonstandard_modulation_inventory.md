@@ -1,8 +1,9 @@
 # Non-standard modulations: what exists, what we lack
 
-Written 2026-10-12; capability summary updated 2026-10-20. Sources: our `at_ms.c` carrier table, the Courier
-firmware notes (`courier_firmware_analysis.md`), and the strings and loader
-stubs of the Cisco MICA portware image (`MicaEmu/mica-portware-map.bin`).
+The capability summary below is current; the MICA investigation that follows
+is a dated lab record. Sources: our `at_ms.c` carrier table, the Courier firmware
+notes (`courier_firmware_analysis.md`), and the strings and loader stubs of the
+Cisco MICA portware image (`MicaEmu/mica-portware-map.bin`).
 
 ## What the two vendor images say they implement
 
@@ -20,22 +21,20 @@ in V.8bis. `%19S2` carries an X2 string.
 
 | Modulation | State here |
 |---|---|
-| K56flex | V.8bis, negotiated V.8/common Phase 2, payload/training core, test-only downstream client and offline upstream report recovery. Native HSF reaches the symbol path but then falls back; live gates/DATA remain unqualified (`k56flex_implementation.md`). |
+| K56flex | Integrated. Physical MT5634MU trials at 32/40/46 kbit/s had six exact 256 KiB transfers each way in nine attempts; the other three did not pass. Native HSF and our client have also exercised retrain; peer/rate/impairment limits remain ([k56flex_implementation.md](k56flex_implementation.md)). |
 | x2 | Asymmetric digital server and byte-exact-bearer analogue client, plus symmetric DS0 mode. Checked traffic against original Courier/I-modem firmware, including client LAPM/V.42bis; rate and role limits remain (`x2_implementation.md`). |
 | V.32bis, V.22(bis), V.21, V.23, Bell 103/212A, V.110, V.120 | wired |
-| **V.32terbo** | **absent.** `AT+MS=V32TERBO` is accepted and falls back to V.32bis |
-| **HST** (USR) | No callable datapump; same fallback. Offline 14400/450 bit/s replay recovers byte-exact payloads on original Courier captures, including channel reversal ([hst_implementation.md](hst_implementation.md)). |
-| **V.FC** (Rockwell V.Fast Class) | No callable datapump; same fallback. Original firmware peers now connect at 28800/VFC. C signature bits, frame/shell packing and lattice trellis RX match native vectors; waveform training/integration remain (`vfc_implementation.md`, 2026-10-22). |
-| **MNP 2-5** | MNP 2-4 **yes** (V.42 Annex A, `docs/mnp.md`, 2026-10-21, no foreign peer yet); MNP 5 absent. MICA and the Courier both carry it |
+| **V.32terbo** | No callable datapump. `AT+MS=V32TERBO` falls back to V.32bis. The 19200 probe TX and offline RX have passed data against emulated MICA; local 19200 RX and rate selection are not integrated. |
+| **HST** (USR) | No callable datapump; same fallback. The active V.22bis probe switches native Courier firmware into HST in both roles. Offline 14400/450 bit/s replay recovers exact payloads across a reversal ([hst_implementation.md](hst_implementation.md)). |
+| **V.FC** (Rockwell V.Fast Class) | No callable datapump; same fallback. Original firmware peers exchange markers at 24000/26400 (3200 baud) and 28800 (3429 baud). Signature, frame and trellis code match native vectors; waveform startup and integration remain ([vfc_implementation.md](vfc_implementation.md)). |
+| **MNP 2–5** | Integrated, including MNP5 compression. Independent HSF vectors pass and physical peers have carried byte-exact MNP5. V.42bis **over MNP** is still missing; ordinary V.42bis over LAPM is supported ([mnp.md](mnp.md)). |
 | V.34 with terbo | not applicable to the datapump; it is a V.8/V.34 negotiation switch in MICA (`%15S0` vs `%15S1`) |
 
-So against both vendor images the missing ones are **V.32terbo, HST, V.FC and
-MNP**. x2 has checked firmware-peer data results, but not universal rate,
-role, bearer or hardware qualification; K56flex still has no complete live
-DATA link. Do not equate its own-model client loopback with independent
-interop, or native HSF's `DEMY` label with accepted Phase 2 (that label can
-also mean rejection). The three absent proprietary datapumps are a separate
-gap; MNP is a protocol layer, not a modulation.
+The three missing callable datapumps in this inventory are **V.32terbo, HST
+and V.FC**. MNP is a protocol layer, not a modulation. x2 and K56flex have
+checked peer data results, but not universal rate, role, bearer or hardware
+qualification. Separate a native peer's CONNECT and marker exchange from
+an engine interop result, and both from long byte-checked data.
 
 ## MICA overlay map (loader stubs in the C53 program)
 
@@ -1066,26 +1065,22 @@ transmitted I/Q coordinates (no data cell in 0x8000-0x9FFF correlates with the
 warped site coordinates above |r| = 0.26), probably because the points are looked
 up from a program-memory table in the modulator.
 
-## Next steps, in order of what could actually be lifted
+## Remaining first experiments
 
-1. Disassemble the entry of each unidentified pair and find its scrambler
-   taps and carrier/baud setup (the method that identified 8E: its 8990 word,
-   8880/888F headers and 5/23, 18/23 descramblers). 7E/7F, 80/81, 8A/8B and
-   90/91 are the candidates for V.32terbo, V.22bis and V.34. That settles
-   whether MICA holds a V.32terbo datapump we could lift.
-2. Done (see above). V.32terbo is real in MICA: an extended R word and a
-   changed block of DSP configuration, selected by S29 = 2.
-3. Next: make the caller offer the extra R bits (a patched copy of the vendored
-   `v32bis.c` rate-signal code) and see whether MICA, at S29 = 2, then answers
-   16800/19200, and what its data-mode signal looks like. Only then decide on a V.32terbo datapump. The rate signalling (R words
-   above 14400) is not in any ITU document here, so without MICA or Courier
-   code we cannot write it from a spec.
-4. HST and V.FC have no overlay in MICA's list. The sibling Courier emulator
-   now identifies and executes V.FC overlay 7; the old unresolved-base note
-   is superseded by its `docs/vfc.md` and `docs/datapump-slots.md`.
-   The C coding components match independent firmware vectors, and two native
-   firmware calls reach 28800/VFC with both markers. Full V.8 must be disabled
-   for the proprietary startup; our own engine has no V.FC datapump yet
-   (`vfc_implementation.md`).
-5. MNP 2-5 is specified publicly and can be written independently; it is the
-   one gap here that needs no reverse engineering.
+1. **HST:** advance the existing live V.22bis proof into asymmetric training;
+   capture the native first symbols and data handoff separately in each role.
+2. **V.32terbo:** put the measured 512-point receiver behind the existing
+   V.32bis front end and keep the extended-R path probe-only until a local
+   19200 modem passes bidirectional data with a native peer. `--inherit-v8
+   --automode` in the Courier firmware probe still yields 19200/V32 with both
+   markers (2400-baud envelope line at both TX taps); its strict V.FC gate
+   correctly rejects that run. Use the emulated MICA 19200 experiments above
+   as the coding reference. The 16800 rate word and receiver are not yet
+   equivalent evidence; leave that rate off the initial probe.
+3. **V.FC:** use the fixed 3200-baud native pairs as a first waveform target.
+   Verify training transitions on captures before wiring any offer. V.FC is
+   Courier overlay 7 (see sibling `courier-emu/docs/vfc.md`); do not reuse the
+   V.34 startup or count a 19200/V32 fallback as a V.FC pass.
+4. **V.42bis over MNP:** if pursued, use the CX93001's separate compression
+   bits in LR and verify a peer selecting only V.42bis. An ordinary LAPM
+   V.42bis pass or an MNP5 pass does not qualify that combination.
