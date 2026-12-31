@@ -392,6 +392,13 @@ V90_LINE_PYTHON ?= python3
 v90-apple-line-test: v90_analogue_rx_test
 	$(V90_LINE_PYTHON) tools/apple_v90_sd_recovery_verify.py
 
+# Offline HST forward replay needs NumPy and SciPy (requirements-tools.txt).
+HST_PYTHON ?= python3
+.PHONY: hst-replay-test
+hst-replay-test:
+	$(HST_PYTHON) tools/test_hst_backchannel_replay.py
+	$(HST_PYTHON) tools/test_hst_forward_replay.py
+
 v91-serial-pair-test: $(TARGET)
 	python3 tools/v91_serial_pair_test.py --binary ./$(TARGET)
 	python3 tools/v91_serial_pair_test.py --binary ./$(TARGET) --robbed-phase 2

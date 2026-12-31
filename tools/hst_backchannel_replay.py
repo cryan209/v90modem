@@ -80,6 +80,13 @@ def checked_frame(raw):
     return frame if fcs == 0xf0b8 else None
 
 
+def hdlc_frames(bits):
+    flags = [m.start() for m in FLAG.finditer(bits)]
+    frames = tuple(frame for a, b in zip(flags, flags[1:])
+                   if (frame := checked_frame(bits[a + 8:b])) is not None)
+    return len(flags), frames
+
+
 def decode(samples, fs, rate):
     carrier, active_baud = RATES[rate]
     baseband = lowpass((x * cmath.exp(-1j * math.tau * carrier * i / fs)
@@ -103,13 +110,10 @@ def decode(samples, fs, rate):
             prev = point
         if not tribits:
             continue
-        bits = descramble("".join(tribits))
-        flags = [m.start() for m in FLAG.finditer(bits)]
-        frames = tuple(frame for a, b in zip(flags, flags[1:])
-                       if (frame := checked_frame(bits[a + 8:b])) is not None)
-        score = (len(frames), len(flags), -error / len(tribits))
+        flags, frames = hdlc_frames(descramble("".join(tribits)))
+        score = (len(frames), flags, -error / len(tribits))
         if score > best_score:
-            best = Replay(phase, len(flags), frames)
+            best = Replay(phase, flags, frames)
             best_score = score
     return best
 

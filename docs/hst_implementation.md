@@ -1,4 +1,4 @@
-# USRobotics HST: offline back-channel receiver
+# USRobotics HST: offline forward and back-channel receivers
 
 `AT+MS=HST` still selects the existing automode fallback (V.32bis or
 V.22bis). There is no HST call path in `modem_engine.c` yet.
@@ -60,11 +60,57 @@ output directory and the same 14400 settings; replace the DTE and input
 options with `--tail-steps 16000000 --dte-baud 19200 --payload-size 1024`.
 The reported offsets are relative to the two WAV files from that harness.
 
+## Forward 14400 and the first reversal
+
+`tools/hst_forward_replay.py` recovers the **1800 Hz, 2400-baud** forward
+carrier from steady excerpts. It uses blind fractionally spaced equalization
+followed by decision-directed fitting to the vendored V.32bis 128-point map.
+The recovered labels obey the V.32bis §5 trellis (as reported for the late
+Courier in `courier-emu/docs/hst.md`). The decoder undoes differential coding
+and the `1 + x^-18 + x^-23` scrambler, LSB first. The same coder works when
+either modem owns the forward channel. Trellis checks are diagnostic; the
+offline receiver hard-slices points and does not correct them with Viterbi.
+It also does not track clocks or infer where a reversal occurs.
+
+With `&K0` appended to **both** setup commands in the reproduction above,
+both modems report `CONNECT 14400/ARQ/HST/HST` (no V.42bis) and still transfer
+1024 of 1024 bytes each way. The two synchronous TX-tap windows show:
+
+| WAV time | 14400-bit/s forward channel | 450-bit/s back channel |
+|---|---|---|
+| 9.20–9.85 s | Answerer: `05 00 08` and `07 01` pass FCS | Caller: `06 01 04` passes FCS |
+| 12.00–13.00 s | Caller: seven FCS-valid frames, sequence byte `0b`–`11`; **448 payload bytes**, exact against caller DTE offsets 496–943 | Answerer: `08 04 0f 08` plus **23 payload bytes**, exact against answerer DTE offsets 22–44 |
+
+Between these windows the answerer changes TX codec rate from 7200 to 3000 Hz
+at 9.872 s and the caller from 3000 to 7200 Hz at 9.964 s, from their codec
+logs. The rate swap is not simultaneous. Neither window decodes any frames
+when each channel is given to the opposite receiver.
+
+The sustained forward data has `04 <sequence> <payload>` or `08 <sequence>
+<peer-sequence> <value> <payload>`. Specifically, forward frame `08 10 04 08`
+acknowledges or otherwise references peer sequence `04`, and the back-channel
+frame `08 04 0f 08` references forward sequence `0f`; both carry real DTE bytes
+starting at octet five. Independent audio and DTE comparison establish the
+header lengths and sequence correspondence, **not** which frames cumulatively
+acknowledge data, what the last octet measures, or what triggers reversal.
+The forward fits have about **0.031 lattice units RMS**, with zero trellis
+mismatches in both windows. An offline 8 kHz PCMU or PCMA round trip of the
+second forward window keeps all seven frames and zero trellis mismatches;
+fit RMS is 0.072 and 0.073 respectively.
+
+The synchronized clips and matching DTE slices are in
+`reference-data/hst-forward/`. With NumPy and SciPy installed, run:
+
+```sh
+make hst-replay-test HST_PYTHON=.venv/bin/python
+.venv/bin/python tools/hst_forward_replay.py reference-data/hst-forward/after-0.wav
+```
+
 ## Next step
 
-Recover the forward QAM stream from the same pair and correlate its frames
-with these back-channel captures across a channel reversal. In parallel,
-qualify the initial 2400-bit/s handshake (the 1991 firmware trains at 2400
+Qualify the initial 2400-bit/s handshake (the 1991 firmware trains at 2400
 before switching to HST; see `courier-emu/docs/hst-1991-timer-and-handshake.md`).
-Those results should drive the startup state machine and framing; decoded
-back-channel frames alone are not enough to advertise HST in a real call.
+Use synchronized traces to distinguish requests, grants and acknowledgments
+around a reversal and measure their timers. These results are needed for the
+startup and ARQ state machines; steady-window decoding is not enough to
+advertise HST on a real call.
