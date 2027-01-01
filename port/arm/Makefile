@@ -18,23 +18,30 @@ build/tables.inc: build/gen_tables
 	$< > $@
 
 .SECONDARY:
-build/%.o: v34_arm.c $(HEADERS) build/tables.inc
-	$(CLANG) --target=arm-none-eabi -mcpu=$* -marm -mfloat-abi=soft -O3 \
-	    -ffreestanding -fno-stack-protector -Wall -Wextra -Ibuild -c $< -o $@
-	$(PREFIX)nm -u $@ > $@.undefined
-	test ! -s $@.undefined || { echo 'Unexpected runtime dependencies:'; $(PREFIX)nm -u $@; exit 1; }
+ARMCC = $(CLANG) --target=arm-none-eabi -mcpu=$* -marm -mfloat-abi=soft -O3 \
+        -ffreestanding -fno-stack-protector -Wall -Wextra -Ibuild
+build/libv34-%.a: v34_arm.c v34_symbols.c $(HEADERS) build/tables.inc Makefile
+	$(ARMCC) -c v34_arm.c -o build/$*.front.o
+	$(ARMCC) -fno-unroll-loops -c v34_symbols.c -o build/$*.symbols.o
+	$(PREFIX)ld -r build/$*.front.o build/$*.symbols.o -o build/$*.combined.o
+	$(PREFIX)nm -u build/$*.combined.o > $@.undefined
+	test ! -s $@.undefined || { echo 'Unexpected runtime dependencies:'; $(PREFIX)nm -u build/$*.combined.o; exit 1; }
+	rm -f $@
+	$(PREFIX)ar rcs $@ build/$*.front.o build/$*.symbols.o
 
-build/libv34-%.a: build/%.o
-	$(PREFIX)ar rcs $@ $<
-
-build/%.elf: build/%.o
-	$(PREFIX)ld -Ttext=0x10000 -e v34_arm_init $< -o $@
+build/%.elf: build/libv34-%.a test_symbols.c
+	$(ARMCC) -c test_symbols.c -o build/$*.test.o
+	$(PREFIX)ld -Ttext=0x10000 -e v34_arm_init build/$*.test.o $< -o $@
 
 build/%.bin: build/%.elf
 	$(PREFIX)objcopy -O binary $< $@
 	$(PREFIX)nm -n $< > $@.symbols
 
-test: all $(CPUS:%=build/%.bin)
+build/test_symbols: test_symbols.c v34_arm.c v34_symbols.c $(HEADERS) build/tables.inc
+	$(HOSTCC) -O2 -Wall -Wextra -Ibuild test_symbols.c v34_arm.c v34_symbols.c -o $@
+
+test: all build/test_symbols $(CPUS:%=build/%.bin)
+	build/test_symbols
 	$(PYTHON) test_arm.py $(CPUS)
 
 clean:

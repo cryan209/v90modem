@@ -10,10 +10,10 @@ int main(void)
     float h[V34_ARM_TAPS];
     double norm = 0;
     v34_fx_nco_init(&nco, 0, 1);
-    puts("static const v34_fx_nco_t wave = { .sine = {");
+    puts("const v34_fx_nco_t v34_arm_wave = { .sine = {");
     for (int i = 0; i <= V34_FX_SIN_SIZE; ++i)
         printf("%d,\n", (int)nco.sine[i]);
-    puts("}};\nstatic const int32_t rrc[V34_ARM_TAPS] = {");
+    puts("}};\nconst int32_t v34_arm_rrc[V34_ARM_TAPS] = {");
     v34_t3_rrc_coefficients(h, V34_ARM_TAPS);
     for (int i = 0; i < V34_ARM_TAPS; ++i) {
         int32_t q = v34_fx_from_float(h[i], V34_FX_TAP_SHIFT);

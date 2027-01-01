@@ -5,7 +5,7 @@ import random
 import struct
 import sys
 
-from unicorn import Uc, UC_ARCH_ARM, UC_MODE_ARM
+from unicorn import Uc, UC_ARCH_ARM, UC_MODE_ARM, UC_HOOK_BLOCK
 from unicorn.arm_const import (UC_CPU_ARM_926, UC_CPU_ARM_TI925T, UC_ARM_REG_R0,
     UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3, UC_ARM_REG_SP, UC_ARM_REG_LR,
     UC_ARM_REG_PC)
@@ -53,12 +53,12 @@ def run(cpu):
     emu.mem_write(BASE, image.read_bytes())
     emu.mem_write(STATE, b'\xa5'*800)
 
-    def call(name, *args):
+    def call(name, *args, budget=10000):
         for r, x in zip((UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3), args):
             emu.reg_write(r, x & MASK)
         emu.reg_write(UC_ARM_REG_SP, SP)
         emu.reg_write(UC_ARM_REG_LR, STOP)
-        emu.emu_start(symbols[name], STOP, count=10000)
+        emu.emu_start(symbols[name], STOP, count=budget)
         assert emu.reg_read(UC_ARM_REG_PC) == STOP and emu.reg_read(UC_ARM_REG_SP) == SP
 
     taps = coefficients()
@@ -78,6 +78,40 @@ def run(cpu):
             actual = struct.unpack('<4i', emu.mem_read(OUT, 16))
             assert actual == expected, (cpu, step, k, actual, expected)
     print(cpu, '2048 mixed and matched pairs bit-exact')
+    call('v34_arm_selftest', budget=200000000)
+    status = emu.reg_read(UC_ARM_REG_R0)
+    assert status == 0, (cpu, 'symbol loopback', status)
+    print(cpu, 'symbol loopback and ±61 ppm tracking passed')
+
+    # Count ARM instruction slots, not CPU cycles. Keep the host-side channel
+    # and AAPCS argument setup outside the measured TX and RX routines.
+    tx, ref, decision = STATE + 2048, STATE + 3072, OUT + 32
+    symbols_iq = [struct.pack('<hh', rng.choice((-3, -1, 1, 3)), rng.choice((-3, -1, 1, 3)))
+                  for _ in range(192)]
+    emu.mem_write(ref, b''.join(symbols_iq[:32]))
+    call('v34_arm_tx_init', tx, 818089009)
+    call('v34_arm_link_init', STATE, -818089009, 96)
+    emu.mem_write(SP, struct.pack('<II', 1, decision))
+    slots = 0
+
+    def count_block(uc, address, size, data):
+        nonlocal slots
+        slots += size // 4
+
+    for i, packed in enumerate(symbols_iq):
+        if i == 128:
+            emu.hook_add(UC_HOOK_BLOCK, count_block)
+            emu.ctl_flush_tb()  # retranslate cached code with the hook installed
+        call('v34_arm_send', tx, int.from_bytes(packed, 'little'), OUT)
+        for j in range(3):
+            x, y = struct.unpack('<ii', emu.mem_read(OUT + j*8, 8))
+            call('v34_arm_receive', STATE, x, y, ref)
+            status = emu.reg_read(UC_ARM_REG_R0)
+            assert status == int(i >= 68 and j == 0), (cpu, i, j, status)
+            if status:
+                assert emu.mem_read(decision, 4) == symbols_iq[i-36]
+    assert slots > 0
+    print(cpu, f'{slots/64:.1f} ARM instruction slots per TX+RX symbol (not cycles)')
 
 
 for target in sys.argv[1:]:

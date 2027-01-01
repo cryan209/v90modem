@@ -251,31 +251,69 @@ Arms alternate rather than run in blocks, so a drifting rig cannot masquerade
 as an effect, and each call asserts from the server log that the arm which ran
 is the arm that was asked for.
 
-## Bare-metal ARM7TDMI and ARM926EJ-S front end
+## Bare-metal ARM7TDMI and ARM926EJ-S symbol transceiver
 
 `make arm-fixed` builds `port/arm/build/libv34-arm7tdmi.a` (ARMv4T) and
 `libv34-arm926ej-s.a` (ARMv5TE) with Clang and `arm-none-eabi-` binutils.
 It does not switch the desktop build mode. The host compiler generates the
 quarter-wave and 97-tap V.34 §9 RRC tables from the same functions as the
 receiver. The ARM objects have no undefined symbols, including no soft-float,
-libm or libc calls. Code plus read-only tables measured 5,048 and 5,044 bytes
-respectively; each call needs its own 788-byte `v34_arm_rx_t` plus stack.
+libm or libc calls. The front-end-only object takes 5,048 and 5,044 bytes
+respectively; adding the symbol path brings code plus ROM tables to 9,232 and
+9,204 bytes. The ARM EABI state sizes are 144 bytes for `v34_arm_tx_t` and
+1,680 bytes for `v34_arm_link_t` (includes the 788-byte front end). Allow
+additional space for stack, training reference and board I/O buffers.
 
 Include `port/arm/v34_arm.h`. At acquisition call `v34_arm_init(&rx, step)`
 with the negative carrier increment in turns scaled by 2^32. For **each
 analytic T/3 sample**, call `v34_arm_push(&rx, input, &mixed, &matched)`.
 All three complex values use 12 fractional bits; input components must be in
 [-32768, 32768) before scaling. The generator bounds the worst-case RRC gain
-using the absolute tap sum. `mixed` feeds the equalizer, `matched` the timing
-loop. This is not a DS0 input API, nor a full modem: the board must supply
-the analytic input, timing/acquisition, equalization and later stages. The
-hosted receiver still uses its existing mixer and adaptive ring scale.
+using the absolute tap sum. These are the low-level outputs. The hosted
+receiver still uses its existing mixer and adaptive ring scale.
+
+For **symbol I/O**, use the following instead of calling the front end directly:
+
+* `v34_arm_tx_init` takes the opposite (positive) increment. `v34_arm_send`
+  accepts one integer odd-lattice I/Q pair (each axis ±1, ±3, … ±127) and
+  emits three Q12 analytic samples through a polyphase root-raised-cosine
+  filter and carrier mixer. Send a known, varied 32-symbol prefix first.
+* `v34_arm_link_init` takes the receive increment and the earliest expected
+  matched-filter peak, including filter delays (48 samples at each end).
+  Feed each sample once to `v34_arm_receive`. It searches **three** adjacent
+  T/3 phases, not an arbitrary frame offset. A squared correlation below
+  0.75, silence, or a required gain component outside Q30 fails acquisition.
+  Normalize the input gain before this stage. After lock it returns hard
+  coordinates from the first post-prefix symbol onwards with 12 samples of
+  additional lookahead. See `port/arm/test_symbols.c` for the calling loop.
+* Unlike the hosted B1 solver, this short-prefix path fits one complex gain
+  on the matched stream and refines a 21-tap FSE by decision-directed NLMS.
+  It rounds the energy up to a power of two and keeps Q46 corrections. The
+  Q28 Gardner loop measures the midpoint **through the same equalizer**;
+  whole-sample adjustments move the interpolation window, never the input.
+  Set `track=0` to freeze both loops when frame sync is suspect.
+
+This is not V.34 call negotiation or bit decoding. The caller supplies the
+coarse frame position, carrier rate, training sequence and analytic stream.
+There is no carrier-frequency tracking, trellis/4D mapper, DS0 adapter or
+board driver in these archives. The synthetic prefix is not a B1 decoder.
 
 `make arm-fixed-test PYTHON="$PWD/.venv/bin/python"` needs Unicorn 2. Both
 binaries matched an independent integer reference on 2,048 mixed and matched
 pairs each, including full-scale corners, phase and history wrap, and repeated
 initialization. Unicorn uses TI925T for ARMv4T and ARM926 for ARMv5TE. This
 checks the compiled arithmetic, not board timing or end-to-end interoperability.
+
+The symbol tests use a 16-point lattice subset. All three integer delays with
+3/4 gain and a quarter-turn recovered 956/956 decisions each. With a one-symbol
+echo of 1/6 amplitude the equalized squared error fell 60% between the first
+and last 128 decisions (Q24 sums 680,932,494 to 272,821,476). Separate
+baseband tests at ±61 ppm recovered 4,932/4,932 decisions in each direction
+and made one timing step of the expected sign. Across 64 steady-state symbols,
+Unicorn counted 9,518 and 9,517 ARM instruction slots per TX+RX pair, or
+about 30.5 million slots/s at 3,200 baud, before any framing or board I/O.
+These are not cycles: in particular a 16.78 MHz ARM7 cannot run this duplex
+path at that rate even at an optimistic one instruction per cycle.
 
 ## ARM926EJ-S: circular RRC instruction-count benchmark (2027-01-01)
 
