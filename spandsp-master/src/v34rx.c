@@ -13152,67 +13152,10 @@ static void process_primary_half_baud(v34_rx_state_t *s, const complexf_t *sampl
 #if defined(V34RX_OPTIMIZE_REGIONS)
 #pragma clang optimize on
 #endif
-/* Solve the small real normal equation used by supervised B1 acquisition. */
+#include "v34rx_t3_solve.h"
 static bool v90_t3_solve(double *a, double *b, double *x, int n)
 {
-    int i;
-    int j;
-    int k;
-
-    for (i = 0;  i < n;  i++)
-    {
-        int pivot = i;
-        double best = fabs(a[i*n + i]);
-
-        for (j = i + 1;  j < n;  j++)
-        {
-            double v = fabs(a[j*n + i]);
-            if (v > best)
-            {
-                best = v;
-                pivot = j;
-            }
-        }
-        if (!isfinite(best) || best < 1e-12)
-            return false;
-        if (pivot != i)
-        {
-            for (k = i;  k < n;  k++)
-            {
-                double t = a[i*n + k];
-                a[i*n + k] = a[pivot*n + k];
-                a[pivot*n + k] = t;
-            }
-            {
-                double t = b[i];
-                b[i] = b[pivot];
-                b[pivot] = t;
-            }
-        }
-        {
-            double d = a[i*n + i];
-            for (k = i;  k < n;  k++)
-                a[i*n + k] /= d;
-            b[i] /= d;
-        }
-        for (j = 0;  j < n;  j++)
-        {
-            const double *restrict from = &a[i*n];
-            double *restrict to = &a[j*n];
-            double f;
-            if (j == i)
-                continue;
-            f = a[j*n + i];
-            if (f == 0.0)
-                continue;
-            for (k = i;  k < n;  k++)
-                to[k] -= f*from[k];
-            b[j] -= f*b[i];
-        }
-    }
-    for (i = 0;  i < n;  i++)
-        x[i] = b[i];
-    return true;
+    return v34_t3_solve(a, b, x, n, V34_T3_FORWARD_SOLVE);
 }
 #if defined(V34RX_OPTIMIZE_REGIONS)
 #pragma clang optimize off

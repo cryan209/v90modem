@@ -408,3 +408,51 @@ same 60,696 and 90,402 published bits as before, no carrier loss.
 Individual whole-replay QEMU times changed 18.560 -> 17.902 s and
 31.938 -> 30.268 s, respectively. This is not an on-device latency
 qualification. The double least-squares solve remains unmodified.
+
+### Experimental forward elimination (2027-01-01)
+
+The supervised equaliser is deliberately still binary64. The ARM9 experiment
+`-DV34_T3_FORWARD_SOLVE=1` replaces Gauss-Jordan's elimination of both
+halves of the matrix with the same partial-pivot forward elimination, then
+back-substitution on the normalized upper triangle. Pivot selection and
+regularization are unchanged, but the solution's rounding order is not.
+The existing Gauss-Jordan path remains the default on **all** platforms.
+Set the flag when compiling SpanDSP itself; rebuild its receiver object when
+switching. This is an experimental CPU-saving path, not a qualified modem
+configuration.
+
+`port_v34_t3_solve_test` compares both solvers against known solutions in 90
+synthetic systems at dimensions 1, 2, 21, 42, 82 and 164 (including closely
+correlated columns and smaller diagonal loading), plus pivot swap and singular
+rejection. On ARM926 QEMU, the largest relative solution-vector difference was
+2.69e-15, residual 1.84e-14 and relative error against the generating vector
+9.16e-9. Native results also passed.
+
+Bootlin GCC 12.3, -O2 -ffast-math -ffp-contract=off, static soft-float ARM
+binary, QEMU `-cpu arm926`: median wall time for 100 solves (including
+matrix/RHS copying), three runs per arm:
+
+| Dimension | Gauss-Jordan | Forward | Reduction |
+|---|---:|---:|---:|
+| 42 | 0.250110 s | 0.178515 s | 28.6% |
+| 82 | 1.737505 s | 1.194155 s | 31.3% |
+
+Two full receiver replays, using the same Bootlin build and capture inputs as
+the preceding ARM experiments, produced identical bit streams: Apple direct
+V.90 (60,696 bits), Eicon renegotiation (90,402 bits). First published bit
+timings matched (300 and 4,440 ms respectively) with no carrier loss.
+Whole-replay wall times were 18.059 vs 17.902 s and 29.994 vs 30.268 s;
+there is no demonstrated whole-receiver speedup. The solver is not the
+dominant sustained cost. No physical ATA or live modem qualification is
+implied. Keep the original solver enabled by default.
+
+Two additional pinned MT9234ZBA receive recordings (high carrier 16,800 and
+low carrier 14,400; same replay arguments as `tools/v90_b1_offset_test.py`)
+also matched baseline bit-for-bit: 61,362 and 74,232 bits, both acquired, no
+carrier loss, first bits at 1,860 ms. The selected symbol offsets (+6/+5)
+and HDLC flag counts (5,576/8,346) also matched. Total across four recorded calls:
+286,692 published bits unchanged. These recordings include failed historical
+calls; exact replay agreement is not a claim of error-free live data.
+
+Rebuilt default (flag omitted) receiver also reproduced the Apple and Eicon
+bit streams exactly; the experiment does not change their default decoding.

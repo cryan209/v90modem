@@ -491,7 +491,8 @@ DISTCLEANFILES = $(srcdir)/at_interpreter_dictionary.h \
 CLEANFILES = ${DISTCLEANFILES}
 MOSTLYCLEANFILES = ${DISTCLEANFILES}
 MAINTAINERCLEANFILES = ${DISTCLEANFILES}
-EXTRA_DIST = floating_fudge.h \
+EXTRA_DIST = v34rx_t3_solve.h \
+             floating_fudge.h \
              filter_tools.c \
              libspandsp.2012.vcxproj \
              make_at_dictionary.c \
@@ -865,7 +866,8 @@ V34_TX_INCL = v22bis_tx_rrc.h \
               v34_shell_map.h \
               v34_tx_pre_emphasis_filters.h
 
-V34_RX_INCL = v22bis_rx_1200_rrc.h \
+V34_RX_INCL = v34rx_t3_solve.h \
+              v22bis_rx_1200_rrc.h \
               v22bis_rx_2400_rrc.h \
               v34_rx_2400_low_carrier_rrc.h \
               v34_rx_2400_high_carrier_rrc.h \
