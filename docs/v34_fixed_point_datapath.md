@@ -303,10 +303,10 @@ For **symbol I/O**, use the following instead of calling the front end directly:
   Set `track=0` to freeze timing and adaptation and coast at the last rate;
   if disabled at acquisition only the nominal carrier and gain fit are used.
 
-This is not V.34 call negotiation or bit decoding. The caller supplies the
-coarse frame position, nominal carrier rate, training sequence and analytic
-stream. There is no blind carrier reacquisition, trellis/4D mapper, DS0 adapter
-or board driver in these archives. The synthetic prefix is not a B1 decoder.
+The caller supplies the coarse frame position, nominal carrier rate, training
+sequence and analytic stream. The optional payload layer below accepts soft
+symbols after acquisition. Neither layer negotiates a V.34 call, acquires B1
+blindly, or implements a DS0 adapter, carrier reacquisition or board driver.
 
 `make arm-fixed-test PYTHON="$PWD/.venv/bin/python"` needs Unicorn 2. Both
 binaries matched an independent integer reference on 2,048 mixed and matched
@@ -334,6 +334,51 @@ instruction slots per TX+RX pair, or about 33.4 million slots/s at 3,200 baud,
 before any framing or board I/O.
 These are not cycles: in particular a 16.78 MHz ARM7 cannot run this duplex
 path at that rate even at an optimistic one instruction per cycle.
+
+### ARM payload: 3200 baud, 4800 and 9600 bit/s
+
+`port/arm/v34_payload.h` selects V.34 §§7 and 9.3–9.6 with 16-state coding,
+zero precoder, no auxiliary channel and no nonlinear projection. At 4800 bit/s
+b=12, M=1. At 9600 **expanded shaping only**, b=24, K=12, M=4. Both have
+P=16, J=7 and no Q bits. This is a separate archive member; symbol-only
+users don't pull in the payload tables or code. See `port/arm/test_payload.c`
+for a complete analytic loopback.
+
+1. Initialize a mapper and decoder per direction, selecting the transmitting
+   role's §7 polynomial on both ends (GPC for caller, GPA for answerer).
+   Send the acquisition prefix through the symbol layer separately. Start
+   mapping at B1 (§10.1.3.1): 16 all-ones frame words, then data, **without**
+   restarting scrambler, differential rotation, trellis or Table 12 phase.
+2. Pass each 12- or 24-bit frame word, earliest bit in bit 0, to `v34_arm_map`.
+   Feed all eight outputs in order to `v34_arm_send`. The 9600 mapper splits
+   the shell rank using the vendored g2/g4/z8 tables. For these quarter points
+   the two low subset bits are the rotation; Table 13 and Figure 10 reduce
+   the 16-state transition input to `2*(Z & 1) + I1`.
+3. When `v34_arm_receive` returns 1, collect **`rx.corrected`**, not the hard
+   decision. Pass each consecutive pair to `v34_arm_decode`. It minimizes
+   squared distance in each rotation, retains 16 states and traces back 15
+   pairs before differential decoding and inverse shell mapping. Return 0
+   means no complete frame yet. Check/discard the first 16 frame words as
+   B1. An invalid rank returns -1; the following frame may also be corrupt
+   until the 23-bit descrambler self-synchronizes. Keep feeding idle frames
+   through the complete TX/RX path to drain finite tests.
+
+`make arm-fixed-test` checks both compiled ARM mappers against the independent
+`tools/v34_encoder_oracle.py` on 32,928 raw 2D points per rate per CPU,
+including B1 and repeated V0 wraps. Each decoder recovered 4,096 payload
+frames per rate, exhausting all 12-bit shell ranks at 9600 and all I-bit
+patterns at 4800. The separate +1 Hz filtered loopback recovered 2,880 and
+5,760 payload bits with 33 and 26 intentionally wrong hard decisions
+respectively (GPC 4800, GPA 9600). Those perturbations are injected at the
+soft decoder input, not on the channel. An all-ring-3 frame (rank 65,535)
+was rejected and the second subsequent frame decoded correctly.
+
+Code plus tables including the symbol path: 17,744 bytes ARM7TDMI and 17,688
+ARM926EJ-S. Mapper state is 12 bytes, decoder 380 bytes; total duplex state
+including filters is 3,024 bytes excluding stack, buffers and training data.
+At 9600, 64 steady-state frames added 1,179 and 1,178 ARM instruction slots
+per 2D symbol for mapping plus decoding, about 37.2 million slots/s including
+the symbol path. These are emulated instruction counts, not hardware cycles.
 
 ## ARM926EJ-S: circular RRC instruction-count benchmark (2027-01-01)
 
