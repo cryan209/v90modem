@@ -451,7 +451,13 @@ static const uint8_t *process_modulation_mode(v8_state_t *s, const uint8_t *p)
        modem seeing V.90 in JM + digital-side PCM availability may try
        V.92 quick-connect instead of standard V.34 CJ. */
     if (!s->calling_party)
+    {
         modulations &= s->parms.jm_cm.modulations;
+        /* 300 bit/s for data is the last resort: say so only if it is all there is. */
+        if (s->parms.jm_cm.call_function == V8_CALL_V_SERIES  &&  (modulations & ~V8_MOD_V21))
+            modulations &= ~V8_MOD_V21;
+        /*endif*/
+    }
     /*endif*/
     if (modulations != s->result.jm_cm.peer_modulations)
     {

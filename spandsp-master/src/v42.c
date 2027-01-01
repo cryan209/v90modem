@@ -988,6 +988,9 @@ static void t400_expired(v42_state_t *ss)
 static __inline__ void t400_start(v42_state_t *s)
 {
     s->bit_timer = ms_to_bits(s, (s->config.t400_ms > 0)  ?  s->config.t400_ms  :  T_400);
+    /* A millisecond is less than a bit at 300 bit/s, and no bits is no timer. */
+    if (s->bit_timer < 1)
+        s->bit_timer = 1;
     s->bit_timer_func = t400_expired;
 }
 /*- End of function --------------------------------------------------------*/

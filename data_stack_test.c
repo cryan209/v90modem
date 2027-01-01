@@ -1473,6 +1473,27 @@ static long t400_run(long odp_at, int rx_rate, int *fallback_at)
     return detected_at;
 }
 
+/* At 300 bit/s (V.21, Bell 103) a millisecond is less than one bit: the end of
+ * T400 must still come, 225 bits in. */
+static void test_v42_answerer_t400_at_300(void)
+{
+    static data_stack_t s;
+    int fallback_at = -1;
+
+    t400_event_count = 0;
+    ds_init_v42(&s, false, true, 300, t400_none, NULL, t400_sink, NULL, t400_event, NULL);
+    ds_set_fallback_buffered(&s, true);
+    for (int i = 0; i < 900 && fallback_at < 0; i++) {
+        ds_tx_get_bit(&s);
+        ds_rx_put_bit(&s, 1);
+        if (t400_saw(DS_LINK_FALLBACK))
+            fallback_at = i;
+    }
+    ds_release(&s);
+    CHECK(fallback_at >= 220 && fallback_at <= 230,
+          "V.42 answerer: T400 ends at 300 bit/s too (9.1.1)");
+}
+
 static void test_v42_answerer_t400_on_received_bits(void)
 {
     int fallback_at;
@@ -1577,6 +1598,7 @@ int main(void)
     test_mnp_n401_facility();
     test_mnp_establishment_survives_renegotiation();
     test_v42_answerer_t400_on_received_bits();
+    test_v42_answerer_t400_at_300();
     test_mnp_alternative_then_v14_fallback();
     test_compression_error();
     test_v44_stack(3,3,true,false,false,"V.44 detection and duplex compressed transfer");

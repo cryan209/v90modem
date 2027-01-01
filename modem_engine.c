@@ -7162,6 +7162,11 @@ static int me_start_or_restart_v8_locked(int answer_tone)
                                                       g_advertise_v32,
                                                       g_advertise_v34,
                                                       g_advertise_v90);
+    /* Answerer only: a caller kept to 300 bit/s (a Sportster's &N1) offers V.21
+       alone. v8.c puts it in JM when the two ends have nothing faster. */
+    const int v21_rate[] = { 300 };
+    if (!v8_calling && g_advertise_v22 && lim_symmetric(v21_rate, 1, g_lim))
+        v8_parms.jm_cm.modulations   |= V8_MOD_V21;
     if (me_v34_fax_probe() && !g_calling_party) {
         /* Answerer only.  A calling fax is the SOURCE in V.34 12.2.1 ("call
            modem as source modem"), which makes this end the RECIPIENT, and
@@ -17271,6 +17276,11 @@ static void v8_result_handler(void *user_data, v8_parms_t *result)
         ME_LOG("[ME] V.8 negotiated V.22bis fallback\n");
         trace_phase("V8 selected V22BIS");
         start_v22bis_training();
+
+    } else if ((result->jm_cm.modulations & V8_MOD_V21) && !g_calling_party
+               && fsk300_start_locked(false)) {
+        ME_LOG("[ME] V.8 negotiated V.21\n");
+        trace_phase("V8 selected V21");
 
     } else {
         ME_LOG("[ME] V.8 no usable modulation (0x%X), hanging up\n",
