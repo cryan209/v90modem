@@ -13819,7 +13819,8 @@ static void v90_t3_coarse_scores(v34_rx_state_t *s, int64_t first,
    v90_t3_coarse_scores(), and each position's sums run over the symbols in
    the same order: the positions go side by side, not the symbols, so the
    compiler can vectorise it with no change to a result. */
-#define V34_V90_T3_COARSE_BLOCK 8
+#include "v34rx_coarse_power.h"
+#define V34_V90_T3_COARSE_BLOCK V34_COARSE_POWER_BLOCK
 
 static void v90_t3_coarse_score_block(const v34_rx_state_t *s,
                                       const float *xr, const float *xi,
@@ -13829,6 +13830,10 @@ static void v90_t3_coarse_score_block(const v34_rx_state_t *s,
     double cross_re[2][V34_V90_T3_COARSE_BLOCK] = {{0.0}};
     double cross_im[2][V34_V90_T3_COARSE_BLOCK] = {{0.0}};
     double input_power[V34_V90_T3_COARSE_BLOCK] = {0.0};
+
+#if V34_COARSE_CACHED_POWER
+    (void) v34_coarse_input_power(xr, xi, s->v90_t3_b1_symbols, input_power);
+#endif
 
     for (int n = 0;  n < s->v90_t3_b1_symbols;  n++)
     {
@@ -13844,7 +13849,9 @@ static void v90_t3_coarse_score_block(const v34_rx_state_t *s,
             cross_im[0][j] += yi*a - yr*b;
             cross_re[1][j] += yr*a - yi*b;
             cross_im[1][j] += yi*a + yr*b;
+#if !V34_COARSE_CACHED_POWER
             input_power[j] += a*a + b*b;
+#endif
         }
         /*endfor*/
     }

@@ -24,6 +24,8 @@ python3 tools/test_training_pcm_capture.py
 
 # Verify exact fixed-point conversions even when built on a hardware-FPU host.
 ./port_v34_fixed_convert_test
+# B1 overlapping-window energy optimization, both orientations and fallback.
+./port_v34_coarse_power_test
 
 # MT5634MU diagnostic transport only; does not require or qualify hardware.
 python3 tools/mt5634mu_diag_test.py

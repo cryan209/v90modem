@@ -376,3 +376,35 @@ agreement. The whole-emulator playback time changed from 18.727 to 18.560s
 incorrect to claim a tenfold modem speedup. Acquisition/remaining float
 arithmetic still dominate these short captures; real-time ATA qualification
 remains open.
+
+### Avoid redundant B1 coarse-scan power calculations on ARM9
+
+The B1 template scan scores eight overlapping positions at once. Before,
+each position recalculated every received sample's power (two soft-float
+multiplies and an add), then widened and accumulated it. The soft-float
+ARM path now computes the 128+7 distinct powers for an eight-by-128 block
+once, instead of 8*128. The sum for the next position can also be calculated
+with one subtract/add, **only** when every intermediate sum is exactly
+representable in binary64: at most 256 positive binary32 terms, nonzero
+exponent spread at most 20, so 24+20+8 = 52 significant bits. Otherwise
+it accumulates the cached binary32 powers in the original order. Zeros and
+subnormal powers are accounted for; nonfinite terms force the ordered path.
+No thresholds, template selection, fit or precision changed. Other CPUs
+keep the original correlation loop by default.
+
+`make port_v34_coarse_power_test && ./port_v34_coarse_power_test` validates
+all 3,072 blocks (49,152 scores across both orientations), 2,304 exact
+sliding sums and 768 ordered fallbacks, bit-for-bit on native and ARM926
+QEMU. The full correlation microbenchmark of 2,000 128-symbol blocks
+(with changing samples, on the Bootlin ARMv5 compiler at the production
+-O2 -ffast-math -ffp-contract=off settings) kept checksum `63626b60`
+and reduced median emulated time from 0.940601 to 0.655828 seconds
+(30.3%). At -O3 without fast-math the candidate was slower, so the result
+is specifically for the measured production build, not all compiler flags.
+The intermediate array is only (256+7)*8 bytes (2,104 B stack).
+
+The Apple and Diva ARM receiver replays still acquire and deliver the
+same 60,696 and 90,402 published bits as before, no carrier loss.
+Individual whole-replay QEMU times changed 18.560 -> 17.902 s and
+31.938 -> 30.268 s, respectively. This is not an on-device latency
+qualification. The double least-squares solve remains unmodified.
