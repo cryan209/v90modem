@@ -26,13 +26,15 @@ void v34_arm_push(v34_arm_rx_t *rx, v34_arm_iq_t input,
 typedef struct { int16_t re, im; } v34_arm_symbol_t;
 typedef struct {
     uint32_t phase, step, pos;
-    v34_arm_symbol_t ring[33];
+    v34_arm_iq_t ring[33]; /* Q12, including fractional precoded points */
 } v34_arm_tx_t;
 
 /* Positive carrier step, opposite to the receive increment. One symbol
  * produces exactly three analytic samples in Q12. */
 void v34_arm_tx_init(v34_arm_tx_t *tx, uint32_t step);
 void v34_arm_send(v34_arm_tx_t *tx, v34_arm_symbol_t symbol, v34_arm_iq_t out[3]);
+/* Same pulse shaper for §9.6.2/9.7 output (Q12, axes within ±256). */
+void v34_arm_send_q12(v34_arm_tx_t *tx, v34_arm_iq_t symbol, v34_arm_iq_t out[3]);
 
 typedef struct {
     v34_arm_rx_t front;

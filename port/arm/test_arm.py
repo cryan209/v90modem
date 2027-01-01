@@ -44,7 +44,52 @@ def sine(phase):
     return -value if phase & 0x80000000 else value
 
 
-def check_mapper(cpu, emu, call, bits, tap, states):
+def check_projection(emu, call, raw, bits, states, tap, words):
+    # Independent §9.7 polynomial, then a direct zero-stuffed convolution.
+    samples = list(struct.iter_unpack('<hh', raw))
+    energy = round(sum(x*x+y*y for x, y in samples) / len(samples))
+    call('v34_arm_projection_gain', energy)
+    gain = emu.reg_read(UC_ARM_REG_R0)
+    assert abs(gain - 5120*2**32/energy) <= 0.5
+    tx, decoder, predictor, pair, result = OUT+512, STATE+64, STATE, OUT+64, OUT+96
+    call('v34_arm_tx_init', tx, 0)
+    call('v34_arm_decoder_setup', decoder, bits, tap, states)
+    call('v34_arm_precoder_init', predictor, OUT+160)
+    received = 0
+    taps, history = coefficients(), []
+    for i, (x, y) in enumerate(samples):
+        packed = (x & 65535) | ((y & 65535) << 16)
+        call('v34_arm_project', packed, gain, OUT)
+        assert emu.reg_read(UC_ARM_REG_R0) == 1
+        projected = struct.unpack('<ii', emu.mem_read(OUT, 8))
+        zeta = 0.3125*(x*x+y*y)/energy
+        scale = 32*(1+zeta/6+zeta*zeta/120)
+        assert max(abs(a-b*scale) for a, b in zip(projected, (x, y))) < 1.5
+        dest = pair + 8*(i&1)
+        call('v34_arm_unproject', *projected, gain, dest)
+        assert emu.reg_read(UC_ARM_REG_R0) == 1
+        a, b = struct.unpack('<ii', emu.mem_read(dest, 8))
+        assert max(abs(a-32*x), abs(b-32*y)) <= 2
+        if i&1:
+            call('v34_arm_decode_precoded', decoder, predictor, pair, result, budget=200000)
+            status = emu.reg_read(UC_ARM_REG_R0)
+            if status:
+                actual = int.from_bytes(emu.mem_read(result, 12), 'little')
+                assert (status, actual) == words[received], (bits, states, received, status, actual, words[received])
+                received += 1
+        if i >= 96:
+            continue
+        call('v34_arm_project', packed, 0, OUT)
+        assert struct.unpack('<ii', emu.mem_read(OUT, 8)) == (32*x, 32*y)
+        call('v34_arm_send_q12', tx, *projected, OUT)
+        history.insert(0, projected)
+        expected = tuple((sum(h*v[j] for h, v in zip(taps[p::3], history)) + 2**29) >> 30
+                         for p in range(3) for j in range(2))
+        assert struct.unpack('<6i', emu.mem_read(OUT, 24)) == expected
+    assert received == len(words)-4
+
+
+def check_mapper(cpu, emu, call, bits, tap, states, coeff=None):
     # Construct the input *before* scrambling so the 9600 test visits every
     # shell rank, and the 4800 test every possible group of four I triples.
     decoder, iq, result = STATE+64, OUT+64, OUT+96
@@ -53,7 +98,11 @@ def check_mapper(cpu, emu, call, bits, tap, states):
     call('v34_arm_decoder_setup', decoder, bits, tap, states)
     assert emu.reg_read(UC_ARM_REG_R0) == 1
     baud, rate, b1 = (3429, 33600, 15) if bits == 79 else (3200, bits*400, 16)
-    frames = 4096 if bits in (12, 24) and states == 16 else 128
+    frames = 4096 if not coeff and bits in (12, 24) and states == 16 else 128
+    if coeff:
+        emu.mem_write(OUT+160, struct.pack('<6h', *coeff))
+        emu.mem_write(decoder, b'\xa5'*32)
+        call('v34_arm_precoder_init', decoder, OUT+160)
     rng = random.Random(rate+states)
     reg = received = 0
     words, source, raw = [], [], bytearray()
@@ -75,6 +124,10 @@ def check_mapper(cpu, emu, call, bits, tap, states):
             reg = ((reg << 1) | (bit ^ feedback)) & 0x7fffff
         words.append((n, word))
         emu.mem_write(OUT+128, word.to_bytes(12, 'little'))
+        if coeff:
+            call('v34_arm_map_precoded', STATE, decoder, OUT+128, OUT)
+            raw.extend(emu.mem_read(OUT, 32))
+            continue
         call('v34_arm_map_frame', STATE, OUT+128, OUT)
         points = struct.unpack('<16h', emu.mem_read(OUT, 32))
         raw.extend(struct.pack('<16h', *(v*128 for v in points)))
@@ -86,7 +139,8 @@ def check_mapper(cpu, emu, call, bits, tap, states):
                 actual = int.from_bytes(emu.mem_read(result, 12), 'little')
                 assert (status, actual) == words[received], (cpu, rate, states, frame, status, actual, words[received])
                 received += 1
-    assert received == b1+frames
+    if not coeff:
+        assert received == b1+frames
     # Independent implementation of V.34 §§7, 9.1, 9.3–9.6, 10.1.3.1.
     with tempfile.TemporaryDirectory() as tmp:
         src, capture = Path(tmp, 'bits'), Path(tmp, 'points')
@@ -95,9 +149,11 @@ def check_mapper(cpu, emu, call, bits, tap, states):
         oracle = subprocess.run([sys.executable, '../../tools/v34_encoder_oracle.py', src, capture,
                                  '--bps', str(rate), '--baud', str(baud), '--states', str(states),
                                  '--scrambler', 'gpa' if tap == 4 else 'gpc', '--includes-b1',
-                                 '--frames', str(len(words)), '--coefficients', *(['0']*6)],
+                                 '--frames', str(len(words)), '--coefficients', *map(str, coeff or [0]*6)],
                                 stdout=subprocess.PIPE, text=True)
-        assert oracle.returncode == 0, (rate, states, oracle.stdout)
+        assert oracle.returncode == 0, (rate, states, coeff, oracle.stdout)
+    if coeff:
+        check_projection(emu, call, raw, bits, states, tap, words)
 
 
 def run(cpu):
@@ -148,6 +204,9 @@ def run(cpu):
         for bits in (*range(12, 79, 6), 79):
             check_mapper(cpu, emu, call, bits, 17 if bits == 12 else 4, states)
         print(cpu, states, 'states: 13 rates decoded and TX oracle passed')
+        for bits in (30, 54, 60, 78, 79):
+            check_mapper(cpu, emu, call, bits, 4, states, (6894, 776, -1643, 101, 3552, -457))
+    print(cpu, 'precoder, nonlinear projection and fractional pulse shaping passed')
 
     # Count ARM instruction slots, not CPU cycles. Keep the host-side channel
     # and AAPCS argument setup outside the measured TX and RX routines.

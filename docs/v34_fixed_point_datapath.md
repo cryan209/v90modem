@@ -259,8 +259,8 @@ It does not switch the desktop build mode. The host compiler generates the
 quarter-wave and 97-tap V.34 §9 RRC tables from the same functions as the
 receiver. The ARM objects have no undefined symbols, including no soft-float,
 libm or libc calls. The front-end-only object takes 5,048 and 5,044 bytes
-respectively; adding the symbol path brings code plus ROM tables to 14,788 and
-14,736 bytes. The ARM EABI state sizes are 144 bytes for `v34_arm_tx_t` and
+respectively; adding the symbol path brings code plus ROM tables to 14,840 and
+14,788 bytes. The ARM EABI state sizes are 276 bytes for `v34_arm_tx_t` and
 2,496 bytes for `v34_arm_link_t` (includes the 788-byte front end). Allow
 additional space for stack, training reference and board I/O buffers.
 
@@ -331,8 +331,8 @@ decisions each, final frequency error <0.1 Hz). Seed 57 went from 2,630
 wrong decisions to zero. The ARM tests include this case and both signs
 for seed 1. This is a synthetic channel result, not a capture-range guarantee.
 
-Across 64 steady-state symbols, Unicorn counted 9,384 and 9,385 ARM
-instruction slots per TX+RX pair, or about 30.0 million slots/s at 3,200 baud,
+Across 64 steady-state symbols, Unicorn counted 9,301 and 9,302 ARM
+instruction slots per TX+RX pair, or about 29.8 million slots/s at 3,200 baud,
 before any framing or board I/O.
 These are not cycles: in particular a 16.78 MHz ARM7 cannot run this duplex
 path at that rate even at an optimistic one instruction per cycle.
@@ -340,7 +340,8 @@ path at that rate even at an optimistic one instruction per cycle.
 ### ARM payload: 4800 through 33600 bit/s, 16/32/64 states
 
 `port/arm/v34_payload.h` selects V.34 §§7, 8.2 and 9.3–9.6 with expanded
-shaping, zero precoder, no auxiliary channel and no nonlinear projection.
+shaping and no auxiliary channel. The default mapping path has no precoding
+or nonlinear projection; the optional paths are described below.
 4800–31200 in 2400 bit/s steps use 3200 baud, P=16 and J=7. **33600 requires
 24000/7 baud**, P=15 and J=8: use the correct T/3 rate for the oscillator.
 Six of its 15 frames carry 79 bits; the other nine carry 78. This is a
@@ -388,12 +389,44 @@ instead of 1,342,177 Q32 turns/symbol and accumulated 24 wrong decisions
 by frame 31. Both ARM emulators run filtered 4800/16, 9600/16, 31200/32
 and 33600/64 cases; the complete 78-case filtered matrix is host-only.
 
-Code plus tables: 28,410 bytes ARM7TDMI, 28,326 ARM926EJ-S. Mapper state is
+Code plus tables: 31,378 bytes ARM7TDMI, 31,270 ARM926EJ-S. Mapper state is
 16 bytes, decoder 2,856 bytes including space for 64 states. Duplex state is
-5,512 bytes excluding stack, buffers and training data (64-byte carrier fit
-and 16-byte reference mapper). At 33600 the 32-state branch fold reduced
-ARM7 mapping + decoding from 5,548 to 4,746 instruction slots per 2D symbol;
-64 states cost 8,914. These are emulated instruction counts, not board cycles.
+5,644 bytes excluding stack, buffers, optional predictors and training data
+(64-byte carrier fit and 16-byte reference mapper). At 33600 the zero-precoder
+ARM7 mapping + decoding cost 4,870 instruction slots per 2D symbol for 32
+states and 9,037 for 64. These are emulated instruction counts, not board
+cycles, and exclude nonlinear projection and its inverse.
+
+### ARM §§9.6.2–9.7: optional precoding and nonlinear projection
+
+* Initialize separate 32-byte `v34_arm_precoder_t` histories at B1 with
+  `v34_arm_precoder_init`. Coefficients are the three complex Q2.14 values
+  for that direction. Use all zeros for nonlinear projection alone.
+* `v34_arm_map_precoded` returns Q9.7 x(n), not integer lattice coordinates.
+  Figure 7 predicts from these unprojected values. The even corrections
+  enter C0 and the trellis uses the translated y(n) subsets. For §9.7 use
+  `v34_arm_projection_gain` once with the calibrated mean unprojected power
+  in Q14. Zero gain bypasses projection. `v34_arm_project` evaluates the
+  polynomial in Q20; pass its Q12 output to `v34_arm_send_q12`. Never feed
+  projected samples back to the predictor. The caller must provide the
+  power calibration, not estimate it from an already projected signal.
+* For equalized Q12 x'(n), `v34_arm_unproject` inverts the monotone radial
+  polynomial by bisection. Pass consecutive unprojected pairs to
+  `v34_arm_decode_precoded`. It reconstructs the correction from the local
+  history, translates subset metrics to y(n), then recovers the original
+  rotation during traceback. Both projection functions reject incompatible
+  scaling (supported zeta 0..8, projected axes within ±256).
+
+On each emulated target, the independent raw encoder matched nonzero Q14
+coefficients `(6894,776), (-1643,101), (3552,-457)` at 12000, 21600, 24000,
+31200 and 33600 with all three trellises. The forward polynomial differed
+from double by <1.5 Q12 counts per component, the round trip by ≤2 counts.
+The separate filtered, coherent test used `(58,-2), (-41,3), (40,-7)` and
+power from 1,024 independent synthetic points. All 39 native GPA cases and
+the emulated 33600/64 case recovered 256 frames each including B1. **Timing
+and carrier were known** (`track=0`): the existing integer-lattice decision
+loop must not be assumed to track x'(n). The +1 Hz matrix above is for the
+unprojected, zero-precoder path only.
 
 ## ARM926EJ-S: circular RRC instruction-count benchmark (2027-01-01)
 

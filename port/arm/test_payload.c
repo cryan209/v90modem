@@ -27,10 +27,40 @@ static unsigned frame_word(unsigned bits, unsigned frame, uint32_t word[3])
     return n;
 }
 
-static int payload(int bits, int tap, int states)
+/* Calibrate on 1024 synthetic points, not the test payload. Firmware can
+ * instead supply the precomputed mean from its negotiated TX profile. */
+static uint32_t calibration(int bits, int tap, int states, const int16_t *h)
+{
+    v34_arm_mapper_t m;
+    v34_arm_precoder_t p;
+    v34_arm_mapper_setup(&m, bits, tap, states);
+    v34_arm_precoder_init(&p, h);
+    uint64_t energy = 0;
+    uint32_t seed = 34;
+    for (int i = 0; i < 128; ++i) {
+        uint32_t word[3];
+        for (int j = 0; j < 3; ++j) word[j] = seed = seed*1664525u + 1013904223u;
+        v34_arm_q7_t x[8];
+        v34_arm_map_precoded(&m, &p, word, x);
+        for (int j = 0; j < 8; ++j) energy += x[j].re*x[j].re + x[j].im*x[j].im;
+    }
+    return v34_arm_projection_gain((uint32_t)(energy >> 10));
+}
+
+static int filtered(int bits, int tap, int states, int projected)
 {
     const uint32_t step = 818089009;
-    int damage = (bits == 12 || bits == 24) && states == 16;
+    int damage = !projected && (bits == 12 || bits == 24) && states == 16;
+    static const int16_t h[6] = {58, -2, -41, 3, 40, -7};
+    v34_arm_precoder_t txp, rxp;
+    v34_arm_q7_t raw[8];
+    uint32_t gain = 0;
+    if (projected) {
+        gain = calibration(bits, tap, states, h);
+        if (!gain) return 8;
+        v34_arm_precoder_init(&txp, h);
+        v34_arm_precoder_init(&rxp, h);
+    }
     v34_arm_mapper_t mapper, reference;
     v34_arm_decoder_t decoder;
     v34_arm_carrier_fit_t fit;
@@ -43,7 +73,8 @@ static int payload(int bits, int tap, int states)
     if (!v34_arm_mapper_setup(&mapper, bits, tap, states) ||
         !v34_arm_decoder_setup(&decoder, bits, tap, states)) return 1;
     v34_arm_mapper_setup(&reference, bits, tap, states);
-    v34_arm_tx_init(&tx, step+(bits == 79 ? 417566 : 447392)); /* +1 Hz */
+    /* Projected path isolates the codec at known timing and carrier. */
+    v34_arm_tx_init(&tx, projected ? step : step+(bits == 79 ? 417566 : 447392));
     v34_arm_link_init(&rx, -step, 96);
     uint32_t seed = 1;
     for (int i = 0; i < V34_ARM_TRAIN; ++i) {
@@ -60,31 +91,40 @@ static int payload(int bits, int tap, int states)
         if (i >= 0 && !(i & 7)) {
             uint32_t w[3];
             if (frame_word(bits, i/8, w) != v34_arm_frame_bits(&mapper)) return 6;
-            v34_arm_map_frame(&mapper, w, symbols);
+            if (projected) v34_arm_map_precoded(&mapper, &txp, w, raw);
+            else v34_arm_map_frame(&mapper, w, symbols);
         }
 #if __STDC_HOSTED__
-        if (i >= 0) history[i&63] = symbols[i&7];
+        if (i >= 0 && !projected) history[i&63] = symbols[i&7];
 #endif
         v34_arm_iq_t samples[3];
-        v34_arm_send(&tx, i < 0 ? ref[i+V34_ARM_TRAIN] : symbols[i&7], samples);
+        if (i >= 0 && projected) {
+            v34_arm_iq_t point;
+            if (!v34_arm_project(raw[i&7], gain, &point)) return 9;
+            v34_arm_send_q12(&tx, point, samples);
+        } else v34_arm_send(&tx, i < 0 ? ref[i+V34_ARM_TRAIN] : symbols[i&7], samples);
         for (int k = 0; k < 3; ++k) {
-            int status = v34_arm_receive(&rx, samples[k], ref, 1, &hard);
+            int status = v34_arm_receive(&rx, samples[k], ref, !projected, &hard);
             if (status < 0) return 2;
             if (!status) continue;
-            if (count < 64) {
+            if (!projected && count < 64) {
                 const uint32_t ones[3] = {UINT32_MAX, UINT32_MAX, UINT32_MAX};
                 if (!(count&7)) v34_arm_map_frame(&reference, ones, b1);
                 if (v34_arm_refine(&rx, &fit, b1[count&7]) != (count == 63)) return 7;
             }
-            pair[count&1] = rx.corrected;
+            if (projected) {
+                if (!v34_arm_unproject(rx.corrected, gain, &pair[count&1])) return 10;
+            } else pair[count&1] = rx.corrected;
 #if __STDC_HOSTED__
-            v34_arm_symbol_t actual = history[count&63];
-            int a = rx.corrected.re-actual.re*4096, b = rx.corrected.im-actual.im*4096;
-            if (a < 0) a = -a;
-            if (b < 0) b = -b;
-            if (a > worst) worst = a;
-            if (b > worst) worst = b;
-            if (actual.re != hard.re || actual.im != hard.im) ++mistakes;
+            if (!projected) {
+                v34_arm_symbol_t actual = history[count&63];
+                int a = rx.corrected.re-actual.re*4096, b = rx.corrected.im-actual.im*4096;
+                if (a < 0) a = -a;
+                if (b < 0) b = -b;
+                if (a > worst) worst = a;
+                if (b > worst) worst = b;
+                if (actual.re != hard.re || actual.im != hard.im) ++mistakes;
+            }
 #endif
             /* Force a wrong hard decision at isolated inner points. The
              * low-confidence soft decision must be corrected by the code. */
@@ -94,7 +134,8 @@ static int payload(int bits, int tap, int states)
             }
             if (++count & 1) continue;
             uint32_t word[3], expected[3];
-            int n = v34_arm_decode_frame(&decoder, pair, word);
+            int n = projected ? v34_arm_decode_precoded(&decoder, &rxp, pair, word)
+                              : v34_arm_decode_frame(&decoder, pair, word);
             if (!n) continue;
             int want = frame_word(bits, received, expected);
             if (n != want || word[0] != expected[0] || word[1] != expected[1] || word[2] != expected[2]) {
@@ -115,6 +156,11 @@ static int payload(int bits, int tap, int states)
         }
     }
     return 5;
+}
+
+static int payload(int bits, int tap, int states)
+{
+    return filtered(bits, tap, states, 0);
 }
 
 /* Replace one frame's rings without changing its rotations. Eight ring-3
@@ -163,7 +209,9 @@ int v34_payload_selftest(void)
     err = payload(V34_ARM_31200, V34_ARM_GPA, 32);
     if (err) return 30+err;
     err = payload(V34_ARM_33600, V34_ARM_GPC, 64);
-    return err ? 40+err : 0;
+    if (err) return 40+err;
+    err = filtered(V34_ARM_33600, V34_ARM_GPA, 64, 1);
+    return err ? 50+err : 0;
 }
 
 #if __STDC_HOSTED__
@@ -180,6 +228,15 @@ int main(void)
         }
     }
     printf("filtered +1 Hz loopbacks: %d/78 passed\n", passed);
-    return passed != 78;
+    if (passed != 78) return 1;
+    passed = 0;
+    for (int states = 16; states <= 64; states *= 2) {
+        for (int i = 0; i < 13; ++i) {
+            int bits = i == 12 ? 79 : 12+6*i;
+            if (!filtered(bits, V34_ARM_GPA, states, 1)) ++passed;
+        }
+    }
+    printf("projected coherent filtered loopbacks: %d/39 passed\n", passed);
+    return passed != 39;
 }
 #endif

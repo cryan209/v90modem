@@ -194,7 +194,62 @@ static v34_arm_symbol_t point(unsigned index, unsigned turns)
     return (v34_arm_symbol_t){a, b};
 }
 
-void v34_arm_map_frame(v34_arm_mapper_t *s, const uint32_t word[3], v34_arm_symbol_t out[8])
+void v34_arm_precoder_init(v34_arm_precoder_t *p, const int16_t h[6])
+{
+    for (int i = 0; i < 6; ++i) p->h[i] = h[i];
+    for (int i = 0; i < 3; ++i) p->x[i].re = p->x[i].im = 0;
+    p->pr = p->pi = 0;
+}
+
+/* §9.6.2: round magnitude, with exact half steps towards zero. */
+static int quantize(int32_t x, int shift)
+{
+    unsigned mag = x < 0 ? 0u-(uint32_t)x : (uint32_t)x;
+    int q = (mag + (1u<<(shift-1))-1) >> shift;
+    return x < 0 ? -q : q;
+}
+
+/* Figure 7 always uses unprojected x history, even across frames. */
+static void predict(v34_arm_precoder_t *p, v34_arm_q7_t x)
+{
+    p->x[2] = p->x[1];
+    p->x[1] = p->x[0];
+    p->x[0] = x;
+    /* |u| per axis <=45 and quantization residual <=2. Even six
+     * full-scale Q14 products fit signed 32 bits: 6*47*128*32768. */
+    int32_t re = 0, im = 0;
+    for (int i = 0; i < 3; ++i) {
+        int a = p->x[i].re, b = p->x[i].im;
+        re += a*p->h[2*i] - b*p->h[2*i+1];
+        im += a*p->h[2*i+1] + b*p->h[2*i];
+    }
+    p->pr = quantize(re, 14);
+    p->pi = quantize(im, 14);
+}
+
+static v34_arm_symbol_t correction(const v34_arm_precoder_t *p, unsigned w)
+{
+    return (v34_arm_symbol_t){quantize(p->pr, 7+w)*(1<<w), quantize(p->pi, 7+w)*(1<<w)};
+}
+
+static v34_arm_symbol_t precode(v34_arm_precoder_t *p, v34_arm_symbol_t c,
+                                v34_arm_symbol_t u, v34_arm_q7_t *x)
+{
+    v34_arm_symbol_t y = {u.re+c.re, u.im+c.im};
+    x->re = y.re*128-p->pr;
+    x->im = y.im*128-p->pi;
+    predict(p, *x);
+    return y;
+}
+
+static unsigned subset(v34_arm_symbol_t y)
+{
+    unsigned v = y.re ^ y.im;
+    return ((v ^ (v<<1))&4) | (y.re&2) | ((v>>1)&1);
+}
+
+static void map_frame(v34_arm_mapper_t *s, const uint32_t word[3], v34_arm_symbol_t out[8],
+                      v34_arm_precoder_t *p, v34_arm_q7_t raw[8])
 {
     uint8_t ring[8];
     unsigned q = s->q, pos = v34_arm_frame_bits(s)-12-8*q;
@@ -207,16 +262,104 @@ void v34_arm_map_frame(v34_arm_mapper_t *s, const uint32_t word[3], v34_arm_symb
         unsigned b = (ring[i+1] << q) | field(w, pos+3+q, q);
         pos += 3+2*q;
         s->z = (s->z + (data >> 1)) & 3;
-        out[i] = point(a, s->z);
-        out[i+1] = point(b, s->z + 2*(data&1) + u);
-        /* Table 11: C0=0 with no precoder. For quarter points both axes
-         * are 1 mod 4, so Table 13 reduces to Y1=I1, Y3:Y2=Z, and Y4
-         * the XOR of the two checkerboard parities (rotation invariant). */
-        unsigned parity = v34_superconstellation[a][0] ^ v34_superconstellation[a][1]
-                        ^ v34_superconstellation[b][0] ^ v34_superconstellation[b][1];
-        unsigned input = (data&1) | (s->z<<1) | ((parity&4)<<1);
+        v34_arm_symbol_t first = point(a, s->z), second;
+        if (p) {
+            /* Table 11, steps 2-6: c(2m+1) follows the first prediction. */
+            unsigned w = s->bits >= 56 ? 2 : 1;
+            v34_arm_symbol_t c0 = correction(p, w);
+            first = precode(p, c0, first, &raw[i]);
+            v34_arm_symbol_t c1 = correction(p, w);
+            u ^= ((c0.re+c0.im)/2 ^ (c1.re+c1.im)/2)&1;
+            second = point(b, s->z + 2*(data&1) + u);
+            second = precode(p, c1, second, &raw[i+1]);
+        } else {
+            second = point(b, s->z + 2*(data&1) + u);
+            out[i] = first;
+            out[i+1] = second;
+        }
+        /* Table 13: Y1 is bit 1 of the rotation difference mod 4,
+         * Y3:Y2 the first subset mod 4, Y4 the checkerboard XOR. */
+        unsigned l = subset(first), h = subset(second);
+        unsigned input = (((h-l)&2)>>1) | ((l&3)<<1) | (((l^h)&4)<<1);
         s->state = encoder(s->states)[s->state][input];
     }
+}
+
+void v34_arm_map_frame(v34_arm_mapper_t *s, const uint32_t word[3], v34_arm_symbol_t out[8])
+{
+    map_frame(s, word, out, NULL, NULL);
+}
+
+void v34_arm_map_precoded(v34_arm_mapper_t *s, v34_arm_precoder_t *p,
+                          const uint32_t word[3], v34_arm_q7_t out[8])
+{
+    map_frame(s, word, NULL, p, out);
+}
+
+uint32_t v34_arm_projection_gain(uint32_t mean_q14)
+{
+    /* §9.7: theta=5/16. Restoring division only at initialization. */
+    if (mean_q14 < 16384) return 0;
+    uint64_t rem = 5120;
+    uint32_t gain = 0;
+    for (int i = 0; i < 32; ++i) {
+        rem *= 2;
+        gain *= 2;
+        if (rem >= mean_q14) { rem -= mean_q14; ++gain; }
+    }
+    return gain + (2*rem >= mean_q14);
+}
+
+static uint32_t projection(uint32_t z)
+{
+    uint32_t square = ((uint64_t)z*z) >> 20;
+    return (1<<20) + (z+3)/6 + (square+60)/120;
+}
+
+int v34_arm_project(v34_arm_q7_t x, uint32_t gain, v34_arm_iq_t *out)
+{
+    /* §9.7: zeta and Phi in Q20; reject incompatible scaling before
+     * squaring. Keep all projected coordinates within the Q12 TX contract. */
+    uint32_t energy = (uint32_t)(x.re*x.re) + (uint32_t)(x.im*x.im);
+    uint64_t z = ((uint64_t)energy*gain + (1<<25)) >> 26;
+    if (z > (8<<20)) return 0;
+    uint32_t phi = projection((uint32_t)z);
+    int32_t re = (int32_t)(((int64_t)x.re*phi+16384) >> 15);
+    int32_t im = (int32_t)(((int64_t)x.im*phi+16384) >> 15);
+    if (re < -(256<<12) || re > (256<<12) || im < -(256<<12) || im > (256<<12)) return 0;
+    out->re = re;
+    out->im = im;
+    return 1;
+}
+
+/* §9.7: solve z*Phi(z)^2 = theta*|x'|²/mean. The left side increases
+ * strictly over the supported interval. Q20 bisection and one reciprocal
+ * keep the radial inverse independent of floating point and division ABI. */
+int v34_arm_unproject(v34_arm_iq_t input, uint32_t gain, v34_arm_iq_t *out)
+{
+    if (input.re < -(256<<12) || input.re > (256<<12) ||
+        input.im < -(256<<12) || input.im > (256<<12)) return 0;
+    if (!gain) { *out = input; return 1; }
+    uint64_t power = (int64_t)input.re*input.re + (int64_t)input.im*input.im;
+    uint64_t target = ((((power+512)>>10)*gain)+(1<<25)) >> 26;
+    uint32_t lo = 0, hi = 8<<20;
+    while (lo < hi) {
+        uint32_t z = (lo+hi)>>1;
+        uint64_t phi = projection(z);
+        if (((z*((phi*phi)>>20))>>20) < target) lo = z+1;
+        else hi = z;
+    }
+    uint32_t phi = projection(lo);
+    if (lo == (8<<20) && target > 8*(((uint64_t)phi*phi)>>20)+32) return 0;
+    uint32_t inv = 0, rem = 1<<20;
+    for (int i = 0; i < 30; ++i) {
+        rem *= 2;
+        inv *= 2;
+        if (rem >= phi) { rem -= phi; ++inv; }
+    }
+    out->re = (int32_t)(((int64_t)input.re*inv + (1<<29)) >> 30);
+    out->im = (int32_t)(((int64_t)input.im*inv + (1<<29)) >> 30);
+    return 1;
 }
 
 /* Integer Q5, clipped before squaring. Each 2D distance fits 25 bits. */
@@ -271,17 +414,57 @@ static void nearest(v34_arm_iq_t sample, const v34_arm_mapper_t *s,
     }
 }
 
+/* §9.6.2: x+p-c gives the soft unrotated-lattice observation u. The
+ * trellis consumes labels of y=u+c, not u. Translation by even c permutes
+ * the subsets, so relabel the distances and keep u's rotation for traceback.
+ * This absorbs C0 into the parity of the two labels (Table 11). */
+static void observe(v34_arm_iq_t x, const v34_arm_mapper_t *s, v34_arm_precoder_t *p,
+                    uint32_t cost[8], uint16_t index[8])
+{
+    v34_arm_symbol_t c = {0, 0};
+    if (p) {
+        const int bound = 47<<12;
+        if (x.re > bound) x.re = bound;
+        if (x.re < -bound) x.re = -bound;
+        if (x.im > bound) x.im = bound;
+        if (x.im < -bound) x.im = -bound;
+        v34_arm_q7_t raw = {quantize(x.re, 5), quantize(x.im, 5)};
+        c = correction(p, s->bits >= 56 ? 2 : 1);
+        x.re += p->pr*32-c.re*4096;
+        x.im += p->pi*32-c.im*4096;
+        predict(p, raw);
+    }
+    unsigned count = s->states == 16 ? 4 : 8;
+    if (!c.re && !c.im) {
+        nearest(x, s, cost, index);
+        for (unsigned j = 0; j < count; ++j)
+            if (cost[j] != INF) index[j] |= (j&3)<<9;
+        return;
+    }
+    uint32_t dist[8];
+    uint16_t idx[8];
+    nearest(x, s, dist, idx);
+    for (unsigned j = 0; j < count; ++j) {
+        v34_arm_symbol_t y = point(j>>2, j&3);
+        y.re += c.re;
+        y.im += c.im;
+        unsigned h = subset(y) & (count-1);
+        cost[h] = dist[j];
+        if (dist[j] != INF) index[h] = idx[j] | ((j&3)<<9);
+    }
+}
+
 /* Minimize branch costs before the state loop. Figure 10 ignores Y3,Y4;
  * Figure 11 ignores Y3; Figure 12 uses all four bits. */
-static unsigned viterbi(v34_arm_decoder_t *s, const v34_arm_iq_t pair[2])
+static unsigned viterbi(v34_arm_decoder_t *s, const v34_arm_iq_t pair[2], v34_arm_precoder_t *p)
 {
     uint32_t a[8], b[8], next[64], branch[2][16];
     uint8_t choice[2][16];
     unsigned v0 = inversion(&s->stream), pos = s->pos, states = s->stream.states;
     const uint8_t (*table)[16] = encoder(states);
     unsigned width = states == 16 ? 4 : 16;
-    nearest(pair[0], &s->stream, a, s->points[pos][0]);
-    nearest(pair[1], &s->stream, b, s->points[pos][1]);
+    observe(pair[0], &s->stream, p, a, s->points[pos][0]);
+    observe(pair[1], &s->stream, p, b, s->points[pos][1]);
     for (unsigned u = 0; u < 2; ++u) {
         for (unsigned j = 0; j < width; ++j) {
             unsigned z = (j>>1)&3, t = (z+2*(j&1)+u)&3;
@@ -326,17 +509,20 @@ static unsigned viterbi(v34_arm_decoder_t *s, const v34_arm_iq_t pair[2])
     return best;
 }
 
-int v34_arm_decode_frame(v34_arm_decoder_t *s, const v34_arm_iq_t pair[2], uint32_t word[3])
+int v34_arm_decode_precoded(v34_arm_decoder_t *s, v34_arm_precoder_t *p,
+                             const v34_arm_iq_t pair[2], uint32_t word[3])
 {
-    unsigned pos = s->pos, best = viterbi(s, pair);
+    unsigned pos = s->pos, best = viterbi(s, pair, p);
     if (s->fill < V34_ARM_TRACE-1) { ++s->fill; return 0; }
     for (int i = 1; i < V34_ARM_TRACE; ++i) {
         best = s->path[pos][best] >> 6;
         pos = (pos-1) & (V34_ARM_TRACE-1);
     }
-    unsigned action = s->path[pos][best], z = (action>>3)&7, t = action&7;
-    s->index[2*s->count] = s->points[pos][0][z];
-    s->index[2*s->count+1] = s->points[pos][1][t];
+    unsigned action = s->path[pos][best];
+    unsigned a = s->points[pos][0][(action>>3)&7], b = s->points[pos][1][action&7];
+    unsigned z = a>>9, t = b>>9;
+    s->index[2*s->count] = a&511;
+    s->index[2*s->count+1] = b&511;
     unsigned data = (((t-z)&2)>>1) | (((z-s->stream.z)&3)<<1);
     s->stream.z = z&3;
     s->ibits |= data << (3*s->count);
@@ -359,6 +545,11 @@ int v34_arm_decode_frame(v34_arm_decoder_t *s, const v34_arm_iq_t pair[2], uint3
     s->count = 0;
     scramble(&s->stream, word, 1);
     return rank >= limit ? -1 : (int)bits;
+}
+
+int v34_arm_decode_frame(v34_arm_decoder_t *s, const v34_arm_iq_t pair[2], uint32_t word[3])
+{
+    return v34_arm_decode_precoded(s, NULL, pair, word);
 }
 
 int v34_arm_mapper_init(v34_arm_mapper_t *s, int bits, int tap)

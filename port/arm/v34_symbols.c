@@ -16,6 +16,12 @@ void v34_arm_tx_init(v34_arm_tx_t *tx, uint32_t step)
 
 void v34_arm_send(v34_arm_tx_t *tx, v34_arm_symbol_t symbol, v34_arm_iq_t out[3])
 {
+    v34_arm_iq_t x = {symbol.re*4096, symbol.im*4096};
+    v34_arm_send_q12(tx, x, out);
+}
+
+void v34_arm_send_q12(v34_arm_tx_t *tx, v34_arm_iq_t symbol, v34_arm_iq_t out[3])
+{
     tx->ring[tx->pos] = symbol;
     for (unsigned p = 0; p < 3; ++p) {
         unsigned j = tx->pos;
@@ -25,7 +31,7 @@ void v34_arm_send(v34_arm_tx_t *tx, v34_arm_symbol_t symbol, v34_arm_iq_t out[3]
             im += (int64_t)v34_arm_rrc[k]*tx->ring[j].im;
             j = j ? j-1 : 32;
         }
-        v34_arm_iq_t x = {(int32_t)((re + 131072) >> 18), (int32_t)((im + 131072) >> 18)};
+        v34_arm_iq_t x = {(int32_t)((re + (1<<29)) >> 30), (int32_t)((im + (1<<29)) >> 30)};
         int32_t c = v34_fx_sin_q30(&v34_arm_wave, tx->phase + 0x40000000u);
         int32_t s = v34_fx_sin_q30(&v34_arm_wave, tx->phase);
         out[p] = v34_fx_mix(x, c, s);
