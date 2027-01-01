@@ -36,6 +36,10 @@ static const uint8_t DIL_TRAIN[125]={2,18,34,50,66,82,98,114,4,20,36,52,68,84,10
 #define DIL_SAMPLES 6000u
 #define TRN1_SAMPLES 8004u
 #define JA_REPS 2u
+#define JD_REPS 32u
+#define MP_REPS 32u
+#define TRN2_SAMPLES 8004u
+#define DATA_SAMPLES 8004u
 #define JA_BITS_N 1310
 static const uint8_t JA_BITS[1310]={
 1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,0,1,0,1,1,1,1,1,0,0,0,0,0,0,0,

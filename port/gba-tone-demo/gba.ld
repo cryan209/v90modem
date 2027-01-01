@@ -4,7 +4,7 @@ MEMORY {
   IWRAM (rwx) : ORIGIN = 0x03000000, LENGTH = 32K
 }
 SECTIONS {
-  .rom : { KEEP(*(.gba_header)) KEEP(*(.text.boot)) . = ALIGN(4); } > ROM
+  .rom : { KEEP(*(.gba_header)) KEEP(*(.text.boot)) *(.romsymbols) . = ALIGN(4); } > ROM
   .iwram : AT(LOADADDR(.rom) + SIZEOF(.rom)) {
     __iwram_start = .; *(.text*) *(.rodata*) *(.data*) . = ALIGN(4); __iwram_end = .;
   } > IWRAM

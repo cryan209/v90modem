@@ -14,22 +14,29 @@
 #define UP_COUNT(n) SYMBOLS(n,3200)
 #define JA_SYMS (JA_REPS*JA_BITS_N/2)
 #define CP_SYMS(n) (8*(n)/2)
-#define MP_SAMPLES (32*MP_BITS_N/12*6)
+#define MP_SAMPLES (MP_REPS*MP_BITS_N/12*6)
 #define CPT_SPEAKER UP_COUNT(CP_SYMS(CPT_BITS_N))
 #define CPT_DS0 (((CPT_SPEAKER-1)*8000)/RATE+1)
 #define RI_LEAD (384u+(6u-CPT_DS0%6u)%6u)
+#ifdef GBA_DUPLEX
+#define RI_DURATION (RI_LEAD+CPT_DS0)
+#define UP_DATA_DURATION UP_COUNT(UP_DATA_N)
+#else
+#define RI_DURATION RI_LEAD
+#define UP_DATA_DURATION 0
+#endif
 const uint32_t stage_samples[STAGES] = {
     MS(800),MS(640),MS(1800),MS(2700),MS(900),MS(900),MS(100),
     INFO_COUNT(INFO0A_N),INFO_COUNT(INFO0D_N),MS(240),MS(240),
     MS(160),MS(400),PCM_COUNT(1280),PCM_COUNT(3200),INFO_COUNT(INFO1D_N),INFO_COUNT(INFO1A_N),
     UP_COUNT(128),UP_COUNT(16),UP_COUNT(288),UP_COUNT(2048),UP_COUNT(JA_SYMS),
-    PCM_COUNT(384),PCM_COUNT(48),PCM_COUNT(TRN1_SAMPLES),PCM_COUNT(32*72),
+    PCM_COUNT(384),PCM_COUNT(48),PCM_COUNT(TRN1_SAMPLES),PCM_COUNT(JD_REPS*72),
     UP_COUNT(128),PCM_COUNT(12),UP_COUNT(16),PCM_COUNT(DIL_SAMPLES),
-    UP_COUNT(128),UP_COUNT(16),PCM_COUNT(RI_LEAD),CPT_SPEAKER,
-    PCM_COUNT(24),PCM_COUNT(8004),PCM_COUNT(MP_SAMPLES),UP_COUNT(CP_SYMS(CP_BITS_N)),
+    UP_COUNT(128),UP_COUNT(16),PCM_COUNT(RI_DURATION),CPT_SPEAKER,
+    PCM_COUNT(24),PCM_COUNT(TRN2_SAMPLES),PCM_COUNT(MP_SAMPLES),UP_COUNT(CP_SYMS(CP_BITS_N)),
     PCM_COUNT(MP_SAMPLES),UP_COUNT(CP_SYMS(CPA_BITS_N)),UP_COUNT(10),UP_COUNT(UP_B1_N),
-    PCM_COUNT(12),PCM_COUNT(288),PCM_COUNT(8004),MS(500),
-    MS(400),MS(500),MS(75),MS(400),SYMBOLS(BIS_MS_N,300),MS(75),SYMBOLS(BIS_ACK_N,300),MS(500),0
+    PCM_COUNT(12),PCM_COUNT(288),PCM_COUNT(DATA_SAMPLES),MS(500),
+    MS(400),MS(500),MS(75),MS(400),SYMBOLS(BIS_MS_N,300),MS(75),SYMBOLS(BIS_ACK_N,300),MS(500),UP_DATA_DURATION,MS(400),0
 };
 const char *const stage_name[STAGES] = {
     "DIAL TONE","DTMF 2900","WAIT ANSWER","V.8 ANSAM","V.21 CM","V.21 JM","V.21 CJ",
@@ -37,10 +44,11 @@ const char *const stage_name[STAGES] = {
     "UP S","UP S BAR","UP PP","UP TRN","UP JA","V.90 SD","SD BAR","TRN1D","JD",
     "UP S","JD PRIME","UP S BAR","DIL","UP S","UP S BAR","RI","CP TRAINING",
     "RI BAR","TRN2D","MP","CP","MP PRIME","CP PRIME","UP E","UP B1","ED","B1D","DATA 56K",
-    "SIM CONNECT","V.8BIS WAIT","MRE","GAP","ESR","MS","GAP","ACK1","V.8BIS DONE","DONE"
+    "SIM CONNECT","V.8BIS WAIT","MRE","GAP","ESR","MS","GAP","ACK1","V.8BIS DONE","UP DATA 31K","V.21 CI","DONE"
 };
 /* V.8 CM/JM preamble + async 8N1 octets, low channel caller / high
  * channel answer. V.90, V.34, LAPM, PCM role, GSTN access. */
+static const uint8_t ci[] = {0x00,0xc1};
 static const uint8_t cm[] = {0xe0,0xc1,0x65,0x13,0x10,0x2a,0x27,0x0d};
 static const uint8_t jm[] = {0xe0,0xc1,0x65,0x10,0x10,0x2a,0x47,0x8d};
 static const uint16_t dial_low[] = {697,852,941,941};
@@ -73,7 +81,7 @@ static unsigned is_up(unsigned stage)
 {
     return (stage>=UP_S&&stage<=UP_JA)||stage==UP_S2||stage==UP_SBAR2
         ||stage==UP_S3||stage==UP_SBAR3||stage==UP_CPT||stage==UP_CP
-        ||stage==UP_CPA||stage==UP_E||stage==UP_B1;
+        ||stage==UP_CPA||stage==UP_E||stage==UP_B1||stage==UP_DATA;
 }
 static unsigned is_digital(unsigned stage)
 {
@@ -81,7 +89,7 @@ static unsigned is_digital(unsigned stage)
         stage==RI||stage==UP_CPT||stage==RI_BAR||stage==TRN2D||
         stage==MP||stage==MPA||stage==ED||stage==B1D||stage==DATA;
 }
-static void enter(modem_tones_t *s,unsigned stage)
+void tones_enter(modem_tones_t *s,unsigned stage)
 {
     unsigned prev=s->stage, prev_slot=s->pcm_slot;
     s->stage=stage;s->pos=0;s->phase2=0;s->am=0;
@@ -116,9 +124,9 @@ void tones_reset(modem_tones_t *s) {
     s->up_scrambler=0;s->up_diff=0;s->sign=0;s->scrambler=0;
     s->dil_crc=UINT32_C(2166136261);s->pcm_slot=0;
 #ifdef GBA_BIS_ONLY
-    enter(s,BIS_WAIT);
+    tones_enter(s,BIS_WAIT);
 #else
-    enter(s,DIAL);
+    tones_enter(s,DIAL);
 #endif
 }
 static unsigned fsk_bit(unsigned bit, const uint8_t *message)
@@ -281,6 +289,11 @@ static void upstream_symbol(modem_tones_t *s,int16_t *re,int16_t *im)
 {
     static const int16_t constellation[4][2]={{-11585,-11585},{-11585,11585},{11585,11585},{11585,-11585}};
     unsigned idx=0;
+#ifdef GBA_DUPLEX
+    if(s->stage==UP_DATA) {
+        *re=UP_DATA_IQ[s->symbol_index][0];*im=UP_DATA_IQ[s->symbol_index][1];
+    } else
+#endif
     if(s->stage==UP_B1) {
         *re=UP_B1_IQ[s->symbol_index][0];*im=UP_B1_IQ[s->symbol_index][1];
     } else if(s->stage==UP_PP) {
@@ -342,10 +355,9 @@ static int shaped_next(modem_tones_t *s)
     if(info&&(s->stage==INFO_A0||s->stage==INFO_A1))out+=Q14(28*wave(&s->phase2,STEP(1800)));
     return out;
 }
-int8_t tones_next(modem_tones_t *s)
+int8_t tones_render(modem_tones_t *s)
 {
-    if(s->stage==DONE) return 0;
-    if(s->pos>=stage_samples[s->stage]) enter(s,s->stage==CONNECTED||s->stage==BIS_END?DONE:s->stage+1);
+    if(s->stage==DONE)return 0;
     uint32_t p=s->pos++;
     int v=0;
     switch(s->stage) {
@@ -386,10 +398,11 @@ int8_t tones_next(modem_tones_t *s)
         if(p==s->hop) { s->phase+=HALF; s->hop+=MS(450); }
         v=Q14(wave(&s->phase,STEP(2100))*(65+Q14(13*wave(&s->am,STEP(15)))));
         break;
-    case CM: case JM: case CJ: {
-        unsigned b=fsk_bit(s->bit,s->stage==CM?cm:s->stage==JM?jm:0);
+    case CI: case CM: case JM: case CJ: {
+        unsigned b=fsk_bit(s->bit,s->stage==CI?ci:s->stage==CM?cm:s->stage==JM?jm:0);
         uint32_t freq=s->stage==JM?(b?1650u:1850u):(b?980u:1180u);
         v=Q14(65*wave(&s->phase,STEP(freq)));
+#ifndef GBA_DUPLEX
         if(s->stage==CM && p<MS(300)) {
             /* Monitor both ends during the initial CM. Fade answerer out
              * over 20ms rather than add a hard audible cut. */
@@ -397,10 +410,11 @@ int8_t tones_next(modem_tones_t *s)
             if(p>=MS(280))level=(int)((MS(300)-p)*24u>>7);
             v+=Q14(wave(&s->phase2,STEP(2100))*(level+Q14((level>>2)*wave(&s->am,STEP(15)))));
         }
+        #endif
         s->bit_clock+=300;
         if(s->bit_clock>=RATE) {
             s->bit_clock-=RATE;
-            if(++s->bit==90 && s->stage!=CJ) s->bit=0;
+            if(++s->bit==(s->stage==CI?30:90) && s->stage!=CJ) s->bit=0;
         }
         break;
     }
@@ -423,15 +437,24 @@ int8_t tones_next(modem_tones_t *s)
         v=pcm_next(s);break;
     case INFO_A0:case INFO_D0:case INFO_A1:case INFO_D1:
     case UP_S:case UP_SBAR:case UP_PP:case UP_TRN:case UP_JA:case UP_S2:
-    case UP_SBAR2:case UP_S3:case UP_SBAR3:case UP_CPT:case UP_CP:case UP_CPA:case UP_E:case UP_B1:
+    case UP_SBAR2:case UP_S3:case UP_SBAR3:case UP_CPT:case UP_CP:case UP_CPA:case UP_E:case UP_B1:case UP_DATA:
         v=shaped_next(s);
         /* Ri continues from the digital side while the analogue side
          * transmits CPt. End on a six-symbol frame boundary. */
+#ifndef GBA_DUPLEX
         if(s->stage==UP_CPT)v+=pcm_next(s)/2;
+#endif
         break;
     default: break;
     }
     if(v>127) v=127;
     if(v< -128) v= -128;
     return (int8_t)v;
+}
+
+int8_t tones_next(modem_tones_t *s) {
+    if(s->stage==DONE)return 0;
+    if(s->pos>=stage_samples[s->stage])
+        tones_enter(s,s->stage==CONNECTED||s->stage==BIS_END?DONE:s->stage+1);
+    return tones_render(s);
 }

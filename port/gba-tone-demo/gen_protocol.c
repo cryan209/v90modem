@@ -38,11 +38,11 @@ static uint64_t flags(unsigned *pos,int d) {
     }
     return w;
 }
-static void data_ref(v90_state_t *s,vpcm_cp_frame_t *cp) {
+static void data_ref(v90_state_t *s,vpcm_cp_frame_t *cp,unsigned frames) {
     assert(v90_configure_data_mapper(s,cp));
     for(int n=0;n<288;n++) cw(v90_data_mapper_ones_codeword(s));
     unsigned p=0;
-    for(int n=0;n<1334;n++) {
+    for(unsigned n=0;n<frames;n++) {
         assert(v90_data_mapper_fill_frame(s,flags(&p,42)));
         for(int j=0;j<6;j++) cw(s->data_mapper_frame[j]);
         s->data_mapper_frame_pos=6;
@@ -113,6 +113,7 @@ static void v8bis_ref(void) {
     v8bis_fsm_message(&r,&decoded);
     assert(i.state==V8BIS_S_MS_MODE && r.state==V8BIS_S_MS_MODE);
 }
+static int flag_bit(void *ptr){unsigned *p=ptr;return (0x7e>>((*p)++&7))&1;}
 int main(int argc,char **argv) {
     /* Same independent scripted events as the GBA, using actual
      * production bit encoders. No samples or codeword arrays are embedded. */
@@ -134,8 +135,9 @@ int main(int argc,char **argv) {
     else if(profile==1)assert(v90_dil_load_smartlink_adi(&dil));
     else if(profile==2)assert(v90_dil_load_cx93001(&dil));
     else if(profile==3)assert(v90_dil_preset_load(V90_DIL_PRESET_COURIER_STYLE,&dil));
+    else if(profile==4)assert(v90_dil_preset_load(V90_DIL_PRESET_MEASUREMENT,&dil));
     else return 2;
-    const char *names[]={"V90MODEM","SMARTLINK ADI","CONEXANT CX93001","COURIER STYLE"};
+    const char *names[]={"V90MODEM","SMARTLINK ADI","CONEXANT CX93001","COURIER STYLE","V90 FULL DUPLEX"};
     printf("#define DIL_NAME \"%s\"\n",names[profile]);
     emit_array("DIL_H",dil.h,8);emit_array("DIL_REF",dil.ref,8);
     emit_array("DIL_SP",dil.sp,dil.lsp);emit_array("DIL_TP",dil.tp,dil.ltp);
@@ -143,9 +145,12 @@ int main(int argc,char **argv) {
     const unsigned dil_cycle=(unsigned)v90_dil_cycle_len(&dil);
     /* Finish on full-cycle boundary; at least 750ms, real profiles may be longer. */
     const unsigned dil_len= ((6000+dil_cycle-1)/dil_cycle)*dil_cycle;
-    const unsigned trn1_len=profile==3?30000:8004;
+    const unsigned trn1_len=profile==3?30000:profile==4?20004:8004;
+    const unsigned ja_reps=profile==4?4:2,jd_reps=profile==4?8:32,
+        mp_reps=profile==4?64:32,trn2_len=profile==4?4002:8004,
+        frames=profile==4?2668:1334;
     /* Two complete Ja repetitions, not an arbitrary six repetitions. */
-    printf("#define DIL_SAMPLES %uu\n#define TRN1_SAMPLES %uu\n#define JA_REPS 2u\n",dil_len,trn1_len);
+    printf("#define DIL_SAMPLES %uu\n#define TRN1_SAMPLES %uu\n#define JA_REPS %uu\n#define JD_REPS %uu\n#define MP_REPS %uu\n#define TRN2_SAMPLES %uu\n#define DATA_SAMPLES %uu\n",dil_len,trn1_len,ja_reps,jd_reps,mp_reps,trn2_len,frames*6);
     assert(v90_build_dil_descriptor_bits(b,sizeof b,&n,&dil));
     /* Validate that re-encoding a captured descriptor preserves its
      * requested DIL codewords, even if framing is canonicalised. */
@@ -186,7 +191,7 @@ int main(int argc,char **argv) {
         float x,y;v90_analogue_tx_get_symbol(a,&x,&y);
     }
     assert(v90_analogue_tx_stage(a)==V90A_TX_S);
-    up(a,128+16+288+2048+2*v90_dil_descriptor_bit_len(&dil)/2);
+    up(a,128+16+288+2048+ja_reps*v90_dil_descriptor_bit_len(&dil)/2);
     assert(v90_analogue_tx_stage(a)==V90A_TX_JA);
     v90_analogue_tx_sd_bar_seen(a);v90_analogue_tx_jd_seen(a);
     up(a,128);v90_analogue_tx_jd_prime_seen(a);up(a,16);
@@ -205,7 +210,8 @@ int main(int argc,char **argv) {
     /* B1's V.34 shell/trellis mapper is not ported to GBA yet. B1 is a
      * finite all-ones training vector; export its actual normalized
      * CONSTELLATION POINTS, not audio, for the on-device RRC modulator. */
-    v34_state_t *v=v34_init(NULL,3200,31200,true,true,NULL,NULL,NULL,NULL);
+    unsigned flag_position=0;
+    v34_state_t *v=v34_init(NULL,3200,31200,true,true,flag_bit,&flag_position,NULL,NULL);
     assert(v && v34_v90_begin_tx_data(v,13,0,0,0,NULL)==0);
     int b1n=v->tx.parms.p*8;
     printf("#define UP_B1_N %d\nstatic const int16_t UP_B1_IQ[%d][2]={\n",b1n,b1n);
@@ -217,7 +223,24 @@ int main(int argc,char **argv) {
         up_crc=(up_crc^(uint16_t)(int16_t)re)*16777619u;
         up_crc=(up_crc^(uint16_t)(int16_t)im)*16777619u;up_count++;
     }
-    puts("};");v34_free(v);
+    puts("};");
+    if(profile==4){
+        /* Finite native V.34 mapping fixture, NOT a PCM waveform. ARM7
+         * generates the actual waveform from coordinates through its RRC. */
+        const int ns=6400;
+        printf("#define UP_DATA_N %d\nstatic const int16_t UP_DATA_IQ[%d][2] GBA_ROM_SYMBOLS={\n",ns,ns);
+        for(int i=0;i<ns;i++){
+            complexf_t z=v->tx.current_getbaud(v);
+            int re=(int)lrintf(z.re*16383/4.4843f),im=(int)lrintf(z.im*16383/4.4843f);
+            assert(re>=-32768&&re<=32767&&im>=-32768&&im<=32767);
+            printf("{%d,%d},\n",re,im);
+            up_crc=(up_crc^(uint16_t)(int16_t)re)*16777619u;
+            up_crc=(up_crc^(uint16_t)(int16_t)im)*16777619u;up_count++;
+        }
+        assert(flag_position>60000);
+        puts("};");
+    }
+    v34_free(v);
     printf("#define EXPECT_UP_COUNT %uu\n#define EXPECT_UP_CRC UINT32_C(0x%08x)\n",up_count,up_crc);
     puts("static const int16_t PP_IQ[48][2]={");
     for(int i=0;i<48;i++){float a,b;v90_analogue_tx_pp_symbol(i,&a,&b);printf("{%d,%d},\n",(int)lrintf(16383*a),(int)lrintf(16383*b));}
@@ -233,8 +256,8 @@ int main(int argc,char **argv) {
         int sign=v90_scramble_bit(&s->scrambler,1);s->diff_enc=sign;
         cw(v90_pcm_signed_codeword(s->law,80,sign));
     }
-    for(int i=0;i<32*72+12;i++){
-        unsigned input=i<32*72?jd[i%72]:0;
+    for(int i=0;i<(int)jd_reps*72+12;i++){
+        unsigned input=i<(int)jd_reps*72?jd[i%72]:0;
         s->diff_enc^=v90_scramble_bit(&s->scrambler,input);
         cw(v90_pcm_signed_codeword(s->law,80,s->diff_enc));
     }
@@ -251,16 +274,16 @@ int main(int argc,char **argv) {
     for(unsigned i=0;i<ri_total;i++) cw(v90_ri_codeword(s,i,false));
     for(int i=0;i<24;i++) cw(v90_ri_codeword(s,i,true));
     assert(v90_configure_phase4_mapper(s,&cpt));
-    for(int i=0;i<8004;i++)cw(v90_phase4_codeword(s,V90_PHASE4_INPUT_ONES));
+    for(unsigned i=0;i<trn2_len;i++)cw(v90_phase4_codeword(s,V90_PHASE4_INPUT_ONES));
     for(int ack=0;ack<2;ack++){
         assert(v90_build_mp_type0(s,ack));
-        for(int r=0;r<32;r++){
+        for(unsigned r=0;r<mp_reps;r++){
             s->mp_bit_pos=0;
             for(int i=0;i<s->mp_nbits/12*6;i++)cw(v90_phase4_codeword(s,V90_PHASE4_INPUT_MP));
         }
     }
     for(int i=0;i<12;i++)cw(v90_phase4_codeword(s,V90_PHASE4_INPUT_ZEROS));
-    data_ref(s,&cp);
+    data_ref(s,&cp,frames);
     printf("#define EXPECT_DS0_COUNT %uu\n#define EXPECT_DS0_CRC UINT32_C(0x%08x)\n",count,crc);
     v90_free(s);
     return 0;
