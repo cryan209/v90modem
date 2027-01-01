@@ -41,6 +41,8 @@ void v34_arm_link_init(v34_arm_link_t *r, uint32_t step, uint32_t first)
     r->wait = first;
     r->locked = r->have_prev = 0;
     r->phase = r->freq = r->hold = r->slips = 0;
+    r->carrier_phase = r->carrier_rate = 0;
+    r->corrected.re = r->corrected.im = 0;
     r->ref_power = 0;
     for (int i = 0; i < 3; ++i)
         r->corr_re[i] = r->corr_im[i] = r->power[i] = 0;
@@ -48,7 +50,7 @@ void v34_arm_link_init(v34_arm_link_t *r, uint32_t step, uint32_t first)
         r->taps[i].re = r->taps[i].im = 0;
         r->tap_re[i] = r->tap_im[i] = 0;
     }
-    /* Acquisition always fills the entire interpolation ring before use. */
+    /* Acquisition fills all 96 samples needed by the fit before use. */
 }
 
 /* Fractional division without a runtime divide helper. Denominators here
@@ -67,18 +69,130 @@ static int32_t fraction(int64_t n, int64_t d, unsigned bits)
     return neg ? -q : q;
 }
 
+/* Q32 turns corresponding to v34_carrier.h's 0.1 rad/symbol safety limit. */
+#define RATE_LIMIT 68356528
+
+/* Estimate the residual rotation between the two halves of the known
+ * prefix. Each correlation is reference * conj(received), so the phase
+ * advance is arg(first * conj(second)). The acquisition score gate limits
+ * the useful range; do not extrapolate across a quadrant ambiguity. */
+static void seed_carrier(v34_arm_link_t *r, int p, const v34_arm_symbol_t *ref)
+{
+    /* CORDIC vectoring angles: round(atan(2^-k) * 2^32 / (2*pi)). */
+    static const int32_t angle[] = {
+        536870912, 316933406, 167458907, 85004756, 42667331, 21354465,
+        10679838, 5340245, 2670163, 1335087, 667544, 333772, 166886,
+        83443, 41722, 20861, 10430, 5215, 2608, 1304
+    };
+    int64_t a = r->first_half[p].re, b = r->first_half[p].im;
+    int64_t c = r->corr_re[p]-a, d = r->corr_im[p]-b;
+    int64_t x = a*c+b*d, y = b*c-a*d;
+    if (x <= 0) return;
+    int32_t turn = 0;
+    for (unsigned k = 0; k < sizeof angle/sizeof angle[0]; ++k) {
+        int64_t old = x;
+        if (y > 0) {
+            x += y >> k;
+            y -= old >> k;
+            turn += angle[k];
+        } else {
+            x -= y >> k;
+            y += old >> k;
+            turn -= angle[k];
+        }
+    }
+    /* The centroids of unequal-energy QAM halves need not be 16T apart.
+     * Use Q16 symbol times, including the time from the overall centroid
+     * (where the fitted gain cancels phase) to the first payload symbol. */
+    int64_t energy[2] = {0, 0}, moment[2] = {0, 0};
+    for (int i = 0; i < V34_ARM_TRAIN; ++i) {
+        int w = ref[i].re*ref[i].re + ref[i].im*ref[i].im;
+        energy[i/16] += w;
+        moment[i/16] += i*w;
+    }
+    if (!energy[0] || !energy[1]) return;
+    int dt = fraction(moment[1], energy[1]*32, 21) - fraction(moment[0], energy[0]*32, 21);
+    int32_t rate = fraction(turn, (int64_t)dt*16384, 30);
+    if (rate < -RATE_LIMIT || rate > RATE_LIMIT) return;
+    int lead = (32<<16) - fraction(moment[0]+moment[1], r->ref_power*32, 21);
+    r->carrier_rate = rate;
+    r->carrier_phase = (uint32_t)(((int64_t)lead*rate) >> 16);
+}
+
+/* Accumulate reference * conj(sample) and power with Q8 samples. */
+static void correlate(v34_arm_link_t *r, int p, unsigned i, v34_arm_symbol_t symbol,
+                      v34_arm_iq_t z)
+{
+    int a = symbol.re, b = symbol.im;
+    int64_t u = z.re >> 4, v = z.im >> 4;
+    r->corr_re[p] += a*u + b*v;
+    r->corr_im[p] += b*u - a*v;
+    r->power[p] += u*u + v*v;
+    if (i == V34_ARM_TRAIN/2-1) {
+        r->first_half[p].re = (int32_t)r->corr_re[p];
+        r->first_half[p].im = (int32_t)r->corr_im[p];
+    }
+}
+
+static int fit_gain(v34_arm_link_t *r, int p, v34_arm_iq_t *gain)
+{
+    int64_t d = r->power[p];
+    /* 256 converts Q8 to unity; double the half-ratio after division. */
+    int64_t re = r->corr_re[p]*128, im = r->corr_im[p]*128;
+    if (re >= d || re <= -d || im >= d || im <= -d) return 0;
+    gain->re = fraction(re, d, 30)*2;
+    gain->im = fraction(im, d, 30)*2;
+    return 1;
+}
+
+/* A delayed symbol biases the two half-prefix phases differently. Fit a
+ * one-symbol cancellation tap on the known sequence, then remeasure the
+ * carrier on the cleaned prefix. History is local; never replay bearer I/O. */
+static v34_arm_iq_t fit_lag(v34_arm_link_t *r, int p, const v34_arm_symbol_t *ref,
+                            v34_arm_iq_t gain)
+{
+    unsigned start = r->pos - (3*V34_ARM_TRAIN-1) + p;
+    int64_t re = 0, im = 0, power = 0;
+    v34_arm_iq_t prev = {0, 0};
+    for (unsigned i = 0; i < V34_ARM_TRAIN; ++i) {
+        uint32_t phase = r->carrier_phase + (i-V34_ARM_TRAIN)*(uint32_t)r->carrier_rate;
+        v34_arm_iq_t want = {ref[i].re*4096, ref[i].im*4096};
+        want = v34_fx_mix(want, v34_fx_sin_q30(&v34_arm_wave, phase+0x40000000u),
+                          v34_fx_sin_q30(&v34_arm_wave, phase));
+        v34_arm_iq_t z = v34_fx_mix(r->ring[(start+3*i)&127], gain.re, gain.im);
+        int64_t a = want.re-z.re, b = want.im-z.im;
+        re += a*prev.re + b*prev.im;
+        im += b*prev.re - a*prev.im;
+        power += (int64_t)prev.re*prev.re + (int64_t)prev.im*prev.im;
+        prev = z;
+    }
+    v34_arm_iq_t lag = {0, 0};
+    if (!power || re*2 > power || re*2 < -power || im*2 > power || im*2 < -power)
+        return lag;
+    lag.re = fraction(re, power, 30);
+    lag.im = fraction(im, power, 30);
+    prev.re = prev.im = 0;
+    r->corr_re[p] = r->corr_im[p] = r->power[p] = 0;
+    for (unsigned i = 0; i < V34_ARM_TRAIN; ++i) {
+        v34_arm_iq_t z = r->ring[(start+3*i)&127];
+        v34_arm_iq_t add = v34_fx_mix(prev, lag.re, lag.im);
+        v34_arm_iq_t cleaned = {z.re+add.re, z.im+add.im};
+        correlate(r, p, i, ref[i], cleaned);
+        prev = z;
+    }
+    seed_carrier(r, p, ref);
+    return lag;
+}
+
 /* Three matched-filter phases. Fit a single complex gain by least squares;
  * reject silence or a weak normalized correlation rather than slicing noise.
  * Q8 received components, integer reference coordinates bounded by 127. */
-static int acquire(v34_arm_link_t *r, v34_arm_iq_t x, const v34_arm_symbol_t *ref)
+static int acquire(v34_arm_link_t *r, v34_arm_iq_t x, const v34_arm_symbol_t *ref, int track)
 {
     unsigned i = r->training / 3, p = r->training - 3*i;
     int a = ref[i].re, b = ref[i].im;
     if (a < -127 || a > 127 || b < -127 || b > 127) return -1;
-    int64_t u = x.re >> 4, v = x.im >> 4;
-    r->corr_re[p] += a*u + b*v;
-    r->corr_im[p] += b*u - a*v;
-    r->power[p] += u*u + v*v;
+    correlate(r, p, i, ref[i], x);
     if (!p) r->ref_power += a*a + b*b;
     if (++r->training < 3*V34_ARM_TRAIN) return 0;
     int best = -1, score = 0;
@@ -89,15 +203,18 @@ static int acquire(v34_arm_link_t *r, v34_arm_iq_t x, const v34_arm_symbol_t *re
         if (q > score) { best = j; score = q; }
     }
     if (score < 3*16384) return -1;
-    int64_t d = r->power[best];
-    int64_t re = r->corr_re[best]*128, im = r->corr_im[best]*128;
-    if (re >= d || re <= -d || im >= d || im <= -d) return -1;
-    /* 256 converts Q8 to unity; double the half-ratio after division. */
     int k = V34_ARM_EQ/2;
-    r->taps[k].re = fraction(re, d, 30)*2;
-    r->taps[k].im = fraction(im, d, 30)*2;
-    r->tap_re[k] = (int64_t)r->taps[k].re*65536;
-    r->tap_im[k] = (int64_t)r->taps[k].im*65536;
+    if (!fit_gain(r, best, &r->taps[k])) return -1;
+    if (track) {
+        seed_carrier(r, best, ref);
+        v34_arm_iq_t lag = fit_lag(r, best, ref, r->taps[k]);
+        if (!fit_gain(r, best, &r->taps[k])) return -1;
+        r->taps[k+3] = v34_fx_mix(lag, r->taps[k].re, r->taps[k].im);
+    }
+    for (int j = 0; j < V34_ARM_EQ; ++j) {
+        r->tap_re[j] = (int64_t)r->taps[j].re*65536;
+        r->tap_im[j] = (int64_t)r->taps[j].im*65536;
+    }
     r->wait = 12 + best;
     return 1;
 }
@@ -114,7 +231,7 @@ static v34_arm_iq_t equalize(v34_arm_link_t *r, int32_t phase, v34_arm_iq_t *x)
     unsigned start = r->pos - 2 + (phase >> 28);
     int32_t f = (phase >> 12) & 65535;
     for (int i = 0; i < V34_ARM_EQ; ++i) {
-        v34_arm_iq_t a = r->ring[(start-i)&31], b = r->ring[(start-i+1)&31];
+        v34_arm_iq_t a = r->ring[(start-i)&127], b = r->ring[(start-i+1)&127];
         x[i].re = a.re + (int32_t)(((int64_t)(b.re-a.re)*f) >> 16);
         x[i].im = a.im + (int32_t)(((int64_t)(b.im-a.im)*f) >> 16);
     }
@@ -175,14 +292,14 @@ int v34_arm_receive(v34_arm_link_t *r, v34_arm_iq_t sample,
     v34_arm_iq_t mixed, x[V34_ARM_EQ], y;
     if (r->locked < 0) return -1;
     v34_arm_push(&r->front, sample, &mixed, &y);
-    r->pos = (r->pos+1)&31;
+    r->pos = (r->pos+1)&127;
     /* Bound every ring component to 256 lattice units for wide products. */
     y.re = limit(y.re, 1<<20);
     y.im = limit(y.im, 1<<20);
     r->ring[r->pos] = y;
     if (r->wait) { --r->wait; return 0; }
     if (!r->locked) {
-        r->locked = acquire(r, y, training);
+        r->locked = acquire(r, y, training, track);
         return r->locked < 0 ? -1 : 0;
     }
     r->wait = 2;
@@ -193,10 +310,30 @@ int v34_arm_receive(v34_arm_link_t *r, v34_arm_iq_t sample,
     } else y = equalize(r, r->phase, x);
     r->prev = y;
     r->have_prev = 1;
+    /* V.90 §§8.5.2, 9.4.2.5: equalization precedes derotation. Leave
+     * Gardner in the input frame, then slice in the recovered frame. */
+    int32_t c = v34_fx_sin_q30(&v34_arm_wave, r->carrier_phase + 0x40000000u);
+    int32_t s = v34_fx_sin_q30(&v34_arm_wave, r->carrier_phase);
+    r->corrected = y = v34_fx_mix(y, c, -s);
     decision->re = limit((y.re >> 13)*2 + 1, 127);
     decision->im = limit((y.im >> 13)*2 + 1, 127);
     int a = decision->re*4096-y.re, b = decision->im*4096-y.im;
-    if (track && (int64_t)a*a + (int64_t)b*b < 3355443) /* 0.20 in Q24 */
-        adapt(r, x, a, b);
+    if (track) {
+        /* Normalized DD detector and PI gains from v34_carrier.h. Keep
+         * error in Q20, phase in turns and wrap by unsigned addition. */
+        int u = decision->re, v = decision->im;
+        int32_t err = fraction((int64_t)y.im*u - (int64_t)y.re*v,
+                               (int64_t)(u*u + v*v)*4096, 20);
+        err = limit(err, 1<<19);
+        r->carrier_rate = limit(r->carrier_rate + (int32_t)(((int64_t)err*13671 + 524288) >> 20), RATE_LIMIT);
+        r->carrier_phase += (uint32_t)(((int64_t)err*6835653) >> 20);
+        if ((int64_t)a*a + (int64_t)b*b < 3355443) { /* 0.20 in Q24 */
+            /* Return the gradient to the FSE frame using THIS symbol's phase. */
+            v34_arm_iq_t error = {a, b};
+            error = v34_fx_mix(error, c, s);
+            adapt(r, x, error.re, error.im);
+        }
+    }
+    r->carrier_phase += (uint32_t)r->carrier_rate;
     return 1;
 }

@@ -259,9 +259,9 @@ It does not switch the desktop build mode. The host compiler generates the
 quarter-wave and 97-tap V.34 §9 RRC tables from the same functions as the
 receiver. The ARM objects have no undefined symbols, including no soft-float,
 libm or libc calls. The front-end-only object takes 5,048 and 5,044 bytes
-respectively; adding the symbol path brings code plus ROM tables to 9,232 and
-9,204 bytes. The ARM EABI state sizes are 144 bytes for `v34_arm_tx_t` and
-1,680 bytes for `v34_arm_link_t` (includes the 788-byte front end). Allow
+respectively; adding the symbol path brings code plus ROM tables to 13,480 and
+13,436 bytes. The ARM EABI state sizes are 144 bytes for `v34_arm_tx_t` and
+2,488 bytes for `v34_arm_link_t` (includes the 788-byte front end). Allow
 additional space for stack, training reference and board I/O buffers.
 
 Include `port/arm/v34_arm.h`. At acquisition call `v34_arm_init(&rx, step)`
@@ -286,17 +286,27 @@ For **symbol I/O**, use the following instead of calling the front end directly:
   Normalize the input gain before this stage. After lock it returns hard
   coordinates from the first post-prefix symbol onwards with 12 samples of
   additional lookahead. See `port/arm/test_symbols.c` for the calling loop.
-* Unlike the hosted B1 solver, this short-prefix path fits one complex gain
-  on the matched stream and refines a 21-tap FSE by decision-directed NLMS.
+* Unlike the hosted B1 solver, this short-prefix path fits a complex gain
+  and a one-symbol lag tap, then refines a 21-tap FSE by decision-directed NLMS.
   It rounds the energy up to a power of two and keeps Q46 corrections. The
   Q28 Gardner loop measures the midpoint **through the same equalizer**;
   whole-sample adjustments move the interpolation window, never the input.
-  Set `track=0` to freeze both loops when frame sync is suspect.
+* During acquisition the residual carrier estimate comes from the angle
+  between two half-prefix correlations, divided by the separation of their
+  energy-weighted symbol times. A one-symbol echo biases the two angles
+  differently. Keep the matched prefix in the 128-entry ring and repeat
+  the estimate after fitting the lag tap. This runs once at the end of the
+  prefix and consumes no extra input. In data mode, derotate before slicing
+  and rotate the LMS error back with the same phase (V.90 §§8.5.2, 9.4.2.5).
+  The PI gains and frequency limit match `v34_carrier.h`. `carrier_rate`
+  is signed turns/symbol scaled by 2^32, not the per-sample NCO increment.
+  Set `track=0` to freeze timing and adaptation and coast at the last rate;
+  if disabled at acquisition only the nominal carrier and gain fit are used.
 
 This is not V.34 call negotiation or bit decoding. The caller supplies the
-coarse frame position, carrier rate, training sequence and analytic stream.
-There is no carrier-frequency tracking, trellis/4D mapper, DS0 adapter or
-board driver in these archives. The synthetic prefix is not a B1 decoder.
+coarse frame position, nominal carrier rate, training sequence and analytic
+stream. There is no blind carrier reacquisition, trellis/4D mapper, DS0 adapter
+or board driver in these archives. The synthetic prefix is not a B1 decoder.
 
 `make arm-fixed-test PYTHON="$PWD/.venv/bin/python"` needs Unicorn 2. Both
 binaries matched an independent integer reference on 2,048 mixed and matched
@@ -306,12 +316,22 @@ checks the compiled arithmetic, not board timing or end-to-end interoperability.
 
 The symbol tests use a 16-point lattice subset. All three integer delays with
 3/4 gain and a quarter-turn recovered 956/956 decisions each. With a one-symbol
-echo of 1/6 amplitude the equalized squared error fell 60% between the first
-and last 128 decisions (Q24 sums 680,932,494 to 272,821,476). Separate
-baseband tests at ±61 ppm recovered 4,932/4,932 decisions in each direction
-and made one timing step of the expected sign. Across 64 steady-state symbols,
-Unicorn counted 9,518 and 9,517 ARM instruction slots per TX+RX pair, or
-about 30.5 million slots/s at 3,200 baud, before any framing or board I/O.
+echo of 1/6 amplitude the equalized squared error fell 91% between the first
+and last 128 decisions (Q24 sums 28,527,795 to 2,658,560). At ±61 ppm and
+±1 Hz residual the receiver recovered 4,932/4,932 decisions in each direction
+and made one timing step of the expected sign.
+
+At 3,200 baud with the same echo, start at ±8 Hz, step to ±8.4 Hz after
+512 TX symbols and disable feedback for 32 symbols at TX symbol 2,048.
+On the native 64-seed sweep, a single gain plus carrier loop passed only
+18/64 cases; refitting after lag cancellation passed 64/64 (3,004 correct
+decisions each, final frequency error <0.1 Hz). Seed 57 went from 2,630
+wrong decisions to zero. The ARM tests include this case and both signs
+for seed 1. This is a synthetic channel result, not a capture-range guarantee.
+
+Across 64 steady-state symbols, Unicorn counted 10,443 and 10,444 ARM
+instruction slots per TX+RX pair, or about 33.4 million slots/s at 3,200 baud,
+before any framing or board I/O.
 These are not cycles: in particular a 16.78 MHz ARM7 cannot run this duplex
 path at that rate even at an optimistic one instruction per cycle.
 

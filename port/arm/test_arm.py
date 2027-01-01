@@ -78,14 +78,14 @@ def run(cpu):
             actual = struct.unpack('<4i', emu.mem_read(OUT, 16))
             assert actual == expected, (cpu, step, k, actual, expected)
     print(cpu, '2048 mixed and matched pairs bit-exact')
-    call('v34_arm_selftest', budget=200000000)
+    call('v34_arm_selftest', budget=350000000)
     status = emu.reg_read(UC_ARM_REG_R0)
     assert status == 0, (cpu, 'symbol loopback', status)
-    print(cpu, 'symbol loopback and ±61 ppm tracking passed')
+    print(cpu, 'symbol loopback, ±8 Hz carrier and ±61 ppm tracking passed')
 
     # Count ARM instruction slots, not CPU cycles. Keep the host-side channel
     # and AAPCS argument setup outside the measured TX and RX routines.
-    tx, ref, decision = STATE + 2048, STATE + 3072, OUT + 32
+    tx, ref, decision = STATE + 3072, STATE + 3584, OUT + 32
     symbols_iq = [struct.pack('<hh', rng.choice((-3, -1, 1, 3)), rng.choice((-3, -1, 1, 3)))
                   for _ in range(192)]
     emu.mem_write(ref, b''.join(symbols_iq[:32]))
@@ -105,7 +105,8 @@ def run(cpu):
         call('v34_arm_send', tx, int.from_bytes(packed, 'little'), OUT)
         for j in range(3):
             x, y = struct.unpack('<ii', emu.mem_read(OUT + j*8, 8))
-            call('v34_arm_receive', STATE, x, y, ref)
+            # Final prefix sample also performs the one-off two-tap fit.
+            call('v34_arm_receive', STATE, x, y, ref, budget=50000)
             status = emu.reg_read(UC_ARM_REG_R0)
             assert status == int(i >= 68 and j == 0), (cpu, i, j, status)
             if status:

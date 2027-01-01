@@ -36,11 +36,15 @@ void v34_arm_send(v34_arm_tx_t *tx, v34_arm_symbol_t symbol, v34_arm_iq_t out[3]
 
 typedef struct {
     v34_arm_rx_t front;
-    v34_arm_iq_t ring[32], taps[V34_ARM_EQ], prev;
+    v34_arm_iq_t ring[128], taps[V34_ARM_EQ], prev;
     int64_t tap_re[V34_ARM_EQ], tap_im[V34_ARM_EQ];
     int64_t corr_re[3], corr_im[3], power[3], ref_power;
     uint32_t pos, wait, training;
     int32_t phase, freq, hold, slips;
+    v34_arm_iq_t first_half[3]; /* prefix correlations, Q8 */
+    uint32_t carrier_phase;     /* one turn = 2^32 */
+    int32_t carrier_rate;       /* residual turns/symbol in the same units */
+    v34_arm_iq_t corrected;     /* current derotated symbol, Q12 */
     int locked, have_prev;
 } v34_arm_link_t;
 
@@ -50,7 +54,8 @@ void v34_arm_link_init(v34_arm_link_t *rx, uint32_t step, uint32_t first);
 /* Pass one gain-normalized analytic Q12 sample; training must remain valid
  * through acquisition. Returns -1 on failed acquisition (restart required),
  * 0 for no decision, 1 for a new symbol starting after the known prefix.
- * Clear track to freeze both adaptation and timing on loss of frame sync. */
+ * Clear track to freeze adaptation and timing and coast at the last carrier
+ * rate. If clear at acquisition, the nominal carrier is assumed exact. */
 int v34_arm_receive(v34_arm_link_t *rx, v34_arm_iq_t sample,
                     const v34_arm_symbol_t training[V34_ARM_TRAIN],
                     int track, v34_arm_symbol_t *decision);
