@@ -463,7 +463,8 @@ static __inline__ void v34_fx_nco_step(v34_fx_nco_t *n, int32_t *cos_q30, int32_
 }
 
 /* Complex FIR with real coefficients -- the receive RRC.  coeff is Q1.30,
- * samples and result are Q17.14, accumulation in int64. */
+ * samples and result are Q17.14, accumulation in int64.
+ * pos is the next write position (0 <= pos < n). */
 static __inline__ v34_fx_complex_t v34_fx_fir(const int32_t *coeff,
                                               const v34_fx_complex_t *hist,
                                               int pos, int n)
@@ -471,19 +472,30 @@ static __inline__ v34_fx_complex_t v34_fx_fir(const int32_t *coeff,
     int64_t ar = 0;
     int64_t ai = 0;
     v34_fx_complex_t out;
-    int k;
+    const v34_fx_complex_t *p = hist + pos;
+    int left = pos;
 
-    for (k = 0;  k < n;  k++)
+    /* Split at the ring wrap.  Both runs are contiguous in reverse order,
+       so the inner loop needs no wrap test or scaled circular index.  The
+       accumulation order and full Q30 x Q(rshift) precision are unchanged. */
+    while (left--)
     {
-        int p = pos - 1 - k;
-
-        if (p < 0)
-            p += n;
-        /*endif*/
-        ar += (int64_t) coeff[k]*hist[p].re;
-        ai += (int64_t) coeff[k]*hist[p].im;
+        int32_t c = *coeff++;
+        --p;
+        ar += (int64_t) c*p->re;
+        ai += (int64_t) c*p->im;
     }
-    /*endfor*/
+    /*endwhile*/
+    p = hist + n;
+    left = n - pos;
+    while (left--)
+    {
+        int32_t c = *coeff++;
+        --p;
+        ar += (int64_t) c*p->re;
+        ai += (int64_t) c*p->im;
+    }
+    /*endwhile*/
     out.re = (int32_t) (ar >> V34_FX_TAP_SHIFT);
     out.im = (int32_t) (ai >> V34_FX_TAP_SHIFT);
     return out;

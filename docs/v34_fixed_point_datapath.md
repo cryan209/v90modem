@@ -250,3 +250,41 @@ tools/soak/v90_datapath_ab.sh artifacts/datapath-ab-$(date -u +%H%M%SZ) /tmp/v90
 Arms alternate rather than run in blocks, so a drifting rig cannot masquerade
 as an effect, and each call asserts from the server log that the arm which ran
 is the arm that was asked for.
+
+## ARM926EJ-S: circular RRC instruction-count benchmark (2027-01-01)
+
+For the DVF9918-based HT802, the first optimization is the complex 97-tap
+receive RRC. The ARM926 has no hardware floating-point unit. Keep the full
+64-bit integer MAC and the existing Q formats: lowering their precision would
+risk the acquisition and adaptation behaviour described above. Split the ring
+at its wrap instead, preserving the original coefficient/sample order and
+removing the circular index and conditional wrap from each tap.
+
+`python3 port/arm926_fir_bench.py` compiles the original and current kernels
+for `arm-none-eabi`, `-mcpu=arm926ej-s -marm -O3`, then executes both on
+Unicorn's ARM926 CPU model. It checks each result independently against a
+Python integer dot product, at every circular position at 1, 21, 97 and 128
+taps (eight seeded input sets: 1,976 pairs). Requires Clang, bare-metal ARM
+binutils and Unicorn 2. `CLANG` can select a different compiler.
+
+| Compiler | 97-tap old mean | New mean | Reduction | Old/new maximum |
+|---|---:|---:|---:|---:|
+| Clang 23.1.7 | 1180.0 | 699.9 | 40.7% | 1180 / 796 |
+| Apple Clang 17 | 1182.0 | 749.9 | 36.6% | 1182 / 798 |
+
+All results were bit-exact. The native 20,000-sample fixed RRC vs float test
+still reports 128.3 dB SNR, and the 5.8-million-sample NCO check retains its
+previous phase error. The NLMS test still converges at 114 dB tap-vector
+agreement (200,000 symbols). These are ARM **instruction-slot counts**, not
+cycle counts or measured on-device runtime; the PHY still has other hot
+paths, and its least-squares acquisition remains in double. This does not
+qualify the full modem for the ATA's 10 ms deadlines. Next: build a headless
+ARM Linux replay with the complete modem, then measure on the actual CPU
+without flashing or changing line settings.
+
+Native fixed-versus-fixed receiver replay of the recorded `rate19200-r2`
+call pinned at 349.5 seconds (3200 baud, 19200 bit/s, `ME_V90_DATA_LEAN=1`)
+produced 2,206,992 identical published bits (the ASCII bit dump SHA-256
+`34fa0b2f874de04f0d81068aaf0b5c79f594041dd6b7856f4b18d5cdc540b0bf` in both
+builds). Diagnostic logs match after normalizing process addresses. This
+is a regression comparison, not a claim that all decoded payload is correct.
