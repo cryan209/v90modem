@@ -9,6 +9,7 @@
  * Data:    Modulus encoder → PCM codewords at 8 kHz.
  */
 
+#include "port/v90_wide.h"
 #include "v90.h"
 #include "vpcm_cp.h"
 #include "v92_phase4_decode.h"
@@ -1475,14 +1476,14 @@ static int v92_cpd_points(const v90_state_t *s, double scale,
  * 0 if none. */
 static int v92_cpd_max_drn(int points)
 {
-    __uint128_t product = 1;
+    v90_wide_t product = wide_u32(1);
     int drn = 19;
 
     if (points < 2)
         return 0;
     for (int i = 0; i < 12; i++)
-        product *= (unsigned)((i%4 == 3) ? points/2 : points);
-    while (drn > 0 && product < ((__uint128_t)1 << (2*(drn + 17))))
+        product = wide_mul(product, (unsigned)((i%4 == 3) ? points/2 : points));
+    while (drn > 0 && wide_lt(product, wide_pow2(2*(drn + 17))))
         drn--;
     return drn;
 }
@@ -1787,16 +1788,16 @@ bool v90_build_v92_cpd_frame(const v90_state_t *s, v92_cpd_frame_t *out)
         out->lp2 = 0;
     }
     if (points > 0) {
-        __uint128_t product = 1;
+        v90_wide_t product = wide_u32(1);
         int drn = out->selected_upstream_drn;
 
         for (int i = 0; i < 12; i++)
-            product *= (unsigned)out->moduli[i];
+            product = wide_mul(product, out->moduli[i]);
         /* §6.4.1 requires product(Mi) >= 2^K, with Table 30/§6.1 giving
          * K=2*(drn+17).  Back off the offer rather than emitting a CPd whose
          * modulus alphabet cannot carry its selected rate. */
         while (drn > 0
-               && product < ((__uint128_t)1 << (2*(drn + 17))))
+               && wide_lt(product, wide_pow2(2*(drn + 17))))
             drn--;
         if (drn < 1)
             return false;

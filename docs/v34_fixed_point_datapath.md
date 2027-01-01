@@ -456,3 +456,126 @@ calls; exact replay agreement is not a claim of error-free live data.
 
 Rebuilt default (flag omitted) receiver also reproduced the Apple and Eicon
 bit streams exactly; the experiment does not change their default decoding.
+
+## Full engine on 32-bit ARM9 Linux (2027-01-01)
+
+The raw `v90_engine_peer`, `audio_sock_modem`, and `half_v90modem`
+front ends now exclude the unused SIP and desktop DSVD sound-device objects.
+They still use the same complete engine, LAPM, data compression and DSVD
+codec/data path. The headless link no longer needs PJSIP. Optional DSVD
+codec libraries remain included if enabled. ARM Linux also needs libatomic
+for the 64-bit diagnostic/async-capture counters.
+
+The 32-bit ARM compiler exposed a separate functional build blocker: V.92
+§6.4.1's 36–72 bit source words and product of twelve uint8_t moduli used
+`__uint128_t` unconditionally in the CPd builder and upstream data mapper.
+`port/v90_wide.h` preserves native uint128 where supported, and uses four
+32-bit limbs otherwise. Division by a modem modulus works in 16-bit digits
+(24-bit numerator), without 64-bit software division. Arithmetic is exact,
+including the wrapped invalid-word recovery path. The product is bounded by
+255^12 < 2^96, so no 128-bit overflow is possible for valid profiles.
+
+`make port_v92_wide_test && ./port_v92_wide_test` forces the portable path.
+Ten thousand deterministic full-width arithmetic cases, 29,184 production
+encode/decode frames across all 19 DRNs (1,575,936 bits), exact-power-of-two
+capacity boundaries, 255-valued mixed radix, and transactional malformed
+digit rejection passed. Native original source, rewritten native arithmetic,
+forced portable x86-64, and ARM926 QEMU all produced checksum **1cb68ded**.
+The native test also compares wide arithmetic independently to uint128.
+
+### Repeatable cross build
+
+Tested with Debian GCC 12.2 arm-linux-gnueabi (ARM926EJ-S, ARM mode, software
+float, static glibc), QEMU 7.2 `-cpu arm926`, libtiff 4.7.0 and IJG JPEG 9f
+static. This is not the v90d Bootlin/uClibc firmware toolchain; that still
+needs separate whole-engine testing. Use a dedicated fresh checkout, not
+mixed native/ARM objects. The earlier SpanDSP cross-build instructions still
+apply: disable legacy SPANDSP_USE_FIXED_POINT via the configure cache
+`ac_cv_fixed_point_machine_arm_unknown_linux_gnueabi=no` (use the actual
+canonical host name); enable `V34_FIXED_POINT` in receiver and application.
+Build the SpanDSP archive separately, with the receiver at -O2 and the
+existing -ffp-contract=off. The top-level normal SpanDSP rule must not
+rebuild/overwrite the archive in another arithmetic mode. With the archive
+already cross-built, and DEPS pointing to the cross libtiff/jpeg installation:
+
+```sh
+make -j4 -o spandsp -o spandsp-master/src/.libs/libspandsp.a \
+  v90_engine_peer audio_sock_modem half_v90modem \
+  CC=arm-linux-gnueabi-gcc USE_LOCAL_PJPROJECT=0 \
+  PJ_CFLAGS= PJ_LIBS= DSVD_CFLAGS= DSVD_LIBS= \
+  CFLAGS="-O2 -mcpu=arm926ej-s -marm -mfloat-abi=soft -ffp-contract=off -DV34_FIXED_POINT -I. -Ispandsp-master/src -Ispandsp-master -Iport -I$DEPS/include" \
+  HEADLESS_LDFLAGS="spandsp-master/src/.libs/libspandsp.a -static -L$DEPS/lib -ltiff -ljpeg -lm -lpthread -lutil -latomic"
+```
+
+This build disables the optional host DSVD codecs only. All three targets
+linked as static ARM EABI executables. The peer logged **fixed point** from
+the linked library in both processes. A mixed-layout stale-library build
+logged floating point and failed training, so checking this is mandatory.
+
+Build `engine_pair_test.c fdm_bank.c` on the native host with the SpanDSP
+headers and `-lm`. In a scratch test directory put the native driver and a
+wrapper named `v90_engine_peer` which execs
+`qemu-arm-static -cpu arm926 /absolute/path/to/arm/v90_engine_peer "$@"`.
+The driver uses the unchanged frame pipe and PTYs, not injected/replayed
+payload. With `ENGINE_PAIR_KEEP_LOGS=1`:
+
+```sh
+./engine_pair_test --both-env ME_MODE=v90 \
+  --both-env ME_V90_UPSTREAM_3429=0 --call-env ME_V90_ROLE=analogue \
+  --both-at ATS2=255 --expect V90 --payload-random-bytes 2048 \
+  --payload-exact --seconds 50
+
+./engine_pair_test --both-env ME_MODE=v92 --call-env ME_V90_ROLE=analogue \
+  --both-at AT+PIG=0 --both-at ATS2=255 --expect V90 \
+  --call-log 'V.92 analogue B1u/B1d complete: upstream=48000 downstream=56000' \
+  --answer-log 'V.92 startup complete (upstream PCM 48000 bps, downstream PCM 56000 bps)' \
+  --both-log 'V.42 LAPM connected' --payload-random-bytes 8192 \
+  --payload-exact --seconds 60
+```
+
+The diagnostic modulation enum reports V90 for V.92 too; the explicit
+B1u and PCM upstream logs, rate, LAPM and exact payload assertions qualify
+the V.92 call (not the enum alone). Both peer processes were emulated.
+
+| Mode | Up/down negotiated | Exact bytes each way | Up/down payload goodput | Simulated call duration |
+|---|---:|---:|---:|---:|
+| V.90 | 31,200 / 56,000 | 2,048 | 25,600 / 45,511 bit/s | 14.50 s |
+| V.92 | 48,000 / 56,000 | 8,192 | 43,116 / 50,412 bit/s | 13.88 s |
+
+For these initial runs, answer-side RX data callbacks consumed 49.76 ms
+(V.90) and 49.61 ms (V.92) mean wall time per 20 ms media frame under QEMU,
+versus 0.41 and 0.39 ms TX; caller RX consumed 2.57 and 11.07 ms. These
+are host emulation wall times including scheduling/logging, **not** target
+cycles or physical ATA timing. The answer RX path is the next profiling
+target. The native log format reports phase-separated callback statistics.
+
+### GBA feasibility
+
+The Nintendo AGB programming manual specifies an ARM7TDMI at 16.78 MHz
+with 32 KiB internal and 256 KiB external work RAM
+(https://www.manualslib.com/manual/3342081/Nintendo-Game-Boy-Advance.html?page=23).
+The linked ARM Linux peer has 4,915,404 text/rodata bytes, 46,400 initialized
+data bytes and 4,683,360 BSS bytes, before heap, stack or thread resources.
+The writable static state alone exceeds GBA work RAM by about 16 times.
+`g_v90_cp_live_samples` and `g_v92_b1u_capture` account for 640,000 and
+716,800 bytes respectively; the two line echo states total 574,384 bytes.
+Some buffers are mode-specific and could be overlaid or reduced in a tailored
+single-protocol engine, but this is not an unchanged cartridge port.
+The earlier 97-tap complex RRC alone needs ~700 ARM9 instructions per
+9,600 Hz output (~6.7 million instructions/s), not counting ARM7's multi-cycle
+multiply/loads or the rest of the receiver. No real-time GBA claim follows.
+A small selected modem (e.g. V.22bis) with DMA audio/output and an external
+codec/line interface is a much more realistic starting experiment.
+
+A second V.90 pair enabled `ENGINE_PEER_QUIET=1` in both guests, increased
+the exact binary transfer to 8,192 bytes each way and held DATA 3 seconds
+after transfer. It stayed connected for 19.18 simulated seconds at
+31,200/56,000, delivered 28,248/50,412 bit/s payload, and passed.
+Digital-answer RX still averaged 47.28 ms per 20 ms data callback (318
+callbacks, every one over the host-emulated deadline); TX averaged 0.41 ms.
+This confirms verbose formatting alone is not the bottleneck. Do not
+translate these timings into a physical ARM926 CPU utilization figure.
+
+Native arm64 macOS also built all three headless targets; the portable
+modulus regression checksum matched, and a 2,048-byte-each-way V.92
+closed loop passed at 48,000/56,000 with LAPM.

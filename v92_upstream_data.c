@@ -68,18 +68,13 @@ static inline uint8_t conv_next(unsigned select, unsigned t, unsigned y)
                      | (t1 << 1) | (t2 ^ t4 ^ y2));
 }
 
-#if !defined(__SIZEOF_INT128__)
-#error "V.92 upstream modulus coding requires an unsigned integer wider than 72 bits"
-#endif
-
-typedef __uint128_t v92_uint128_t;
+#include "port/v90_wide.h"
 
 static bool profile_product(const v92_upstream_profile_t *profile,
-                            v92_uint128_t *product_out,
+                            v90_wide_t *product_out,
                             int *k_out)
 {
-    v92_uint128_t product = 1;
-    const v92_uint128_t maximum = ~(v92_uint128_t)0;
+    v90_wide_t product = wide_u32(1);
     int k;
 
     if (!profile || !product_out)
@@ -87,14 +82,15 @@ static bool profile_product(const v92_upstream_profile_t *profile,
     k = v92_upstream_bits_per_frame(profile->drn);
     if (k <= 0)
         return false;
+    /* Twelve uint8_t factors are bounded by 255^12 < 2^96. */
     for (int i = 0; i < V92_UPSTREAM_INTERVALS; i++) {
         unsigned int modulus = profile->moduli[i];
 
-        if (modulus < 2 || product > maximum/modulus)
+        if (modulus < 2)
             return false;
-        product *= modulus;
+        product = wide_mul(product,modulus);
     }
-    if (product < ((v92_uint128_t)1 << k))
+    if (wide_lt(product,wide_pow2(k)))
         return false;
     *product_out = product;
     if (k_out)
@@ -130,7 +126,7 @@ int v92_upstream_bits_per_frame(uint8_t drn)
 
 bool v92_upstream_profile_validate(const v92_upstream_profile_t *profile)
 {
-    v92_uint128_t product;
+    v90_wide_t product;
 
     return profile_product(profile, &product, NULL);
 }
@@ -153,9 +149,9 @@ bool v92_upstream_encode_frame(v92_upstream_tx_state_t *state,
                                int bit_count,
                                uint8_t ki_out[V92_UPSTREAM_INTERVALS])
 {
-    v92_uint128_t product;
-    v92_uint128_t r = 0;
-    v92_uint128_t r0;
+    v90_wide_t product;
+    v90_wide_t r = wide_u32(0);
+    v90_wide_t r0;
     uint32_t scramble_reg;
     int previous_sign;
     int sign;
@@ -174,23 +170,22 @@ bool v92_upstream_encode_frame(v92_upstream_tx_state_t *state,
         if (bits[i] > 1)
             return false;
         if (gpa_scramble_bit(&scramble_reg, bits[i]))
-            r |= (v92_uint128_t)1 << i;
+            r = wide_add(r,wide_pow2(i));
     }
 
     /* §6.4.1 steps 2-4.  R0 uses d(f-1), before the state update. */
     previous_sign = state->previous_differential_sign & 1;
-    sign = r > (product - 1)/2;
+    sign = wide_sign(product,r);
     differential_sign = sign ^ previous_sign;
-    r0 = previous_sign ? product - 1 - r : r;
+    r0 = previous_sign ? wide_complement(product,r) : r;
 
     /* §6.4.1 step 5: mixed-radix expansion, K0 first. */
     for (int i = 0; i < V92_UPSTREAM_INTERVALS; i++) {
         unsigned int modulus = profile->moduli[i];
 
-        ki_out[i] = (uint8_t)(r0 % modulus);
-        r0 /= modulus;
+        ki_out[i] = (uint8_t)wide_div(&r0,modulus);
     }
-    if (r0 != 0)
+    if (!wide_zero(r0))
         return false;
     state->scramble_reg = scramble_reg;
     state->previous_differential_sign = differential_sign;
@@ -203,10 +198,10 @@ bool v92_upstream_decode_frame(v92_upstream_rx_state_t *state,
                                uint8_t *bits_out,
                                int bits_max)
 {
-    v92_uint128_t product;
-    v92_uint128_t place = 1;
-    v92_uint128_t r0 = 0;
-    v92_uint128_t r;
+    v90_wide_t product;
+    v90_wide_t place = wide_u32(1);
+    v90_wide_t r0 = wide_u32(0);
+    v90_wide_t r;
     int previous_sign;
     int sign;
     int differential_sign;
@@ -223,23 +218,23 @@ bool v92_upstream_decode_frame(v92_upstream_rx_state_t *state,
 
         if (ki[i] >= modulus)
             return false;
-        r0 += (v92_uint128_t)ki[i]*place;
-        place *= modulus;
+        r0 = wide_add(r0,wide_mul(place,ki[i]));
+        place = wide_mul(place,modulus);
     }
-    if (r0 >= product)
+    if (!wide_lt(r0,product))
         return false;
 
     /* Invert steps 2-4 and reject mixed-radix words outside the K-bit
      * source alphabet when product(Mi) is larger than 2^K. */
     previous_sign = state->previous_differential_sign & 1;
-    r = previous_sign ? product - 1 - r0 : r0;
-    if (r >= ((v92_uint128_t)1 << k))
+    r = previous_sign ? wide_complement(product,r0) : r0;
+    if (!wide_lt(r,wide_pow2(k)))
         return false;
-    sign = r > (product - 1)/2;
+    sign = wide_sign(product,r);
     differential_sign = sign ^ previous_sign;
 
     for (int i = 0; i < k; i++) {
-        int scrambled = (int)((r >> i) & 1);
+        int scrambled = (int)wide_bit(r,i);
 
         bits_out[i] = (uint8_t)gpa_descramble_bit(&state->descramble_reg,
                                                    scrambled);
@@ -1061,7 +1056,7 @@ static int stream_source_frame(v92_upstream_trellis_t *state,
                                const uint8_t ki[V92_UPSTREAM_INTERVALS],
                                uint8_t *bits, int bits_max)
 {
-    v92_uint128_t product = 1, place = 1, r0 = 0, r;
+    v90_wide_t product, place = wide_u32(1), r0 = wide_u32(0), r;
     int k = v92_upstream_bits_per_frame(state->profile.drn);
     int previous = state->data.previous_differential_sign & 1;
 
@@ -1069,15 +1064,15 @@ static int stream_source_frame(v92_upstream_trellis_t *state,
                                   ki, bits, bits_max))
         return 1;
     for (int i = 0; i < V92_UPSTREAM_INTERVALS; i++) {
-        r0 += place*ki[i];
-        place *= state->profile.moduli[i];
+        r0 = wide_add(r0,wide_mul(place,ki[i]));
+        place = wide_mul(place,state->profile.moduli[i]);
     }
     product = place;
-    r = previous ? product - 1 - r0 : r0;
+    r = previous ? wide_complement(product,r0) : r0;
     for (int i = 0; i < k; i++)
         (void)gpa_descramble_bit(&state->data.descramble_reg,
-                                 (int)((r >> i) & 1));
-    state->data.previous_differential_sign = (r > (product - 1)/2) ^ previous;
+                                 (int)wide_bit(r,i));
+    state->data.previous_differential_sign = wide_sign(product,r) ^ previous;
     memset(bits, 1, (size_t)k);
     return -1;
 }

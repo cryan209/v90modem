@@ -174,10 +174,12 @@ CFLAGS = -Wall -Wextra -O2 -g $(FP_CFLAGS) \
 # DSVD's optional coders (dsvd_codec.h): Opus, and libavcodec's TrueSpeech.
 ifeq ($(shell pkg-config --exists opus 2>/dev/null && echo yes),yes)
   DSVD_CFLAGS += -DDSVD_HAVE_OPUS $(shell pkg-config --cflags opus)
+  DSVD_LIBS += $(shell pkg-config --libs opus)
   SYSTEM_LIBS += $(shell pkg-config --libs opus)
 endif
 ifeq ($(shell pkg-config --exists "libavcodec >= 59.37" libavutil 2>/dev/null && echo yes),yes)
   DSVD_CFLAGS += -DDSVD_HAVE_AVCODEC $(shell pkg-config --cflags libavcodec libavutil)
+  DSVD_LIBS += $(shell pkg-config --libs libavcodec libavutil)
   SYSTEM_LIBS += $(shell pkg-config --libs libavcodec libavutil)
 endif
 # G.729A too, from the ITU's own source (v70_g729a.h says why it is not here):
@@ -185,6 +187,7 @@ endif
 # after a `make clean`.
 ifneq ($(G729A_SRC),)
   DSVD_CFLAGS += -DDSVD_HAVE_G729A
+  DSVD_LIBS += libg729a.a
   SYSTEM_LIBS += libg729a.a
 .DEFAULT_GOAL := all
 dsvd_codec.o: libg729a.a
@@ -209,8 +212,14 @@ SRCS   = k56flex_client_tx.c k56flex_startup.c k56flex_upstream_pcm.c k56flex_up
 SRCS += dsvd.c dsvd_codec.c dsvd_voice.c dsvd_audio_dev.c
 SRCS += vfc_mapper.c vfc_signature.c vfc_frame.c vfc_trellis.c async_capture.c hst_startup.c
 OBJS   = $(SRCS:.c=.o)
+# Raw PCM front ends never open the desktop DSVD sound device or SIP.
+# The complete modem engine and its DSVD codec/data path are shared.
+HEADLESS_OBJS = $(filter-out sip_modem.o dsvd_audio_dev.o,$(OBJS))
+HEADLESS_TARGET = $(shell $(CC) -dumpmachine 2>/dev/null)
+HEADLESS_ATOMIC_LIBS ?= $(if $(and $(filter arm%,$(HEADLESS_TARGET)),$(findstring linux,$(HEADLESS_TARGET))),-latomic)
+HEADLESS_LDFLAGS ?= $(SPANDSP_LIB) $(TIFF_LDFLAGS) $(JPEG_LDFLAGS) $(DSVD_LIBS) -lm -lpthread $(if $(filter Linux,$(UNAME_S)),-lutil) $(HEADLESS_ATOMIC_LIBS)
 TARGET = sip_v90_modem
-TEST_TARGETS = v90_reneg_engine_test media_clock_test jbuf_gap_test v90_b1_state_test k56flex_7910_p1_test k56flex_startup_test k56flex_upstream_pcm_test k56flex_upstream_test line_monitor_test near_echo_test v34_line_ec_test v90_analogue_pr4_test v90_analogue_fse_timing_test v92_b1u_lock_test v250_ctl_test at_test_test pcm_ber_test v56_loopback_test legacy_pcm_decode_test at_ms_test console_test clear_channel_test k56flex_client_test k56flex_train_test k56flex_probe_test k56flex_v8bis_test k56flex_test mica_qam_test x2_test v42bis_test mnp5_test v44_test v92_startup_test port_cp_stream_test port_data_rx_test port_v34_fixed_test port_v34_fixed_lms_test port_v34_fixed_solve_test port_v34_fixed_convert_test port_v34_coarse_power_test port_v34_t3_solve_test vpcm_loopback_test vpcm_decode vpcm_encode v92_trn2u_replay data_stack_test v42_stress_test v42_link_test v42_throughput_test v34_phase2_decode_test v34_mp_test v34_info1a_validate_test v34_phase4_16pt_test v34_data_test v34_gardner_test fax_class_test fax_class2_test fax_v34_preamble_test v90_upstream_replay v90_engine_replay v34_duplex_test v34_fdm_test v32bis_spandsp_test v32bis_duplex_test bell212a_test v22bis_s1_test v32bis_engine_pair_test engine_pair_test v90_engine_peer v92_proc_eval_test v90_analogue_tx_test v90_analogue_rx_test v90_reneg_silence_test v90_analogue_sd_test v34_pp_fit_test v34_hdx_test v92_p3_rx_line_test v92_mh_test v92_mh_line_test v92_qc_test v92_su_test v92_qc_engine_test v92_mh_retrain_test v92_rn_test v92_rsig_test v92_tone_a_test x2_session_test x2_client_test x2_sym_test x2_b1_test v8bis_test v8bis_fsm_test v8bis_modem_test v76_test v75_test v70_test v70_v34_test
+TEST_TARGETS = v90_reneg_engine_test media_clock_test jbuf_gap_test v90_b1_state_test k56flex_7910_p1_test k56flex_startup_test k56flex_upstream_pcm_test k56flex_upstream_test line_monitor_test near_echo_test v34_line_ec_test v90_analogue_pr4_test v90_analogue_fse_timing_test v92_b1u_lock_test v250_ctl_test at_test_test pcm_ber_test v56_loopback_test legacy_pcm_decode_test at_ms_test console_test clear_channel_test k56flex_client_test k56flex_train_test k56flex_probe_test k56flex_v8bis_test k56flex_test mica_qam_test x2_test v42bis_test mnp5_test v44_test v92_startup_test port_cp_stream_test port_data_rx_test port_v34_fixed_test port_v34_fixed_lms_test port_v34_fixed_solve_test port_v34_fixed_convert_test port_v34_coarse_power_test port_v34_t3_solve_test port_v92_wide_test vpcm_loopback_test vpcm_decode vpcm_encode v92_trn2u_replay data_stack_test v42_stress_test v42_link_test v42_throughput_test v34_phase2_decode_test v34_mp_test v34_info1a_validate_test v34_phase4_16pt_test v34_data_test v34_gardner_test fax_class_test fax_class2_test fax_v34_preamble_test v90_upstream_replay v90_engine_replay v34_duplex_test v34_fdm_test v32bis_spandsp_test v32bis_duplex_test bell212a_test v22bis_s1_test v32bis_engine_pair_test engine_pair_test v90_engine_peer v92_proc_eval_test v90_analogue_tx_test v90_analogue_rx_test v90_reneg_silence_test v90_analogue_sd_test v34_pp_fit_test v34_hdx_test v92_p3_rx_line_test v92_mh_test v92_mh_line_test v92_qc_test v92_su_test v92_qc_engine_test v92_mh_retrain_test v92_rn_test v92_rsig_test v92_tone_a_test x2_session_test x2_client_test x2_sym_test x2_b1_test v8bis_test v8bis_fsm_test v8bis_modem_test v76_test v75_test v70_test v70_v34_test
 TEST_OBJS = v92_su.o vpcm_loopback_test.o v90.o v90_cp_rx.o v90_dil_rx.o v90_dil_measure.o v90_dil_presets.o v90_analogue_tx.o v90_analogue_rx.o v90_analogue_phase3.o v90_analogue_phase4.o v91.o vpcm_cp.o vpcm_g711_stream.o vpcm_call.o vpcm_call_pair.o vpcm_link.o vpcm_v90_session.o vpcm_v91_session.o vpcm_v91_loopback.o v92_phase3_decode.o v92_phase3_ru.o v92_phase4_decode.o v92_ja_decode.o v92_p3_rx.o v92_p3_eq.o v92_cp_rx.o v92_trn2u.o v92_upstream_data.o v92_upstream_rx.o p3_demod.o
 DECODE_OBJS = legacy_pcm_decode.o x2_session.o x2_client.o x2_sym.o x2_mp_rx.o x2.o k56flex_client.o k56flex_rxfe.o k56flex_train.o k56flex_probe.o k56flex.o vpcm_decode.o v90_dil_measure.o v90_dil_presets.o v34_phase2_decode.o v34_info_decode.o v8bis_decode.o v92_short_phase1_decode.o v92_short_phase2_decode.o v92_phase3_decode.o v92_phase3_ru.o v92_phase4_decode.o v92_ja_decode.o v92_p3_rx.o v92_p3_eq.o v92_anspcm_decode.o p3_demod.o v90.o v90_cp_rx.o v91.o vpcm_cp.o v21_fsk_demod.o phase12_decode.o call_init_tone_probe.o v90_dil_rx.o
 ENCODE_OBJS = vpcm_encode.o v90.o v91.o vpcm_cp.o v92_phase4_decode.o v90_dil_measure.o v90_dil_presets.o
@@ -582,6 +591,9 @@ v92_startup_test: $(V92_STARTUP_TEST_OBJS) spandsp $(PJ_BUILD_PREREQ)
 
 v92_trn2u_replay: $(V92_REPLAY_OBJS) spandsp $(PJ_BUILD_PREREQ)
 	$(CC) $(V92_REPLAY_OBJS) -o $@ $(LDFLAGS)
+
+port_v92_wide_test: port/v92_wide_test.c v92_upstream_data.c v92_upstream_data.h port/v90_wide.h
+	$(CC) $(CFLAGS) -DV90_WIDE_FORCE_PORTABLE port/v92_wide_test.c v92_upstream_data.c -o $@ -lm
 
 port_v34_t3_solve_test: port/v34_t3_solve_test.c spandsp-master/src/v34rx_t3_solve.h
 	$(CC) $(CFLAGS) $< -o $@ -lm
@@ -1161,7 +1173,7 @@ mnp5.o:           mnp5.c           mnp5.h
 mnp5_test.o:      mnp5_test.c      mnp5.h
 mnp5_test: mnp5_test.o mnp5.o
 	$(CC) $(CFLAGS) mnp5_test.o mnp5.o -o $@ $(SYSTEM_LIBS)
-v90.o:            v90.c            v90.h
+v90.o: v90.c v90.h port/v90_wide.h
 v91.o:            v91.c            v91.h v90.h vpcm_cp.h
 vpcm_cp.o:        vpcm_cp.c        vpcm_cp.h
 v90_cp_rx.o:      v90_cp_rx.c      v90_cp_rx.h vpcm_cp.h
@@ -1185,7 +1197,7 @@ v92_phase3_ru.o: v92_phase3_ru.c v92_phase3_ru.h v92_phase3_decode.h
 v92_phase4_decode.o: v92_phase4_decode.c v92_phase4_decode.h
 v92_cp_rx.o:      v92_cp_rx.c      v92_cp_rx.h vpcm_cp.h
 v92_trn2u.o:      v92_trn2u.c      v92_trn2u.h v92_cp_rx.h
-v92_upstream_data.o: v92_upstream_data.c v92_upstream_data.h
+v92_upstream_data.o: v92_upstream_data.c v92_upstream_data.h port/v90_wide.h
 v92_upstream_rx.o: v92_upstream_rx.c v92_upstream_rx.h v92_upstream_data.h
 tools/v92_trn2u_replay.o: tools/v92_trn2u_replay.c v92_trn2u.h v92_cp_rx.h
 v92_ja_decode.o:  v92_ja_decode.c  v92_ja_decode.h v90.h
@@ -1436,12 +1448,12 @@ engine_pair_test: engine_pair_test.o fdm_bank.o v90_engine_peer
 # The engine on a raw G.711 audio socket instead of SIP (audio_sock_modem.c),
 # and the slmodemd -e program that puts the SmartLink soft modem on that
 # socket (rig/slm_bridge/slm_bridge.c; tools/slm_local_pair.sh drives both).
-audio_sock_modem: audio_sock_modem.o $(filter-out sip_modem.o,$(OBJS)) spandsp $(PJ_BUILD_PREREQ)
-	$(CC) audio_sock_modem.o $(filter-out sip_modem.o,$(OBJS)) -o $@ $(LDFLAGS)
+audio_sock_modem: audio_sock_modem.o $(HEADLESS_OBJS) spandsp
+	$(CC) audio_sock_modem.o $(HEADLESS_OBJS) -o $@ $(HEADLESS_LDFLAGS)
 # The engine as a D-Modem interop peer (half_v90modem.c): line samples on
 # fds 3/4, the DTE on a pty, for D-Modem's interop_call and netsim.
-half_v90modem: half_v90modem.o $(filter-out sip_modem.o,$(OBJS)) spandsp $(PJ_BUILD_PREREQ)
-	$(CC) half_v90modem.o $(filter-out sip_modem.o,$(OBJS)) -o $@ $(LDFLAGS)
+half_v90modem: half_v90modem.o $(HEADLESS_OBJS) spandsp
+	$(CC) half_v90modem.o $(HEADLESS_OBJS) -o $@ $(HEADLESS_LDFLAGS)
 slm_bridge: rig/slm_bridge/slm_bridge.c spandsp
 	$(CC) $(CFLAGS) rig/slm_bridge/slm_bridge.c -o $@ $(SPANDSP_LIB) $(SYSTEM_LIBS)
 
@@ -1449,8 +1461,8 @@ slm_bridge: rig/slm_bridge/slm_bridge.c spandsp
 v90_reneg_engine_test: v90_reneg_engine_test.o v90_reneg_rx_test_support.o $(filter-out sip_modem.o modem_engine.o v90.o v90_cp_live.o,$(OBJS)) spandsp $(PJ_BUILD_PREREQ)
 	$(CC) v90_reneg_engine_test.o v90_reneg_rx_test_support.o $(filter-out sip_modem.o modem_engine.o v90.o v90_cp_live.o,$(OBJS)) -o $@ $(LDFLAGS)
 
-v90_engine_peer: v90_engine_peer.o $(filter-out sip_modem.o,$(OBJS)) spandsp $(PJ_BUILD_PREREQ)
-	$(CC) v90_engine_peer.o $(filter-out sip_modem.o,$(OBJS)) -o $@ $(LDFLAGS)
+v90_engine_peer: v90_engine_peer.o $(HEADLESS_OBJS) spandsp
+	$(CC) v90_engine_peer.o $(HEADLESS_OBJS) -o $@ $(HEADLESS_LDFLAGS)
 K56FLEX_7910_P1_TEST_OBJS = k56flex_7910_p1_test.o k56flex_client.o k56flex_rxfe.o k56flex_train.o k56flex_probe.o k56flex.o
 k56flex_7910_p1_test: $(K56FLEX_7910_P1_TEST_OBJS)
 	$(CC) $(K56FLEX_7910_P1_TEST_OBJS) -o $@ -lm
