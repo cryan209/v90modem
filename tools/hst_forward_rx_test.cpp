@@ -2,6 +2,7 @@
 // time. The Python regression supplies the original audio and its controls.
 #include "hst_probe_forward_rx.hpp"
 #include "hst_probe_forward_arq.hpp"
+#include "hst_probe_back_arq.hpp"
 #include <cstdio>
 #include <cstring>
 
@@ -71,9 +72,87 @@ static int check_arq() {
     return 0;
 }
 
+static int check_back_arq() {
+    using hst_probe::BackArq;
+    using Fault = BackArq::Fault;
+    const std::string source(4*BackArq::payload+1, '\x7e');
+    BackArq tx(source, Fault::bad_data_fcs);
+    unsigned queued = 0;
+    uint8_t seq = 0, value = 0;
+    size_t len = 0;
+    bool bad = false;
+    auto send = [&](uint8_t s, const uint8_t* bytes, size_t n, bool corrupt) {
+        ++queued;
+        seq = s;
+        len = n;
+        value = bytes[0];
+        bad = corrupt;
+        return true;
+    };
+    auto ack = [](BackArq& t, uint8_t n, uint8_t tail = 8) {
+        const uint8_t body[]{0x05, n, tail};
+        t.receive(body, sizeof(body));
+    };
+    // Busy HDLC slot, then fill the window. An ACK for unsent data and a
+    // frame shaped like an ACK with a different tail must not move it.
+    tx.tick([](uint8_t, const uint8_t*, size_t, bool) { return false; });
+    for (int i = 0; i < 5; ++i)
+        tx.tick(send);
+    ack(tx, 5);
+    ack(tx, 4, 7);
+    if (queued != 4 || tx.peak != 4 || seq != 4 || tx.acknowledged())
+        return 1;
+    ack(tx, 4);
+    ack(tx, 3); // A stale cumulative ACK can't move the base backwards.
+    tx.tick(send);
+    if (queued != 5 || seq != 5 || len != 1 || value != 0x7e || !bad || tx.acknowledged() != 4)
+        return 1;
+    for (unsigned i = 0; i < BackArq::timeout-1; ++i)
+        tx.tick(send);
+    if (queued != 5)
+        return 1;
+    tx.tick(send);
+    if (queued != 6 || seq != 5 || len != 1 || value != 0x7e || bad || tx.retries != 1)
+        return 1;
+    ack(tx, 5);
+    if (!tx.complete())
+        return 1;
+
+    BackArq lost(std::string(1, 'x'), Fault::ignore_final_ack);
+    lost.tick(send);
+    ack(lost, 1);
+    if (lost.complete() || lost.suppressed_acks != 1)
+        return 1;
+    for (unsigned i = 0; i < BackArq::timeout; ++i)
+        lost.tick(send);
+    const uint8_t piggyback[]{0x08, 37, 1, 8, 'd'};
+    lost.receive(piggyback, sizeof(piggyback));
+    if (!lost.complete() || lost.retries != 1 || lost.piggyback_acks != 1)
+        return 1;
+    BackArq plain(std::string(1, 'x'), Fault::none, false);
+    plain.tick(send);
+    plain.receive(piggyback, sizeof(piggyback));
+    if (plain.complete() || plain.ignored_piggyback != 1)
+        return 1;
+    ack(plain, 1);
+    if (!plain.complete() || plain.standalone_acks != 1)
+        return 1;
+
+    BackArq hopeless(std::string(1, 'x'), Fault::none);
+    for (unsigned i = 0; i <= 5*BackArq::timeout; ++i)
+        hopeless.tick(send);
+    if (!hopeless.failed || hopeless.complete() || hopeless.sent != 5 || hopeless.retries != 4)
+        return 1;
+
+    BackArq wraps(std::string(255*BackArq::payload+1, '\0'), Fault::none);
+    return !wraps.failed;
+}
+
 int main(int argc, char **argv) {
     if (argc == 2 && !std::strcmp(argv[1], "--arq"))
         return check_arq();
+    if (argc == 2 && !std::strcmp(argv[1], "--back-arq"))
+        return check_back_arq();
     const bool no_training = argc == 2 && !std::strcmp(argv[1], "--no-training");
     if (argc != 1 && !no_training)
         return 2;

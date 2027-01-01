@@ -379,9 +379,36 @@ timer. These trials prove receiver-side recovery while the answerer keeps
 the fast channel; they do not qualify a general HST transmitter, long
 back-channel delivery, or hardware.
 
+## Sustained return data and simultaneous transfer
+
+The probe sends `04 <seq>` frames carrying up to 64 bytes over the
+450 bit/s channel, with at most four unacknowledged frames. A valid
+standalone `05 <ack> 08` or piggyback `08 <seq> <ack> 08 <payload>` on the
+forward audio advances the cumulative send window. If the oldest
+unacknowledged frame has been queued for four seconds, the probe replays
+from that frame (five attempts maximum). The four-second interval is our
+lab policy, not a native firmware timer. Neither the DSP receive-word tap
+nor native DTE readback advances the send window.
+
+| Probe option | Byte-exact data | Retransmission evidence |
+|---|---|---|
+| `--long-back` | 4096 bytes to the native DTE; 64 frames ACKed | 0 retries; final ACK at 82.101 s from first data queueing |
+| `--long-back-bad-frame` | Same 4096 bytes | First sequence-5 attempt reached the DSP with a bad FCS. The probe replayed four frames and received the final ACK at 87.234 s. |
+| `--long-back-ack-loss` | Same 4096 bytes, no duplicates at the native DTE | Two final ACK indications were deliberately ignored **after** audio/FCS decoding. Two frames were retried; sequence 64 reached the native DSP twice with valid FCS but appeared only once at the DTE. |
+| `--long-duplex` | 36,864 bytes from the native DTE and a distinct 4096-byte stream to it in the same call | Seven native piggyback ACKs advanced the return window. No return retries; final return ACK at 88.340 s. |
+| `--long-duplex-no-piggy` | Same two byte-exact streams | Ignoring the native piggyback ACKs (but still delivering their data) produced seven return retries; final return ACK at 95.647 s. |
+
+All five trials had zero DSP resets, faults or line gaps. The native
+answerer held the fast direction throughout. In the duplex test the two
+local send paths share the 450 bit/s HDLC slot; pending forward ACKs get
+priority over return data. The return sender doesn't yet wrap its sequence
+at `ff`, request a reversal, or interpret other ACK formats. The ROM-free
+regression checks the busy slot, cumulative ACK bounds, retry timer, replay,
+and piggyback-ACK control. To reproduce a firmware trial, append the option
+above to the native-answerer probe command.
+
 ## Next step
 
-Qualify sustained back-channel transmission with an actual send window and
-retransmission timers, then the opposite call role and channel reversal.
-Keep `AT+MS=HST` fallback until a callable engine datapump has independent
-peer evidence.
+Qualify the opposite call role and live channel reversal/reacquisition,
+then turn the probe state machines into an engine datapump with hardware
+qualification. Keep `AT+MS=HST` fallback until then.

@@ -32,6 +32,12 @@ class HstProbeBackTx {
         auto& s = *static_cast<HstProbeBackTx*>(user);
         if (!p)
             return;
+        if (n > 2 && p[0] == 0x04) {
+            if (ok)
+                ++s.valid_plain[p[1]];
+            else
+                ++s.bad_plain[p[1]];
+        }
         if (n == int(sizeof(marker)) && !std::memcmp(p, marker, sizeof(marker))) {
             if (ok)
                 ++s.valid_markers;
@@ -73,6 +79,7 @@ public:
     unsigned words = 0, valid_markers = 0, bad_markers = 0;
     unsigned startup_acks = 0, window_acks = 0, bad_window_acks = 0;
     unsigned valid_dte = 0, bad_dte = 0;
+    std::array<unsigned, 256> valid_plain{}, bad_plain{};
     HstProbeBackTx(bool corrupt, bool send_marker) {
         for (unsigned i = 0; i < pulse.size(); ++i)
             for (unsigned j = 0; j < history.size(); ++j)
@@ -93,6 +100,13 @@ public:
             hdlc_rx_free(rx);
     }
     bool good() const { return ready; }
+    bool send_plain(uint8_t sequence, const uint8_t* data, size_t count, bool corrupt) {
+        uint8_t body[66]{0x04, sequence};
+        if (!count || count > sizeof(body)-2)
+            return false;
+        std::memcpy(body+2, data, count);
+        return send_frame(body, count+2, corrupt);
+    }
     bool send_ack(uint8_t sequence, bool corrupt) {
         const uint8_t body[]{0x05, sequence, 0x08};
         return send_frame(body, sizeof(body), corrupt);
