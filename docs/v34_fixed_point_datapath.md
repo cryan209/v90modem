@@ -288,3 +288,59 @@ produced 2,206,992 identical published bits (the ASCII bit dump SHA-256
 `34fa0b2f874de04f0d81068aaf0b5c79f594041dd6b7856f4b18d5cdc540b0bf` in both
 builds). Diagnostic logs match after normalizing process addresses. This
 is a regression comparison, not a claim that all decoded payload is correct.
+
+### Cross-built Linux receiver under QEMU ARM926
+
+The complete fixed-point upstream *receiver replay*, not just the kernels,
+now cross-builds with the same Bootlin ARMv5 EABI/uClibc toolchain that v90d
+pins (`armv5-eabi--uclibc--stable-2023.08-1`, GCC 12.3). It executes as a
+statically linked 32-bit EABI5 ELF under QEMU user-mode `-cpu arm926`.
+The NCO/RRC and 200,000-symbol NLMS tests run there too, retaining 128.3 dB
+RRC SNR and 114.0 dB tap agreement.
+
+Two original captured calls, replayed before and after the FIR change with
+`ME_V90_DATA_LEAN=1 V90_REPLAY_QUIET=1 V90_REPLAY_BITS_OUT=<file>`:
+
+| Fixture | Arguments after filename | Acquired / carrier lost | Published bits, old/new exact |
+|---|---|---|---:|
+| apple-direct-v90-b1/late-e-rx.ulaw | ulaw 3200 9600 6.2 6.2 | 1 / 0 | 60,696 |
+| diva-v90d-reneg-b1/reneg-rx.ulaw | ulaw 3200 31200 4.6 4.6 | 1 / 0 | 90,402 |
+
+Both pairs have identical ASCII bit dumps (respectively SHA-256
+`6266a9769d2f4ec76a4679e758021b53a0370a0a5892cb8bb3cacf5613c2449f`,
+`f50897934c20ffe39bac14e24c81e81a3861eeea583a44290dbb339b24e510b9`).
+One million 97-tap FIR outputs, with a changing circular history, also
+matched checksum `94b9864e` in three interleaved runs; median QEMU wall time
+fell from 0.327 to 0.235 seconds (28% less). QEMU host time is not a
+measurement of actual ARM926 cycles or of the ATA's realtime budget.
+
+Native fixed-vs-fixed receiver replay was extended to four pinned captures
+from `goal-matrix-115515Z`: rate19200-r2 (349.5 s), rate21600-r2 (468 s),
+rate26400-r2 (86.5 s), rate28800-r2 (22.5 s). All 10,429,944 published bits
+matched. The 24000-r2 baseline timed out and 31200-r2 did not run; no claim
+is made about them. This compares deterministic receiver behaviour, not
+verified payload correctness where the underlying call had errors.
+
+Cross-build notes (separate scratch checkout on Linux): install/cross-build
+static libjpeg and libtiff for the same toolchain; this run used IJG JPEG
+9f and libtiff 4.7.0. Configure SpanDSP without `--disable-tests` (its
+legacy configure checks whether that variable is set, even when set to no).
+Use `--host=arm-buildroot-linux-uclibcgnueabi --enable-v34 --enable-v32bis
+--disable-shared --enable-static`, target `CC=arm-linux-gcc`, and the target
+include/library paths. The legacy auto-selection of
+`SPANDSP_USE_FIXED_POINT` on ARM does not compile the modified V.34 sources;
+set `ac_cv_fixed_point_machine_arm_buildroot_linux_uclibcgnueabi=no` so the
+explicit `V34_FIXED_POINT` path is used instead. This does NOT make all
+arithmetic fixed-point. Set `ac_cv_func_malloc_0_nonnull=yes` and
+`ac_cv_func_realloc_0_nonnull=yes` only for the tested uClibc toolchain
+(the actual zero-size allocation behaviour was checked under QEMU).
+Build host table generators with `CC_FOR_BUILD=gcc`, keeping target-only
+CPU options out of the common CFLAGS (this toolchain already targets ARMv5).
+Generate `v17_v32bis_tx_rrc.h` and `v17_v32bis_rx_rrc.h` before building the
+library in parallel. Build all objects with `-DV34_FIXED_POINT -I<repo>/port`;
+rebuild `v34rx.lo` at `-O2 -DV34RX_WHOLE_FILE_OPTIMIZE -ffp-contract=off`,
+then relink the library. `v90_upstream_replay.c` and `v34_line_ec.c` likewise
+need `-DV34_FIXED_POINT` plus the SpanDSP and port include paths; link
+statically to libspandsp, libtiff, libjpeg, libm and pthread. Keep the full
+receiver, its remaining soft-float hot paths, and PJSIP-free DTE/PCM adapter
+as separate milestones. No ATA was changed or flashed.
