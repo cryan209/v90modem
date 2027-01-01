@@ -22,6 +22,9 @@ python3 tools/test_media_perf_report.py
 python3 tools/test_async_capture_engine.py
 python3 tools/test_training_pcm_capture.py
 
+# Verify exact fixed-point conversions even when built on a hardware-FPU host.
+./port_v34_fixed_convert_test
+
 # MT5634MU diagnostic transport only; does not require or qualify hardware.
 python3 tools/mt5634mu_diag_test.py
 # USB 2.0 8.6: one-packet retries must not duplicate a timed-out prefix.

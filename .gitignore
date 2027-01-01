@@ -192,6 +192,7 @@ port_data_rx_test
 port_v34_fixed_test
 port_v34_fixed_lms_test
 port_v34_fixed_solve_test
+port_v34_fixed_convert_test
 v34_hdx_test
 fax_class_test
 at_ms_test

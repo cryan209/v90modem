@@ -344,3 +344,35 @@ need `-DV34_FIXED_POINT` plus the SpanDSP and port include paths; link
 statically to libspandsp, libtiff, libjpeg, libm and pthread. Keep the full
 receiver, its remaining soft-float hot paths, and PJSIP-free DTE/PCM adapter
 as separate milestones. No ATA was changed or flashed.
+
+### ARM9 software-float conversion overhead
+
+The fixed receiver still crosses between floats and Q-format integers many
+times per sample, plus conversions for every LMS tap. On a soft-float ARM9,
+the old `v34_fx_from_float` performs software double conversions and arithmetic,
+and `v34_fx_to_float` calls software int-to-float and floating divide. For
+binary32 with Q0..Q30, the exact rounded/saturated conversion can be done
+using the sign, exponent and significand directly. The inverse conversion
+uses CLZ and nearest-even rounding before the exponent adjustment. It does
+not lower the ring or accumulator precision. ARM soft-float selects this
+path by default; other platforms retain the previous path unless forced by
+`V34_FX_INTEGER_CONVERT=1`.
+
+`make port_v34_fixed_convert_test && ./port_v34_fixed_convert_test` forces
+the integer path even on an FPU host. The test checks 7,379,747 cases against
+the previous finite/inf conversion, including all 31 Q shifts, all float
+exponents, signed zeros, rounding ties and integer edges. It passed both on
+x86 Linux and on QEMU ARM926 using the Bootlin toolchain. Two million
+from/to conversions (alternating three times on QEMU, compiled -O3) gave
+the same checksum `220dcb82`; median host execution time fell from 0.362159
+to 0.035949 seconds (90.1% less, 10.1x faster for this isolated loop).
+Not a CPU-cycle measurement.
+
+Both complete ARM receiver replays from the preceding section still acquire
+without carrier loss and publish the exact same 60,696 Apple and 90,402 Diva
+bits, respectively. NCO/RRC and NLMS tests retain 128.3 dB RRC and 114.0 dB tap
+agreement. The whole-emulator playback time changed from 18.727 to 18.560s
+(Apple) and 33.718 to 31.938s (Diva) in individual runs, so it would be
+incorrect to claim a tenfold modem speedup. Acquisition/remaining float
+arithmetic still dominate these short captures; real-time ATA qualification
+remains open.

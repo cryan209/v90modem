@@ -46,6 +46,7 @@
 
 #include <math.h>
 #include <stdint.h>
+#include <float.h>
 
 #define V34_FX_TAP_SHIFT    30                      /* taps  Q1.30  */
 #define V34_FX_RING_SHIFT   14                      /* ring  Q17.14 */
@@ -53,8 +54,58 @@
 
 typedef struct { int32_t re, im; } v34_fx_complex_t;
 
+/* ARM9 soft-float: avoid converting to double and multiplying/dividing
+ * by powers of two in the sample loop. Keep the hardware-FP implementation
+ * elsewhere. Tests can force either implementation with this define. */
+#ifndef V34_FX_INTEGER_CONVERT
+#if defined(__arm__) && defined(__SOFTFP__)
+#define V34_FX_INTEGER_CONVERT 1
+#else
+#define V34_FX_INTEGER_CONVERT 0
+#endif
+#endif
+
+#if V34_FX_INTEGER_CONVERT && FLT_RADIX == 2 && FLT_MANT_DIG == 24 && FLT_MAX_EXP == 128 \
+    && (defined(__GNUC__) || defined(__clang__))
+#define V34_FX_BINARY32_CONVERT 1
+#else
+#define V34_FX_BINARY32_CONVERT 0
+#endif
+
 static __inline__ int32_t v34_fx_from_float(float v, int shift)
 {
+#if V34_FX_BINARY32_CONVERT
+    if (sizeof(float) == sizeof(uint32_t) && (unsigned) shift <= 30)
+    {
+        uint32_t bits, sig, mag;
+        int exp, negative;
+
+        __builtin_memcpy(&bits, &v, sizeof bits);
+        negative = (int) (bits >> 31);
+        exp = (int) ((bits >> 23) & 255u) - 127 + shift;
+        sig = (bits & 0x7fffffu) | 0x800000u;
+
+        /* Subnormals cannot reach half an integer even at Q30.
+           NaN previously had no defined integer result; return zero. */
+        if (((bits >> 23) & 255u) == 255u && (bits & 0x7fffffu))
+            return 0;
+        if (exp < -1)
+            return 0;
+        if (exp >= 31)
+            return negative ? INT32_MIN : INT32_MAX;
+
+        /* Exactly the original half-away-from-zero rounding, with no
+           loss of precision before the rounding step. */
+        if (exp < 23)
+        {
+            unsigned r = (unsigned) (23 - exp);
+            mag = (sig + (1u << (r - 1))) >> r;
+        }
+        else
+            mag = sig << (exp - 23);
+        return negative ? -(int32_t) mag : (int32_t) mag;
+    }
+#endif
     double s = (double) v * (double) (1u << shift);
 
     if (s >  2147483647.0) return  2147483647;
@@ -64,6 +115,43 @@ static __inline__ int32_t v34_fx_from_float(float v, int shift)
 
 static __inline__ float v34_fx_to_float(int32_t v, int shift)
 {
+#if V34_FX_BINARY32_CONVERT
+    if (sizeof(float) == sizeof(uint32_t) && (unsigned) shift <= 30)
+    {
+        uint32_t mag, sig, bits, sign;
+        int top, exp;
+        float result;
+
+        if (!v)
+            return 0.0f;
+        sign = v < 0 ? 0x80000000u : 0;
+        mag = v < 0 ? 0u - (uint32_t) v : (uint32_t) v;
+        top = 31 - __builtin_clz(mag);
+        exp = top + 127 - shift;
+        if (top <= 23)
+            sig = mag << (23 - top);
+        else
+        {
+            unsigned r = (unsigned) (top - 23);
+            uint32_t rem = mag & ((1u << r) - 1);
+            uint32_t half = 1u << (r - 1);
+
+            sig = mag >> r;
+            /* IEEE round-to-nearest-even for the integer->float step.
+               Scaling by 2^-shift is exact in this range. */
+            if (rem > half || (rem == half && (sig & 1u)))
+                ++sig;
+            if (sig == 0x1000000u)
+            {
+                sig >>= 1;
+                ++exp;
+            }
+        }
+        bits = sign | ((uint32_t) exp << 23) | (sig & 0x7fffffu);
+        __builtin_memcpy(&result, &bits, sizeof bits);
+        return result;
+    }
+#endif
     return (float) v / (float) (1u << shift);
 }
 
