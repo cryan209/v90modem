@@ -44,47 +44,60 @@ def sine(phase):
     return -value if phase & 0x80000000 else value
 
 
-def check_mapper(cpu, emu, call, bits, tap):
+def check_mapper(cpu, emu, call, bits, tap, states):
     # Construct the input *before* scrambling so the 9600 test visits every
     # shell rank, and the 4800 test every possible group of four I triples.
     decoder, iq, result = STATE+64, OUT+64, OUT+96
-    call('v34_arm_mapper_init', STATE, bits, tap)
-    call('v34_arm_decoder_init', decoder, bits, tap)
+    call('v34_arm_mapper_setup', STATE, bits, tap, states)
+    assert emu.reg_read(UC_ARM_REG_R0) == 1
+    call('v34_arm_decoder_setup', decoder, bits, tap, states)
+    assert emu.reg_read(UC_ARM_REG_R0) == 1
+    baud, rate, b1 = (3429, 33600, 15) if bits == 79 else (3200, bits*400, 16)
+    frames = 4096 if bits in (12, 24) and states == 16 else 128
+    rng = random.Random(rate+states)
     reg = received = 0
     words, source, raw = [], [], bytearray()
-    for frame in range(16 + 4096 + 4):
-        rank = (frame-16) & 4095
-        target = rank | (((rank*293+97) & 4095) << 12)
+    for frame in range(b1 + frames + 4):
+        n = bits if baud == 3200 else 78 + ((frame+1)*6//15 - frame*6//15)
+        call('v34_arm_frame_bits', STATE)
+        assert emu.reg_read(UC_ARM_REG_R0) == n
+        rank = (frame-b1) & 4095
+        if frames == 4096:
+            target = rank | (((rank*293+97) & 4095) << 12)
+        else:
+            target = (1 << n)-1 if frame == b1 else rng.getrandbits(n)
         word = 0
-        for i in range(bits):
+        for i in range(n):
             feedback = ((reg >> tap) ^ (reg >> 22)) & 1
-            bit = 1 if frame < 16 else ((target >> i) & 1) ^ feedback
+            bit = 1 if frame < b1 else ((target >> i) & 1) ^ feedback
             source.append(str(bit))
             word |= bit << i
             reg = ((reg << 1) | (bit ^ feedback)) & 0x7fffff
-        words.append(word)
-        call('v34_arm_map', STATE, word, OUT)
+        words.append((n, word))
+        emu.mem_write(OUT+128, word.to_bytes(12, 'little'))
+        call('v34_arm_map_frame', STATE, OUT+128, OUT)
         points = struct.unpack('<16h', emu.mem_read(OUT, 32))
         raw.extend(struct.pack('<16h', *(v*128 for v in points)))
         for k in range(0, 16, 4):
             emu.mem_write(iq, struct.pack('<4i', *(v*4096 for v in points[k:k+4])))
-            call('v34_arm_decode', decoder, iq, result)
+            call('v34_arm_decode_frame', decoder, iq, result, budget=200000)
             status = emu.reg_read(UC_ARM_REG_R0)
             if status:
-                actual = int.from_bytes(emu.mem_read(result, 4), 'little')
-                assert status == bits and actual == words[received], (cpu, frame, status, actual)
+                actual = int.from_bytes(emu.mem_read(result, 12), 'little')
+                assert (status, actual) == words[received], (cpu, rate, states, frame, status, actual, words[received])
                 received += 1
-    assert received == 16+4096
+    assert received == b1+frames
     # Independent implementation of V.34 §§7, 9.1, 9.3–9.6, 10.1.3.1.
     with tempfile.TemporaryDirectory() as tmp:
         src, capture = Path(tmp, 'bits'), Path(tmp, 'points')
         src.write_text(''.join(source))
         capture.write_bytes(raw)
-        subprocess.run([sys.executable, '../../tools/v34_encoder_oracle.py', src, capture,
-                        '--bps', str(bits*400), '--scrambler', 'gpa' if tap == 4 else 'gpc',
-                        '--includes-b1', '--frames', str(len(words)), '--coefficients', *(['0']*6)],
-                       check=True)
-    print(cpu, bits*400, 'bps: 4096 payload frames decoded and TX oracle passed')
+        oracle = subprocess.run([sys.executable, '../../tools/v34_encoder_oracle.py', src, capture,
+                                 '--bps', str(rate), '--baud', str(baud), '--states', str(states),
+                                 '--scrambler', 'gpa' if tap == 4 else 'gpc', '--includes-b1',
+                                 '--frames', str(len(words)), '--coefficients', *(['0']*6)],
+                                stdout=subprocess.PIPE, text=True)
+        assert oracle.returncode == 0, (rate, states, oracle.stdout)
 
 
 def run(cpu):
@@ -128,11 +141,13 @@ def run(cpu):
     assert status == 0, (cpu, 'symbol loopback', status)
     print(cpu, 'symbol loopback, ±8 Hz carrier and ±61 ppm tracking passed')
 
-    call('v34_payload_selftest', budget=100000000)
+    call('v34_payload_selftest', budget=300000000)
     status = emu.reg_read(UC_ARM_REG_R0)
     assert status == 0, (cpu, 'payload loopback', status)
-    check_mapper(cpu, emu, call, 12, 17)
-    check_mapper(cpu, emu, call, 24, 4)
+    for states in (16, 32, 64):
+        for bits in (*range(12, 79, 6), 79):
+            check_mapper(cpu, emu, call, bits, 17 if bits == 12 else 4, states)
+        print(cpu, states, 'states: 13 rates decoded and TX oracle passed')
 
     # Count ARM instruction slots, not CPU cycles. Keep the host-side channel
     # and AAPCS argument setup outside the measured TX and RX routines.
@@ -167,18 +182,21 @@ def run(cpu):
 
     # Measure the optional payload stages separately on a steady-state
     # stream; count both directions, not the channel or Python conversions.
-    for bits in (12, 24):
-        call('v34_arm_mapper_init', STATE, bits, 17)
-        call('v34_arm_decoder_init', STATE+64, bits, 17)
+    for bits, states in ((12, 16), (24, 16), (78, 16), (79, 32), (79, 64)):
+        call('v34_arm_mapper_setup', STATE, bits, 17, states)
+        call('v34_arm_decoder_setup', STATE+64, bits, 17, states)
         for i in range(80):
             if i == 16:
                 slots = 0
-            call('v34_arm_map', STATE, (1 << bits)-1 if i < 16 else rng.getrandbits(bits), OUT)
+            word = (1 << bits)-1 if i < 16 else rng.getrandbits(bits)
+            emu.mem_write(OUT+128, word.to_bytes(12, 'little'))
+            call('v34_arm_map_frame', STATE, OUT+128, OUT)
             points = struct.unpack('<16h', emu.mem_read(OUT, 32))
             for k in range(0, 16, 4):
                 emu.mem_write(OUT+64, struct.pack('<4i', *(v*4096 for v in points[k:k+4])))
-                call('v34_arm_decode', STATE+64, OUT+64, OUT+96)
-        print(cpu, bits*400, f'bps mapper+decoder: {slots/512:.1f} extra slots per symbol')
+                call('v34_arm_decode_frame', STATE+64, OUT+64, OUT+96, budget=200000)
+        rate = 33600 if bits == 79 else bits*400
+        print(cpu, rate, f'bps {states}-state mapper+decoder: {slots/512:.1f} extra slots per symbol')
 
 
 for target in sys.argv[1:]:

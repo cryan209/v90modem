@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Independent V.34 raw-symbol oracle for 3200/3429 baud, expanded, 16-state.
+"""Independent V.34 raw-symbol oracle for 3200/3429 baud, expanded shaping.
 
 Implements V.34 7, 9.1, 9.3–9.6 and B1 10.1.3.1 using integer arithmetic.
 No production constellation, shell or convolutional tables are imported.
@@ -28,7 +28,8 @@ def main():
     parser.add_argument('bits', type=Path)
     parser.add_argument('symbols', type=Path)
     parser.add_argument('--coefficients', nargs=6, type=int, required=True)
-    parser.add_argument('--bps', type=int, choices=(4800, 9600, 12000, 14400, 21600, 31200), default=12000)
+    parser.add_argument('--bps', type=int, choices=range(4800, 33601, 2400), default=12000)
+    parser.add_argument('--states', type=int, choices=(16, 32, 64), default=16)
     parser.add_argument('--baud', type=int, choices=(3200, 3429), default=3200)
     parser.add_argument('--scrambler', choices=('gpa', 'gpc'), default='gpa')
     parser.add_argument('--idle-frames', type=int, default=0,
@@ -43,18 +44,23 @@ def main():
     if set(payload)-{'0', '1'}:
         parser.error('bit dump must contain only ASCII 0/1')
     if args.baud == 3429:
-        if args.bps not in (4800, 9600, 14400):
-            parser.error('3429 oracle covers 4800, 9600 and 14400 bit/s')
-        # Tables 7, 8, 10: J=8 P=15, expanded shaping, no Q bits.
-        bbits, base_kbits, rings, high_count = {
-            4800: (12, 0, 1, 3), 9600: (23, 11, 3, 6),
-            14400: (34, 22, 8, 9)}[args.bps]
-        qbits, pframes, jframes = 0, 15, 8
+        if args.bps not in (4800, 9600, 14400, 33600):
+            parser.error('3429 oracle covers 4800, 9600, 14400 and 33600 bit/s')
+        # Tables 7, 8, 10: J=8 P=15, expanded shaping.
+        bbits, base_kbits, rings, high_count, qbits = {
+            4800: (12, 0, 1, 3, 0), 9600: (23, 11, 3, 6, 0),
+            14400: (34, 22, 8, 9, 0), 33600: (79, 27, 13, 6, 5)}[args.bps]
+        pframes, jframes = 15, 8
     else:
+        if args.bps == 33600:
+            parser.error('33600 requires 3429 baud')
         bbits = args.bps//400
-        base_kbits, rings, qbits = {4800: (0, 1, 0), 9600: (12, 4, 0),
-                                  14400: (24, 10, 0), 12000: (18, 6, 0), 21600: (26, 12, 2),
-                                  31200: (26, 12, 5)}[args.bps]
+        base_kbits, rings, qbits = {
+            4800: (0, 1, 0), 7200: (6, 2, 0), 9600: (12, 4, 0),
+            12000: (18, 6, 0), 14400: (24, 10, 0), 16800: (30, 17, 0),
+            19200: (28, 14, 1), 21600: (26, 12, 2), 24000: (24, 10, 3),
+            26400: (30, 17, 3), 28800: (28, 14, 4), 31200: (26, 12, 5)
+        }[args.bps]
         pframes, jframes, high_count = 16, 7, 16
     def frame_bits(frame):
         # 8.2: reset counter at each data frame, increment before each frame.
@@ -186,9 +192,18 @@ def main():
                     u0 = (state & 1) ^ c0 ^ v0
                 else:
                     inp = table13[subset[0]][subset[1]]
-                    t1, t2, t3, t4 = [(state >> j) & 1 for j in range(4)]
-                    state = ((t1 << 3) | ((t4 ^ t1 ^ ((inp >> 1)&1)) << 2)
-                             | ((t3 ^ ((inp >> 1)&1)) << 1) | (t2 ^ (inp & 1)))
+                    # V.34 Figures 10-12, numbered flip-flops in LSB order.
+                    t1, t2, t3, t4, t5, t6 = [(state >> j) & 1 for j in range(6)]
+                    y1, y2, y3, y4 = [(inp >> j) & 1 for j in range(4)]
+                    if args.states == 16:
+                        nxt = (t2 ^ y1, t3 ^ y2, t4 ^ t1 ^ y2, t1)
+                    elif args.states == 32:
+                        nxt = (t2 ^ y2, t3 ^ y4, t4 ^ y1, t5 ^ y2, t1)
+                    else:
+                        nxt = (t2 ^ t4 ^ y2, t1, t4, t4 ^ t5 ^ y1,
+                               t6 ^ t5 ^ t3 ^ y3 ^ (y2 & t4),
+                               t6 ^ t5 ^ ((t5 ^ y1) & t4) ^ y4)
+                    state = sum(bit << j for j, bit in enumerate(nxt))
         source_pos += nbits
         if frame == pframes-1:
             inversion_index = 0

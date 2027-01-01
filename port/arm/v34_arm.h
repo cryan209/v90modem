@@ -45,7 +45,8 @@ typedef struct {
     uint32_t carrier_phase;     /* one turn = 2^32 */
     int32_t carrier_rate;       /* residual turns/symbol in the same units */
     v34_arm_iq_t corrected;     /* current derotated symbol, Q12 */
-    int locked, have_prev;
+    v34_arm_symbol_t last_decision;
+    int locked, have_prev, last_trusted;
 } v34_arm_link_t;
 
 /* first = earliest possible matched-filter peak of the first training symbol
@@ -59,4 +60,14 @@ void v34_arm_link_init(v34_arm_link_t *rx, uint32_t step, uint32_t first);
 int v34_arm_receive(v34_arm_link_t *rx, v34_arm_iq_t sample,
                     const v34_arm_symbol_t training[V34_ARM_TRAIN],
                     int track, v34_arm_symbol_t *decision);
+
+/* Optional V.34 §10.1.3.1 carrier refinement. Set count=0 per acquisition.
+ * Feed the first 64 known B1 symbols, one per successful receive decision.
+ * Returns 1 when the fit is applied, 0 while accumulating, -1 on rejection. */
+typedef struct {
+    int64_t re[2], im[2];
+    int32_t energy[2], moment[2], rate;
+    uint32_t phase, count;
+} v34_arm_carrier_fit_t;
+int v34_arm_refine(v34_arm_link_t *r, v34_arm_carrier_fit_t *fit, v34_arm_symbol_t known);
 #endif

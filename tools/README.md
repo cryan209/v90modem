@@ -242,7 +242,7 @@ Most of these were written for one investigation. The topic note in `docs/`
 | [`fax_v8_probe.sh`](fax_v8_probe.sh) | V.34 fax interop, stage 1: what does a real fax machine offer in its V.8 CM? |
 | [`plot_iq_constellation.py`](plot_iq_constellation.py) | Draw an I/Q dump as an SVG constellation. |
 | [`v34_channel_bound.py`](v34_channel_bound.py) | How good could ANY linear receiver be on this recording? |
-| [`v34_encoder_oracle.py`](v34_encoder_oracle.py) | Independent V.34 raw-symbol oracle for 3200/3429 baud, expanded, 16-state. |
+| [`v34_encoder_oracle.py`](v34_encoder_oracle.py) | Independent V.34 raw-symbol oracle for 3200/3429 baud, expanded, 16/32/64-state. |
 | [`v34_hdx_training_phase.py`](v34_hdx_training_phase.py) | Measure a V.34 PP-preceded burst's S/S-bar and following symbols against its PP. |
 | [`v34_mp_offline.py`](v34_mp_offline.py) | Decide the V.34 Phase 4 MP interpretation offline, against the frame CRC. |
 | [`v34_mp_tap_check.py`](v34_mp_tap_check.py) | Independently decode caller 4-point V.34 MP from a G.711 tap. |

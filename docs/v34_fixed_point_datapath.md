@@ -259,9 +259,9 @@ It does not switch the desktop build mode. The host compiler generates the
 quarter-wave and 97-tap V.34 §9 RRC tables from the same functions as the
 receiver. The ARM objects have no undefined symbols, including no soft-float,
 libm or libc calls. The front-end-only object takes 5,048 and 5,044 bytes
-respectively; adding the symbol path brings code plus ROM tables to 13,480 and
-13,436 bytes. The ARM EABI state sizes are 144 bytes for `v34_arm_tx_t` and
-2,488 bytes for `v34_arm_link_t` (includes the 788-byte front end). Allow
+respectively; adding the symbol path brings code plus ROM tables to 14,788 and
+14,736 bytes. The ARM EABI state sizes are 144 bytes for `v34_arm_tx_t` and
+2,496 bytes for `v34_arm_link_t` (includes the 788-byte front end). Allow
 additional space for stack, training reference and board I/O buffers.
 
 Include `port/arm/v34_arm.h`. At acquisition call `v34_arm_init(&rx, step)`
@@ -289,8 +289,10 @@ For **symbol I/O**, use the following instead of calling the front end directly:
 * Unlike the hosted B1 solver, this short-prefix path fits a complex gain
   and a one-symbol lag tap, then refines a 21-tap FSE by decision-directed NLMS.
   It rounds the energy up to a power of two and keeps Q46 corrections. The
-  Q28 Gardner loop measures the midpoint **through the same equalizer**;
-  whole-sample adjustments move the interpolation window, never the input.
+  Q28 timing loop uses Mueller & Muller for two successive trusted decisions
+  (squared distance below 0.20), otherwise Gardner with the midpoint through
+  the same equalizer. Whole-sample adjustments move the interpolation window,
+  never the input.
 * During acquisition the residual carrier estimate comes from the angle
   between two half-prefix correlations, divided by the separation of their
   energy-weighted symbol times. A one-symbol echo biases the two angles
@@ -316,8 +318,8 @@ checks the compiled arithmetic, not board timing or end-to-end interoperability.
 
 The symbol tests use a 16-point lattice subset. All three integer delays with
 3/4 gain and a quarter-turn recovered 956/956 decisions each. With a one-symbol
-echo of 1/6 amplitude the equalized squared error fell 91% between the first
-and last 128 decisions (Q24 sums 28,527,795 to 2,658,560). At ±61 ppm and
+echo of 1/6 amplitude the equalized squared error fell 90% between the first
+and last 128 decisions (Q24 sums 27,794,490 to 2,739,303). At ±61 ppm and
 ±1 Hz residual the receiver recovered 4,932/4,932 decisions in each direction
 and made one timing step of the expected sign.
 
@@ -329,56 +331,69 @@ decisions each, final frequency error <0.1 Hz). Seed 57 went from 2,630
 wrong decisions to zero. The ARM tests include this case and both signs
 for seed 1. This is a synthetic channel result, not a capture-range guarantee.
 
-Across 64 steady-state symbols, Unicorn counted 10,443 and 10,444 ARM
-instruction slots per TX+RX pair, or about 33.4 million slots/s at 3,200 baud,
+Across 64 steady-state symbols, Unicorn counted 9,384 and 9,385 ARM
+instruction slots per TX+RX pair, or about 30.0 million slots/s at 3,200 baud,
 before any framing or board I/O.
 These are not cycles: in particular a 16.78 MHz ARM7 cannot run this duplex
 path at that rate even at an optimistic one instruction per cycle.
 
-### ARM payload: 3200 baud, 4800 and 9600 bit/s
+### ARM payload: 4800 through 33600 bit/s, 16/32/64 states
 
-`port/arm/v34_payload.h` selects V.34 §§7 and 9.3–9.6 with 16-state coding,
-zero precoder, no auxiliary channel and no nonlinear projection. At 4800 bit/s
-b=12, M=1. At 9600 **expanded shaping only**, b=24, K=12, M=4. Both have
-P=16, J=7 and no Q bits. This is a separate archive member; symbol-only
-users don't pull in the payload tables or code. See `port/arm/test_payload.c`
-for a complete analytic loopback.
+`port/arm/v34_payload.h` selects V.34 §§7, 8.2 and 9.3–9.6 with expanded
+shaping, zero precoder, no auxiliary channel and no nonlinear projection.
+4800–31200 in 2400 bit/s steps use 3200 baud, P=16 and J=7. **33600 requires
+24000/7 baud**, P=15 and J=8: use the correct T/3 rate for the oscillator.
+Six of its 15 frames carry 79 bits; the other nine carry 78. This is a
+separate archive member. See `port/arm/test_payload.c` for the calling loop.
 
-1. Initialize a mapper and decoder per direction, selecting the transmitting
-   role's §7 polynomial on both ends (GPC for caller, GPA for answerer).
-   Send the acquisition prefix through the symbol layer separately. Start
-   mapping at B1 (§10.1.3.1): 16 all-ones frame words, then data, **without**
-   restarting scrambler, differential rotation, trellis or Table 12 phase.
-2. Pass each 12- or 24-bit frame word, earliest bit in bit 0, to `v34_arm_map`.
-   Feed all eight outputs in order to `v34_arm_send`. The 9600 mapper splits
-   the shell rank using the vendored g2/g4/z8 tables. For these quarter points
-   the two low subset bits are the rotation; Table 13 and Figure 10 reduce
-   the 16-state transition input to `2*(Z & 1) + I1`.
+1. Use `v34_arm_mapper_setup` and `v34_arm_decoder_setup` per direction.
+   Select the same `V34_ARM_<rate>` profile, transmitting role's §7 polynomial
+   (GPC caller, GPA answerer) and trellis (16, 32 or 64). Send the acquisition
+   prefix separately. Start at B1 (§10.1.3.1): P all-ones frames, then data,
+   **without** restarting scrambler, differential rotation, trellis or V0.
+2. Call `v34_arm_frame_bits` before each `v34_arm_map_frame`. Pack three
+   uint32 words, earliest bit in word 0 bit 0. Feed the eight outputs to
+   `v34_arm_send`. The original single-word wrappers support only b ≤ 32
+   and 16 states. The shell tables are trimmed: reject sums beyond z8's
+   generated length before indexing it, even for a damaged frame.
 3. When `v34_arm_receive` returns 1, collect **`rx.corrected`**, not the hard
-   decision. Pass each consecutive pair to `v34_arm_decode`. It minimizes
-   squared distance in each rotation, retains 16 states and traces back 15
-   pairs before differential decoding and inverse shell mapping. Return 0
-   means no complete frame yet. Check/discard the first 16 frame words as
-   B1. An invalid rank returns -1; the following frame may also be corrupt
-   until the 23-bit descrambler self-synchronizes. Keep feeding idle frames
-   through the complete TX/RX path to drain finite tests.
+   decision. Pass each consecutive pair to `v34_arm_decode_frame`. Figures
+   11 and 12 need both checkerboard parities per rotation. The decoder uses
+   the nearest infinite-grid points only if present in the negotiated set;
+   it searches the finite set at the edge. Traceback delays output 15 pairs.
+   Zero means no frame yet; a positive result is the number of recovered bits.
+   Check/discard the first P frame words as B1. Invalid rank returns -1;
+   allow 23 feedback bits for descrambler recovery. Feed idle frames to drain.
+4. For dense modes, initialize a second mapper locally to generate known B1
+   points. Set `v34_arm_carrier_fit_t.count=0` and call `v34_arm_refine` on
+   each of the first 64 received B1 symbols, with the corresponding reference.
+   This measures the residual rotation against a free-running carrier and
+   corrects future decisions only. It requires known B1 alignment.
 
-`make arm-fixed-test` checks both compiled ARM mappers against the independent
-`tools/v34_encoder_oracle.py` on 32,928 raw 2D points per rate per CPU,
-including B1 and repeated V0 wraps. Each decoder recovered 4,096 payload
-frames per rate, exhausting all 12-bit shell ranks at 9600 and all I-bit
-patterns at 4800. The separate +1 Hz filtered loopback recovered 2,880 and
+`make arm-fixed-test` checks all 39 rate/trellis combinations on each ARM
+binary against `tools/v34_encoder_oracle.py` (independent shell enumeration,
+Table 13 and Figures 10–12). The 16-state 4800 and 9600 cases cover 32,928
+raw points and 4,096 decoded payload frames each, exhausting the I triples
+and 12-bit shell ranks respectively. Other cases cover 128 payload frames
+plus B1 and drainage, including an all-ones scrambled rank. The separate +1 Hz filtered loopback recovered 2,880 and
 5,760 payload bits with 33 and 26 intentionally wrong hard decisions
 respectively (GPC 4800, GPA 9600). Those perturbations are injected at the
 soft decoder input, not on the channel. An all-ring-3 frame (rank 65,535)
 was rejected and the second subsequent frame decoded correctly.
 
-Code plus tables including the symbol path: 17,744 bytes ARM7TDMI and 17,688
-ARM926EJ-S. Mapper state is 12 bytes, decoder 380 bytes; total duplex state
-including filters is 3,024 bytes excluding stack, buffers and training data.
-At 9600, 64 steady-state frames added 1,179 and 1,178 ARM instruction slots
-per 2D symbol for mapping plus decoding, about 37.2 million slots/s including
-the symbol path. These are emulated instruction counts, not hardware cycles.
+Native filtered +1 Hz loopbacks (256 frames each) passed 76/78 with Gardner
+alone, 77/78 with automatic decision-aided timing, and 78/78 with the B1
+fit. The remaining 31200/GPA/16-state failure had started at 1,099,535
+instead of 1,342,177 Q32 turns/symbol and accumulated 24 wrong decisions
+by frame 31. Both ARM emulators run filtered 4800/16, 9600/16, 31200/32
+and 33600/64 cases; the complete 78-case filtered matrix is host-only.
+
+Code plus tables: 28,410 bytes ARM7TDMI, 28,326 ARM926EJ-S. Mapper state is
+16 bytes, decoder 2,856 bytes including space for 64 states. Duplex state is
+5,512 bytes excluding stack, buffers and training data (64-byte carrier fit
+and 16-byte reference mapper). At 33600 the 32-state branch fold reduced
+ARM7 mapping + decoding from 5,548 to 4,746 instruction slots per 2D symbol;
+64 states cost 8,914. These are emulated instruction counts, not board cycles.
 
 ## ARM926EJ-S: circular RRC instruction-count benchmark (2027-01-01)
 
