@@ -79,6 +79,7 @@
 #include "spandsp/stdbool.h"
 #endif
 #include "floating_fudge.h"
+#include "v34_t3_rrc.h"
 
 #include "spandsp/telephony.h"
 #include "spandsp/alloc.h"
@@ -13664,31 +13665,7 @@ static complexf_t v90_t3_matched_get_frac(const v34_rx_state_t *s,
 
 static void v90_t3_make_rrc(v34_rx_state_t *s)
 {
-    const double beta = 0.12;       /* V.34 §9: 12% excess bandwidth. */
-    const int centre = V34_V90_T3_RRC_TAPS/2;
-    double power = 0.0;
-    int i;
-
-    for (i = 0;  i < V34_V90_T3_RRC_TAPS;  i++)
-    {
-        double t = (i - centre)/3.0;
-        double h;
-
-        if (fabs(t) < 1e-10)
-            h = 1.0 - beta + 4.0*beta/M_PI;
-        else if (fabs(fabs(4.0*beta*t) - 1.0) < 1e-8)
-            h = beta/sqrt(2.0)*((1.0 + 2.0/M_PI)*sin(M_PI/(4.0*beta))
-                              + (1.0 - 2.0/M_PI)*cos(M_PI/(4.0*beta)));
-        else
-            h = (sin(M_PI*t*(1.0 - beta))
-                 + 4.0*beta*t*cos(M_PI*t*(1.0 + beta)))
-              / (M_PI*t*(1.0 - 16.0*beta*beta*t*t));
-        s->v90_t3_rrc_coeff[i] = (float)h;
-        power += h*h;
-    }
-    power = sqrt(power);
-    for (i = 0;  i < V34_V90_T3_RRC_TAPS;  i++)
-        s->v90_t3_rrc_coeff[i] /= (float)power;
+    v34_t3_rrc_coefficients(s->v90_t3_rrc_coeff, V34_V90_T3_RRC_TAPS);
 #if defined(V34_FIXED_POINT)
     for (int tap = 0;  tap < V34_V90_T3_RRC_TAPS;  tap++)
         s->v90_t3_rrc_coeff_fx[tap] = v34_fx_from_float(s->v90_t3_rrc_coeff[tap], V34_FX_TAP_SHIFT);

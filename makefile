@@ -608,7 +608,15 @@ port_v34_t3_solve_test: port/v34_t3_solve_test.c spandsp-master/src/v34rx_t3_sol
 port_v34_coarse_power_test: port/v34_coarse_power_test.c spandsp-master/src/v34rx_coarse_power.h
 	$(CC) $(CFLAGS) $< -o $@ -lm
 
-port_v34_fixed_convert_test: port/v34_fixed_convert_test.c port/v34_fixed.h
+# Freestanding V.34 §9 receive front end; separate CPU objects, no host rebuild.
+.PHONY: arm-fixed arm-fixed-test
+arm-fixed:
+	$(MAKE) -C port/arm all
+
+arm-fixed-test:
+	$(MAKE) -C port/arm test
+
+port_v34_fixed_convert_test: port/v34_fixed_convert_test.c port/v34_fixed.h port/v34_iq.h
 	$(CC) $(CFLAGS) -DV34_FX_INTEGER_CONVERT=1 $< -o $@ -lm
 
 port_v34_fixed_solve_test: $(PORT_V34_FIXED_SOLVE_TEST_OBJS)

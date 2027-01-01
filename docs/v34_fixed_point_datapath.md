@@ -251,6 +251,32 @@ Arms alternate rather than run in blocks, so a drifting rig cannot masquerade
 as an effect, and each call asserts from the server log that the arm which ran
 is the arm that was asked for.
 
+## Bare-metal ARM7TDMI and ARM926EJ-S front end
+
+`make arm-fixed` builds `port/arm/build/libv34-arm7tdmi.a` (ARMv4T) and
+`libv34-arm926ej-s.a` (ARMv5TE) with Clang and `arm-none-eabi-` binutils.
+It does not switch the desktop build mode. The host compiler generates the
+quarter-wave and 97-tap V.34 §9 RRC tables from the same functions as the
+receiver. The ARM objects have no undefined symbols, including no soft-float,
+libm or libc calls. Code plus read-only tables measured 5,048 and 5,044 bytes
+respectively; each call needs its own 788-byte `v34_arm_rx_t` plus stack.
+
+Include `port/arm/v34_arm.h`. At acquisition call `v34_arm_init(&rx, step)`
+with the negative carrier increment in turns scaled by 2^32. For **each
+analytic T/3 sample**, call `v34_arm_push(&rx, input, &mixed, &matched)`.
+All three complex values use 12 fractional bits; input components must be in
+[-32768, 32768) before scaling. The generator bounds the worst-case RRC gain
+using the absolute tap sum. `mixed` feeds the equalizer, `matched` the timing
+loop. This is not a DS0 input API, nor a full modem: the board must supply
+the analytic input, timing/acquisition, equalization and later stages. The
+hosted receiver still uses its existing mixer and adaptive ring scale.
+
+`make arm-fixed-test PYTHON="$PWD/.venv/bin/python"` needs Unicorn 2. Both
+binaries matched an independent integer reference on 2,048 mixed and matched
+pairs each, including full-scale corners, phase and history wrap, and repeated
+initialization. Unicorn uses TI925T for ARMv4T and ARM926 for ARMv5TE. This
+checks the compiled arithmetic, not board timing or end-to-end interoperability.
+
 ## ARM926EJ-S: circular RRC instruction-count benchmark (2027-01-01)
 
 For the DVF9918-based HT802, the first optimization is the complex 97-tap

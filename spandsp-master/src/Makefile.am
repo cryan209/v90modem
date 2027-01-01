@@ -79,7 +79,7 @@ V32BIS_SOURCES = v32bis.c
 endif
 
 if COND_V34
-V34_SOURCES = v34rx.c \
+V34_SOURCES = v34rx.c v34_t3_rrc.h \
               v34rx_data.c \
               v34rx_phase3.c \
               v34rx_phase4_trn.c \

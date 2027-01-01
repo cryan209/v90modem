@@ -44,7 +44,9 @@
 #ifndef PORT_V34_FIXED_H
 #define PORT_V34_FIXED_H
 
+#if !defined(V34_FX_NO_LIBM)
 #include <math.h>
+#endif
 #include <stdint.h>
 #include <float.h>
 
@@ -52,7 +54,7 @@
 #define V34_FX_RING_SHIFT   14                      /* ring  Q17.14 */
 #define V34_FX_OUT_SHIFT    (V34_FX_TAP_SHIFT + V34_FX_RING_SHIFT - V34_FX_RING_SHIFT)
 
-typedef struct { int32_t re, im; } v34_fx_complex_t;
+#include "v34_iq.h"
 
 /* ARM9 soft-float: avoid converting to double and multiplying/dividing
  * by powers of two in the sample loop. Keep the hardware-FP implementation
@@ -504,6 +506,7 @@ typedef struct
     int32_t sine[V34_FX_SIN_SIZE + 1];      /* quarter wave, Q30 */
 } v34_fx_nco_t;
 
+#if !defined(V34_FX_NO_LIBM)
 static __inline__ void v34_fx_nco_init(v34_fx_nco_t *n, double freq, double rate)
 {
     int i;
@@ -517,6 +520,8 @@ static __inline__ void v34_fx_nco_init(v34_fx_nco_t *n, double freq, double rate
         n->sine[i] = (int32_t) llround(sin(2.0*M_PI*i/(4.0*V34_FX_SIN_SIZE))*1073741824.0);
     /*endfor*/
 }
+
+#endif
 
 /* Quarter-wave lookup with linear interpolation between entries. */
 static __inline__ int32_t v34_fx_sin_q30(const v34_fx_nco_t *n, uint32_t phase)
@@ -548,6 +553,17 @@ static __inline__ void v34_fx_nco_step(v34_fx_nco_t *n, int32_t *cos_q30, int32_
     *sin_q30 = v34_fx_sin_q30(n, n->phase);
     *cos_q30 = v34_fx_sin_q30(n, n->phase + 0x40000000u);
     n->phase += n->inc;
+}
+
+/* Rotate a complex sample by the Q30 carrier, keeping its binary point.
+ * Round once per component. Input vector magnitude must fit int32_t. */
+static __inline__ v34_fx_complex_t v34_fx_mix(v34_fx_complex_t x, int32_t c, int32_t s)
+{
+    const int64_t half = (int64_t) 1 << 29;
+    v34_fx_complex_t y;
+    y.re = (int32_t) (((int64_t)x.re*c - (int64_t)x.im*s + half) >> 30);
+    y.im = (int32_t) (((int64_t)x.re*s + (int64_t)x.im*c + half) >> 30);
+    return y;
 }
 
 /* Complex FIR with real coefficients -- the receive RRC.  coeff is Q1.30,
@@ -607,6 +623,7 @@ static __inline__ v34_fx_complex_t v34_fx_fir(const int32_t *coeff,
  * 2 -- and the FSE's output shift is unchanged, because the product lands at
  * Q(rshift) whatever rshift is.
  */
+#if !defined(V34_FX_NO_LIBM)
 static __inline__ int v34_fx_choose_rshift(float peak)
 {
     int sh = V34_FX_RING_SHIFT;
@@ -624,5 +641,6 @@ static __inline__ int v34_fx_choose_rshift(float peak)
     /*endif*/
     return sh;
 }
+#endif
 
 #endif
