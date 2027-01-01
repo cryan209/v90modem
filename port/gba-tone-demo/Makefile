@@ -8,7 +8,7 @@ build:
 	mkdir -p build
 build/boot.o: boot.s | build
 	$(CC_ARM) $(CFLAGS_ARM) -c $< -o $@
-build/modem_tones.o: modem_tones.c modem_tones.h sine256.h | build
+build/modem_tones.o: modem_tones.c modem_tones.h sine256.h protocol_fixture.h rrc_tables.h | build
 	$(CC_ARM) $(CFLAGS_ARM) -c $< -o $@
 build/gba_main.o: gba_main.c modem_tones.h font5x7.h | build
 	$(CC_ARM) $(CFLAGS_ARM) -c $< -o $@
@@ -22,7 +22,7 @@ clean:
 
 MGBA_PREFIX ?= /opt/homebrew/opt/mgba
 .PHONY: test
-build/test_mgba: test_mgba.c modem_tones.c modem_tones.h sine256.h | build
+build/test_mgba: test_mgba.c modem_tones.c modem_tones.h sine256.h protocol_fixture.h rrc_tables.h | build
 	$(CC) -O2 -I$(MGBA_PREFIX)/include test_mgba.c modem_tones.c -L$(MGBA_PREFIX)/lib -lmgba -Wl,-rpath,$(MGBA_PREFIX)/lib -o $@
 test: build/baud-modem.gba build/test_mgba
 	build/test_mgba build/baud-modem.gba build/actual-speaker.wav

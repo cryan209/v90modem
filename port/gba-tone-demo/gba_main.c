@@ -24,7 +24,7 @@
 #define FINISHED RGB(12,23,18)
 typedef struct {
     uint32_t magic, produced, crc, stage, deadline_misses, repeats, peak;
-    uint32_t source_symbols, source_crc;
+    uint32_t source_symbols, source_crc, up_symbols, up_crc;
 } debug_t;
 #define DEBUG (*(volatile debug_t *)0x02000000)
 static modem_tones_t tones;
@@ -57,17 +57,29 @@ static void draw(void)
     text(12,8,"BAUD MODEM",1,2);
     text(12,28,"GBA / LIVE ARM7 TONE SYNTH",2,1);
     text(12,40,"SCRIPTED LINE - NO REAL CONNECTION",3,1);
+    static const char *const groups[]={
+        "DIAL / V.8","INFO / PROBE","UPSTREAM PH3","DOWNSTREAM PH3",
+        "DIL","PHASE 4","DATA","COMPLETE"
+    };
+    for(unsigned i=0;i<8;i++) {
+        int x=i<4?12:128;
+        int y=53+14*(int)(i<4?i:i-4);
+        PAL[10+i]=MUTED;text(x,y,groups[i],10+i,1);
+    }
+    text(12,116,"SIGNAL PROGRESS",2,1);
     for(unsigned i=0;i<STAGES;i++) {
-        int x=i<8?12:128;
-        int y=53+10*(int)(i<8?i:i-8);
-        PAL[10+i]=MUTED;
-        text(x,y,stage_name[i],10+i,1);
+        PAL[32+i]=MUTED;
+        for(int y=127;y<135;y++)for(int x=12+(int)i*5;x<16+(int)i*5;x++)
+            pixel(x,y,32+i);
     }
     text(12,144,"A RESTART    B STOP",2,1);
 }
 static void status(unsigned stage)
 {
-    for(unsigned i=0;i<STAGES;i++) PAL[10+i]=i==stage?ACTIVE:i<stage?FINISHED:MUTED;
+    unsigned group=stage<=CJ?0:stage<=INFO_A1?1:stage<=UP_JA?2:
+                   stage<=UP_SBAR2?3:stage<=UP_SBAR3?4:stage<=B1D?5:stage<=DATA?6:7;
+    for(unsigned i=0;i<8;i++)PAL[10+i]=i==group?ACTIVE:i<group?FINISHED:MUTED;
+    for(unsigned i=0;i<STAGES;i++)PAL[32+i]=i==stage?ACTIVE:i<stage?FINISHED:MUTED;
     DEBUG.stage=stage;
 }
 static void reset(void)
@@ -76,6 +88,7 @@ static void reset(void)
     DEBUG.produced=0; DEBUG.crc=UINT32_C(2166136261);
     DEBUG.peak=0; DEBUG.deadline_misses=0; DEBUG.repeats++;
     DEBUG.source_symbols=0; DEBUG.source_crc=tones.source_crc;
+    DEBUG.up_symbols=0;DEBUG.up_crc=tones.up_crc;
     status(tones.stage);
 }
 void gba_main(void)
@@ -110,6 +123,7 @@ void gba_main(void)
         }
         FIFO_A=word;
         DEBUG.source_symbols=tones.source_symbols; DEBUG.source_crc=tones.source_crc;
+        DEBUG.up_symbols=tones.up_symbols;DEBUG.up_crc=tones.up_crc;
         if(tones.stage!=DEBUG.stage) status(tones.stage);
         unsigned keys=(~KEYINPUT)&3;
         if((keys&1) && !(previous_keys&1)) reset();

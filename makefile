@@ -1519,3 +1519,14 @@ v90_upstream_slip_test: $(V90_UPSTREAM_SLIP_TEST_OBJS) spandsp
 
 v90_upstream_slip_test.o: CFLAGS += -DHAVE_CONFIG_H -DNDEBUG -D_XOPEN_SOURCE=700 -std=c99
 v90_upstream_slip_test.o: v90_upstream_slip_test.c $(SPANDSP_DIR)/v34rx.c
+
+
+# Native metadata/codeword oracle for the bare-metal GBA tone demonstrator.
+# The generator includes v90.c to compare against private production mapping,
+# so exclude its separately compiled object.
+.PHONY: gba_protocol_fixture
+gba_protocol_fixture: $(filter-out v90.o,$(HEADLESS_OBJS)) spandsp
+	mkdir -p port/gba-tone-demo/build
+	$(CC) $(CFLAGS) port/gba-tone-demo/gen_protocol.c $(filter-out v90.o,$(HEADLESS_OBJS)) -o port/gba-tone-demo/build/gen_protocol $(HEADLESS_LDFLAGS)
+	port/gba-tone-demo/build/gen_protocol > port/gba-tone-demo/build/protocol_fixture.h
+	cp port/gba-tone-demo/build/protocol_fixture.h port/gba-tone-demo/protocol_fixture.h

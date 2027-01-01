@@ -3,20 +3,37 @@
  * A scripted local peer changes stages; no receiver or negotiated call. */
 #include "modem_tones.h"
 #include "sine256.h"
+#include "protocol_fixture.h"
+#include "rrc_tables.h"
 #define STEP(hz) ((uint32_t)(hz) << 19) /* 2^32 / 8192 */
 #define HALF UINT32_C(0x80000000)
 #define PCM_COUNT(n) (((n)*RATE+7999)/8000)
 #define Q14(x) ((x) >> 14)
+#define SYMBOLS(n,baud) (((n)*RATE+(baud)-1)/(baud))
+#define INFO_COUNT(n) SYMBOLS((n)+9,600)
+#define UP_COUNT(n) SYMBOLS(n,3200)
+#define JA_SYMS (6*JA_BITS_N/2)
+#define CP_SYMS(n) (8*(n)/2)
+#define MP_SAMPLES (32*MP_BITS_N/12*6)
 const uint32_t stage_samples[STAGES] = {
-    MS(800), MS(640), MS(1800), MS(2700), MS(900), MS(900), MS(100),
-    MS(240), MS(240), MS(160), MS(400), PCM_COUNT(384),
-    PCM_COUNT(48), PCM_COUNT(8004), MS(800), 0
+    MS(800),MS(640),MS(1800),MS(2700),MS(900),MS(900),MS(100),
+    INFO_COUNT(INFO0A_N),INFO_COUNT(INFO0D_N),MS(240),MS(240),
+    MS(160),MS(400),PCM_COUNT(1280),PCM_COUNT(3200),INFO_COUNT(INFO1D_N),INFO_COUNT(INFO1A_N),
+    UP_COUNT(128),UP_COUNT(16),UP_COUNT(288),UP_COUNT(2048),UP_COUNT(JA_SYMS),
+    PCM_COUNT(384),PCM_COUNT(48),PCM_COUNT(8004),PCM_COUNT(32*72),
+    UP_COUNT(128),PCM_COUNT(12),UP_COUNT(16),PCM_COUNT(6144),
+    UP_COUNT(128),UP_COUNT(16),PCM_COUNT(384),UP_COUNT(CP_SYMS(CPT_BITS_N)),
+    PCM_COUNT(24),PCM_COUNT(8004),PCM_COUNT(MP_SAMPLES),UP_COUNT(CP_SYMS(CP_BITS_N)),
+    PCM_COUNT(MP_SAMPLES),UP_COUNT(CP_SYMS(CPA_BITS_N)),UP_COUNT(10),UP_COUNT(UP_B1_N),
+    PCM_COUNT(12),PCM_COUNT(288),PCM_COUNT(8004),MS(500),0
 };
 const char *const stage_name[STAGES] = {
-    "DIAL TONE", "DTMF 2900", "WAIT ANSWER", "V.8 ANSAM",
-    "V.21 CM", "V.21 JM", "V.21 CJ", "V.34 TONE A",
-    "V.34 TONE B", "V.34 L1 PROBE", "V.34 L2 PROBE",
-    "V.90 SD", "V.90 SD BAR", "V.90 TRN1D", "SIM CONNECT", "DONE"
+    "DIAL TONE","DTMF 2900","WAIT ANSWER","V.8 ANSAM","V.21 CM","V.21 JM","V.21 CJ",
+    "INFO0A","INFO0D","TONE A","TONE B","L1 PROBE","L2 PROBE","PCM L1","PCM L2","INFO1D","INFO1A",
+    "UP S","UP S BAR","UP PP","UP TRN","UP JA","V.90 SD","SD BAR","TRN1D","JD",
+    "UP S","JD PRIME","UP S BAR","DIL","UP S","UP S BAR","RI","CP TRAINING",
+    "RI BAR","TRN2D","MP","CP","MP PRIME","CP PRIME","UP E","UP B1","ED","B1D","DATA 56K",
+    "SIM CONNECT","DONE"
 };
 /* V.8 CM/JM preamble + async 8N1 octets, low channel caller / high
  * channel answer. V.90, V.34, LAPM, PCM role, GSTN access. */
@@ -39,16 +56,46 @@ static int wave(uint32_t *phase, uint32_t step)
     *phase+=step;
     return sine256[idx];
 }
+static void reset_shaper(modem_tones_t *s)
+{
+    s->symbol_phase=RATE;s->history_pos=0;s->symbol_index=0;
+    for(unsigned i=0;i<21;i++) s->hist_i[i]=s->hist_q[i]=0;
+}
+static unsigned is_info(unsigned stage)
+{
+    return stage==INFO_A0||stage==INFO_D0||stage==INFO_A1||stage==INFO_D1;
+}
+static unsigned is_up(unsigned stage)
+{
+    return (stage>=UP_S&&stage<=UP_JA)||stage==UP_S2||stage==UP_SBAR2
+        ||stage==UP_S3||stage==UP_SBAR3||stage==UP_CPT||stage==UP_CP
+        ||stage==UP_CPA||stage==UP_E||stage==UP_B1;
+}
 static void enter(modem_tones_t *s,unsigned stage)
 {
-    s->stage=stage; s->pos=0; s->phase=0; s->phase2=0; s->am=0;
-    s->bit_clock=0; s->bit=0; s->hop=MS(450);
-    s->pcm_phase=RATE; s->pcm_slot=0; s->scrambler=0; s->pcm_value=0;
-    if(stage==L1)
-        for(unsigned i=0;i<21;i++) s->probe_phase[i]=probe_neg[i]?HALF:0;
+    unsigned prev=s->stage;
+    s->stage=stage;s->pos=0;s->phase2=0;s->am=0;
+    s->bit_clock=0;s->bit=0;s->hop=MS(450);
+    s->pcm_phase=RATE;s->pcm_slot=0;s->pcm_value=0;s->msg_pos=0;s->dframe_pos=6;
+    if(!(is_up(prev)&&is_up(stage))) {
+        s->phase=0;
+        reset_shaper(s);
+    } else {
+        /* Preserve the modulator phase/delay across contiguous primary signals. */
+        s->symbol_index=0;s->symbol_phase=RATE;
+    }
+    if(stage==L1||stage==PCM_L1)
+        for(unsigned i=0;i<21;i++)s->probe_phase[i]=probe_neg[i]?HALF:0;
+    if(is_info(stage))s->up_diff=0;
+    if(stage==TRN1D||stage==TRN2D||stage==B1D) {s->scrambler=0;s->sign=0;}
+    if(stage==UP_TRN||stage==UP_CPT) {s->up_scrambler=0;s->up_diff=0;}
+    if(stage==DATA)s->flag_pos=0;
 }
 void tones_reset(modem_tones_t *s) {
-    s->source_symbols=0; s->source_crc=UINT32_C(2166136261); enter(s,DIAL);
+    s->source_symbols=0;s->source_crc=UINT32_C(2166136261);
+    s->up_symbols=0;s->up_crc=UINT32_C(2166136261);s->stage=DONE;
+    s->up_scrambler=0;s->up_diff=0;s->sign=0;s->scrambler=0;
+    enter(s,DIAL);
 }
 static unsigned fsk_bit(unsigned bit, const uint8_t *message)
 {
@@ -66,36 +113,197 @@ static unsigned fsk_bit(unsigned bit, const uint8_t *message)
     if(bit==9) return 1;
     return (message[byte]>>(bit-1))&1u;
 }
-/* V.90 §8.4.4 and §8.4.5: genuine digital-side Sd/Sd-bar and
- * scrambled-ones TRN1d. U_INFO=80; W=96. Convert positive u-law
- * Ucodes to linear, attenuate for the 8-bit speaker, preserve sign.
- * Source clock 8000 DS0/s, held/resampled to the 8192 Hz DAC for
- * listening only (the GBA is not a PCM modem line interface). */
-static int pcm_next(modem_tones_t *s)
+/* Digital side (§8.4, §8.6): source DS0 generation and independent
+ * 8000-to-8192 Hz hold for speaker output. The 6-bit-label data profile
+ * and two-magnitude training profile use no spectral shaping (Sr=0). */
+static unsigned gpc(modem_tones_t *s,unsigned bit)
 {
-    if(s->pcm_phase>=RATE) {
+    unsigned b=bit^(((s->scrambler>>22)^(s->scrambler>>17))&1u);
+    s->scrambler=((s->scrambler<<1)|b)&0x7fffff;
+    return b;
+}
+static uint8_t next_mp_bit(modem_tones_t *s)
+{
+    unsigned b=s->stage==MP?MP_BITS[s->msg_pos]:MPA_BITS[s->msg_pos];
+    if(++s->msg_pos==MP_BITS_N)s->msg_pos=0;
+    return b;
+}
+static unsigned mapper_bit(modem_tones_t *s)
+{
+    if(s->stage==MP||s->stage==MPA)return next_mp_bit(s);
+    if(s->stage==ED)return 0;
+    if(s->stage==DATA) {
+        unsigned bit=(0x7e>>(s->flag_pos&7))&1u;s->flag_pos++;return bit;
+    }
+    return 1;
+}
+static void map_frame(modem_tones_t *s)
+{
+    unsigned k=s->stage==B1D||s->stage==DATA?6:1;
+    for(unsigned i=0;i<6;i++) {
+        s->sign^=gpc(s,mapper_bit(s));
+        s->dframe[i]=(uint8_t)(s->sign?128:0);
+    }
+    for(unsigned i=0;i<6;i++) {
+        unsigned label=0;
+        for(unsigned j=0;j<k;j++)label|=gpc(s,mapper_bit(s))<<j;
+        unsigned u=k==6?88-label:(label?72:88);
+        s->dframe[i]|=(uint8_t)(127-u);
+    }
+    s->dframe_pos=0;
+}
+static uint8_t digital_code(modem_tones_t *s)
+{
+    unsigned u=80,positive=0;
+    switch(s->stage) {
+    case SD:case SD_BAR:
+        u=(s->pcm_slot==1||s->pcm_slot==4)?0:96;
+        positive=(s->pcm_slot<3)^(s->stage==SD_BAR);break;
+    case TRN1D:positive=gpc(s,1);s->sign=positive;break;
+    case JD:case JD_PRIME: {
+        unsigned bit=s->stage==JD?JD_BITS[s->msg_pos]:0;
+        if(++s->msg_pos==JD_BITS_N)s->msg_pos=0;
+        s->sign^=gpc(s,bit);positive=s->sign;break;
+    }
+    case DIL: {
+        const uint8_t train[8]={8,24,40,56,64,72,80,88};
+        /* H=31, segment 192 DS0s, six-sign/tone pattern per Ja. */
+        unsigned segment=s->msg_pos;
+        u=(s->symbol_index&1)?((train[segment]>>4)*16+4):train[segment];
+        positive=s->pcm_slot<3;
+        if(++s->symbol_index==192){s->symbol_index=0;s->msg_pos=(segment+1)&7;}
+        break;
+    }
+    case RI:case RI_BAR:positive=(s->pcm_slot<3)^(s->stage==RI_BAR);break;
+    default:
+        if(s->dframe_pos>=6)map_frame(s);
+        return s->dframe[s->dframe_pos++];
+    }
+    if(++s->pcm_slot==6)s->pcm_slot=0;
+    return (uint8_t)((127-u)|(positive?128:0));
+}
+/* Digital L1/L2: generate the same probe at the actual DS0 clock,
+ * compand to G.711 mu-law and convert back for the local speaker.
+ * The later digital-stage codeword CRC deliberately starts at Sd. */
+static int pcm_probe(modem_tones_t *s)
+{
+    static const uint32_t step[21] = {80530637u,161061274u,241591910u,322122547u,402653184u,563714458u,724775731u,805306368u,885837005u,1046898278u,1127428915u,1207959552u,1369020826u,1449551462u,1530082099u,1610612736u,1691143373u,1771674010u,1852204646u,1932735283u,2013265920u};
+    if(s->pcm_phase>=RATE){
         s->pcm_phase-=RATE;
-        unsigned u, positive;
-        if(s->stage==TRN1D) {
-            positive=1u^(((s->scrambler>>22)^(s->scrambler>>17))&1u);
-            s->scrambler=((s->scrambler<<1)|positive)&0x7fffff;
-            u=80;
-        } else {
-            u=(s->pcm_slot==1 || s->pcm_slot==4)?0:96;
-            positive=(s->pcm_slot<3)^(s->stage==SD_BAR);
-            if(++s->pcm_slot==6) s->pcm_slot=0;
-        }
-        /* Generate the actual DS0 codeword before converting for listening. */
-        uint8_t code=(uint8_t)((127-u)|(positive?128:0));
-        s->source_crc=(s->source_crc^code)*UINT32_C(16777619);
-        s->source_symbols++;
+        int sum=0;
+        for(unsigned i=0;i<21;i++)sum+=wave(&s->probe_phase[i],step[i]);
+        int linear=Q14(sum*(s->stage==PCM_L1?768:384));
+        unsigned a=(unsigned)(linear<0?-linear:linear)+132;
+        if(a>32635)a=32635;
+        unsigned segment=0,limit=256;
+        while(a>=limit&&segment<7){limit<<=1;segment++;}
+        unsigned u=(segment<<4)|((a>>(segment+3))&15);
         unsigned magnitude=((((u&15)*8+132)<<(u>>4))-132+64)>>7;
-        s->pcm_value=positive?(int)magnitude:-(int)magnitude;
+        s->pcm_value=linear<0?-(int)magnitude:(int)magnitude;
     }
     s->pcm_phase+=8000;
     return s->pcm_value;
 }
-
+static int pcm_next(modem_tones_t *s)
+{
+    if(s->pcm_phase>=RATE){
+        s->pcm_phase-=RATE;
+        uint8_t code=digital_code(s);
+        s->source_crc=(s->source_crc^code)*UINT32_C(16777619);s->source_symbols++;
+        unsigned u=127-(code&127);
+        unsigned magnitude=((((u&15)*8+132)<<(u>>4))-132+64)>>7;
+        s->pcm_value=(code&128)?(int)magnitude:-(int)magnitude;
+    }
+    s->pcm_phase+=8000;
+    return s->pcm_value;
+}
+/* 600-baud INFO and the 3200-baud upstream primary channel use a live
+ * fixed-point RRC interpolator, with 64 fractional phases. */
+static unsigned gpa(modem_tones_t *s,unsigned bit)
+{
+    unsigned b=(bit^(s->up_scrambler>>22)^(s->up_scrambler>>4))&1;
+    s->up_scrambler=((s->up_scrambler<<1)|b)&0x7fffff;
+    return b;
+}
+static void info_symbol(modem_tones_t *s,int16_t *re,int16_t *im)
+{
+    const uint8_t *bits;unsigned len;
+    switch(s->stage){
+    case INFO_A0:bits=INFO0A;len=INFO0A_N;break;
+    case INFO_D0:bits=INFO0D;len=INFO0D_N;break;
+    case INFO_A1:bits=INFO1A;len=INFO1A_N;break;
+    default:bits=INFO1D;len=INFO1D_N;break;
+    }
+    *im=0;
+    if(s->symbol_index>=len){*re=0;return;}
+    if(bits[s->symbol_index])s->up_diff^=1;
+    *re=s->up_diff?-16383:16383;
+}
+static void upstream_symbol(modem_tones_t *s,int16_t *re,int16_t *im)
+{
+    static const int16_t constellation[4][2]={{-11585,-11585},{-11585,11585},{11585,11585},{11585,-11585}};
+    unsigned idx=0;
+    if(s->stage==UP_B1) {
+        *re=UP_B1_IQ[s->symbol_index][0];*im=UP_B1_IQ[s->symbol_index][1];
+    } else if(s->stage==UP_PP) {
+        *re=PP_IQ[s->msg_pos][0];*im=PP_IQ[s->msg_pos][1];
+        if(++s->msg_pos==48)s->msg_pos=0;
+    } else if(s->stage==UP_S||s->stage==UP_SBAR||s->stage==UP_S2||
+              s->stage==UP_SBAR2||s->stage==UP_S3||s->stage==UP_SBAR3) {
+        idx=(s->symbol_index&1)?3:0;
+        if(s->stage==UP_SBAR||s->stage==UP_SBAR2||s->stage==UP_SBAR3)idx^=2;
+        *re=constellation[idx][0];*im=constellation[idx][1];
+    } else {
+        const uint8_t *message=0; unsigned len=0;
+        switch(s->stage){
+        case UP_JA:message=JA_BITS;len=JA_BITS_N;break;
+        case UP_CPT:message=CPT_BITS;len=CPT_BITS_N;break;
+        case UP_CP:message=CP_BITS;len=CP_BITS_N;break;
+        case UP_CPA:message=CPA_BITS;len=CPA_BITS_N;break;
+        default:break;
+        }
+        for(unsigned i=0;i<2;i++) {
+            unsigned bit=message?message[s->msg_pos]:1;
+            if(message&&++s->msg_pos==len)s->msg_pos=0;
+            idx|=gpa(s,bit)<<i;
+        }
+        if(s->stage!=UP_TRN)idx=(s->up_diff+idx)&3;
+        s->up_diff=idx;*re=constellation[idx][0];*im=constellation[idx][1];
+    }
+    s->up_crc=(s->up_crc^(uint16_t)*re)*UINT32_C(16777619);
+    s->up_crc=(s->up_crc^(uint16_t)*im)*UINT32_C(16777619);
+    s->up_symbols++;
+}
+static int shaped_next(modem_tones_t *s)
+{
+    unsigned info=is_info(s->stage),n=info?9:21;
+    if(s->symbol_phase>=RATE) {
+        s->symbol_phase-=RATE;
+        int16_t re,im;
+        if(info)info_symbol(s,&re,&im);else upstream_symbol(s,&re,&im);
+        s->hist_i[s->history_pos]=re;s->hist_q[s->history_pos]=im;
+        if(++s->history_pos==n)s->history_pos=0;
+        s->symbol_index++;
+    }
+    unsigned phase=s->symbol_phase>>7;
+    const int16_t *coeff=info?rrc_cc[phase]:rrc_primary[phase];
+    int32_t re=0,im=0;unsigned j=s->history_pos;
+    for(unsigned i=0;i<n;i++){
+        if(j==0)j=n;--j;
+        re+=s->hist_i[j]*coeff[i];im+=s->hist_q[j]*coeff[i];
+    }
+    s->symbol_phase+=info?600:3200;
+    uint32_t p=s->phase;
+    uint32_t step=info?STEP(s->stage==INFO_A0||s->stage==INFO_A1?2400:1200)
+                      :UINT32_C(958698057); /* round(1828.571428 * 2^32/8192) */
+    s->phase+=step;
+    /* I*cos - Q*sin at the carrier. Reduce first to avoid overflow. */
+    int32_t y=Q14(Q14(re)*sine256[(p+UINT32_C(0x40000000))>>24]
+                 -Q14(im)*sine256[p>>24]);
+    int out=Q14(y*(info?56:46));
+    if(info&&(s->stage==INFO_A0||s->stage==INFO_A1))out+=Q14(28*wave(&s->phase2,STEP(1800)));
+    return out;
+}
 int8_t tones_next(modem_tones_t *s)
 {
     if(s->stage==DONE) return 0;
@@ -134,7 +342,9 @@ int8_t tones_next(modem_tones_t *s)
     }
     case TONE_A: case TONE_B:
         if(p==MS(120)) s->phase+=HALF;
-        v=Q14(65*wave(&s->phase,STEP(s->stage==TONE_A?2400u:1200u)));
+        if(s->stage==TONE_A)
+            v=Q14(40*wave(&s->phase,STEP(2400))+45*wave(&s->phase2,STEP(1800)));
+        else v=Q14(65*wave(&s->phase,STEP(1200)));
         break;
     case L1: case L2: {
         int sum=0;
@@ -143,7 +353,14 @@ int8_t tones_next(modem_tones_t *s)
         v=Q14(sum*(s->stage==L1?8:4));
         break;
     }
-    case SD: case SD_BAR: case TRN1D: v=pcm_next(s); break;
+    case PCM_L1:case PCM_L2:v=pcm_probe(s);break;
+    case SD:case SD_BAR:case TRN1D:case JD:case JD_PRIME:case DIL:
+    case RI:case RI_BAR:case TRN2D:case MP:case MPA:case ED:case B1D:case DATA:
+        v=pcm_next(s);break;
+    case INFO_A0:case INFO_D0:case INFO_A1:case INFO_D1:
+    case UP_S:case UP_SBAR:case UP_PP:case UP_TRN:case UP_JA:case UP_S2:
+    case UP_SBAR2:case UP_S3:case UP_SBAR3:case UP_CPT:case UP_CP:case UP_CPA:case UP_E:case UP_B1:
+        v=shaped_next(s);break;
     default: break;
     }
     if(v>127) v=127;
