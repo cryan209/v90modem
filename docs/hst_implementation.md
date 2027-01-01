@@ -1,4 +1,4 @@
-# USRobotics HST: startup and offline channel receivers
+# USRobotics HST: startup, channel receivers and lab data exchange
 
 `AT+MS=HST` still selects the existing automode fallback (V.32bis or
 V.22bis). There is no HST call path in `modem_engine.c` yet.
@@ -289,11 +289,64 @@ make hst-replay-test HST_PYTHON=.venv/bin/python
 The first 1.8 seconds are indexed in `reference-data/hst-training/`; the
 regression does not need the ROMs.
 
+## Streaming 14400 receiver in the probe
+
+`tools/hst_probe_forward_rx.hpp` consumes causal 8 kHz samples directly
+in the probe, starting at our local V.22bis mute. The native codec rate
+change is **not** an input to the receiver. A bounded streaming history
+holds the first training samples; a one-time fit estimates fixed clock
+and carrier slopes and 21 half-symbol-spaced equalizer taps. A disjoint
+844-symbol holdout gates entry to the 128-point slicer. The receiver then
+feeds differential-decoded and descrambled bits into HDLC as samples
+arrive. The initial fit is a lab batch operation; there is no closed-loop
+phase/timing tracking, Viterbi decoder, or reversal reacquisition yet.
+
+The linear, PCMU and PCMA waveform trials each delivered `05 00 08` with
+valid FCS and zero holdout symbol errors; their holdout RMS was 0.074,
+0.102 and 0.110 respectively. Companding now runs in both directions in
+the probe, not just on forward replay. The ROM-free `hst-replay-test`
+feeds the same existing training fixture to both receivers, including
+the shortened window and fixed ±200 ppm / ±4 Hz offsets. Both reject
+silence and the capture stripped of training.
+
+## Byte-exact exchange across the first forward transmit window
+
+With the native answerer kept in the forward role, queue a 23-byte binary
+marker on its DTE. In `--duplex-dte`, the probe reacts to FCS-valid audio
+frames, not trace events:
+
+1. In response to the first native `05 00 08`, send `05 00 08` back.
+2. Collect contiguous `04 <seq>` payloads starting at sequence 1. At
+   sequence 8, send `05 08 08`. The eighth frame completed at about
+   11.094 s and the ninth at 11.262 s in the measured run.
+3. Once sequence 9 arrives, send `08 01 09 08` followed by our eight
+   return bytes (`48 45 4c 4c 4f 00 7e ff`), acknowledging forward
+   sequence 9 while carrying our first return frame. The native peer
+   delivered the eight bytes on its DTE and sent `05 01 08` on the wire.
+
+| Answerer probe arm | Forward bytes recovered / 23 | Return bytes delivered to native DTE / 8 |
+|---|---:|---:|
+| `--duplex-dte` | 23 byte-exact (through sequence 9) | 8 byte-exact |
+| `--duplex-bad-data` (only return data FCS changed) | 23 byte-exact | 0; no `05 01 08` |
+| `--forward-no-start-ack` (omit `05 00 08`, keep valid `05 08 08`) | 15 byte-exact (through sequence 8) | Not sent |
+| `--forward-bad-ack` (valid startup reply, corrupt `05 08 08` FCS) | 15 byte-exact (through sequence 8) | Not sent |
+
+In each control, the native DSP's receive-word tap verified the expected
+presence/absence and FCS of the injected frames. All four ran to 15.5 s
+with no DSP resets, faults or line gaps. The two window controls show
+that merely delivering the `05 08 08` bytes to the DSP does not release
+the ninth frame: both a valid startup reply and a valid window reply
+were required in this profile. This is a bounded exchange with the
+emulated original firmware, not a general ARQ engine or proof of physical
+hardware interoperability.
+
+To reproduce, append `--duplex-dte` (or one control from the table) to the
+native-answerer probe command above. No new ROM-dependent data is needed
+by `make hst-replay-test`.
+
 ## Next step
 
-Move training-directed acquisition into a streaming receiver, with live
-clock/carrier tracking, and identify which return-channel control frames
-actually advance the native peer. Qualify DTE delivery and the opposite
-role separately. Use synchronized captures around reversals to distinguish
-requests, grants and acknowledgments before enabling native HST in the
-engine.
+Implement sequence wrap, retransmission and acknowledgment timers, then
+qualify long transfers before adding the opposite role, reversal and
+reacquisition. Keep `AT+MS=HST` fallback until a callable engine datapump
+has independent peer evidence.

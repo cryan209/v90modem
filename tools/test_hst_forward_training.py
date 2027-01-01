@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Check trained forward RX on a native answerer joined to our 450 bps TX."""
 from pathlib import Path
+import subprocess
 import unittest
 
 import numpy as np
@@ -8,7 +9,8 @@ from scipy import interpolate, signal
 
 from hst_forward_training import decode, read_window
 
-DATA = Path(__file__).resolve().parents[1] / "reference-data/hst-training"
+ROOT = Path(__file__).resolve().parents[1]
+DATA = ROOT / "reference-data/hst-training"
 
 
 class ForwardTrainingTest(unittest.TestCase):
@@ -17,7 +19,16 @@ class ForwardTrainingTest(unittest.TestCase):
         pcm, cls.fs = read_window(DATA / "native-answer-forward.wav", 0, 1.8)
         cls.pcm = np.array(pcm)
 
+    def check_stream(self, audio, no_training=False):
+        args = [str(ROOT / "hst_forward_rx_test")]
+        if no_training:
+            args.append("--no-training")
+        pcm = np.rint(audio).clip(-32768, 32767).astype("<i2")
+        run = subprocess.run(args, input=pcm.tobytes(), capture_output=True, timeout=10)
+        self.assertEqual(run.returncode, 0, run.stdout.decode() + run.stderr.decode())
+
     def check_frame(self, audio):
+        self.check_stream(audio)
         result = decode(audio, self.fs)
         self.assertIsNotNone(result)
         self.assertEqual(result.training_errors, 0)
@@ -46,9 +57,12 @@ class ForwardTrainingTest(unittest.TestCase):
                 self.assertAlmostEqual(result.carrier_hz, 1800/skew + hz, delta=0.03)
 
     def test_no_training(self):
-        self.assertIsNone(decode(np.zeros_like(self.pcm), self.fs))
+        silence = np.zeros_like(self.pcm)
+        self.check_stream(silence, no_training=True)
+        self.assertIsNone(decode(silence, self.fs))
         other = self.pcm.copy()
         other[:int(1.42*self.fs)] = 0  # Keep data, remove the training.
+        self.check_stream(other, no_training=True)
         self.assertIsNone(decode(other, self.fs))
 
 

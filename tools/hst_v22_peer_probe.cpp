@@ -12,6 +12,7 @@ extern "C" {
 
 #include <memory>
 #include "hst_probe_back_tx.hpp"
+#include "hst_probe_forward_rx.hpp"
 
 namespace {
 constexpr int fs = 8000;
@@ -42,7 +43,9 @@ constexpr char adp[] = "01010001011111111110110000101111111111";
 constexpr unsigned period = sizeof(odp) - 1;
 static_assert(period == 38 && sizeof(odp) == sizeof(adp));
 enum class Trial { normal, plain_xid, no_tone_kick, hold_carrier, omit_dm,
-                   back_tx, back_pcmu, back_pcma, back_silent, back_bad_fcs };
+                   back_tx, back_pcmu, back_pcma, back_silent, back_bad_fcs,
+                   duplex_dte, duplex_bad_data, forward_no_start_ack, forward_bad_ack };
+constexpr char dte_marker[]{"FORWARD-PROOF-->19283\x7e\xff"};
 
 // Lab-only gate: distinguish the forward onset from the tail of the
 // answerer's 2400 bps carrier. Watch changes rather than level: the codec
@@ -64,6 +67,49 @@ public:
             started = true;
         }
         return started;
+    }
+};
+
+struct ForwardScore {
+    unsigned frames = 0, startup = 0, sequence = 0, return_acks = 0;
+    Trial trial = Trial::normal;
+    HstProbeBackTx *return_tx = nullptr; // Non-null only in the DTE experiment.
+    std::string delivered;
+    bool failed = false;
+
+    void ack(uint8_t seq, bool corrupt) {
+        if (!return_tx->send_ack(seq, corrupt))
+            failed = true;
+        std::fprintf(stderr, "queue forward ACK %02x%s\n", seq, corrupt ? " (bad FCS control)" : "");
+    }
+    static void frame(void *user, const uint8_t *p, int n, int ok) {
+        auto& s = *static_cast<ForwardScore*>(user);
+        if (!ok || !p || n <= 0)
+            return;
+        ++s.frames;
+        static constexpr uint8_t expected[]{0x05, 0x00, 0x08};
+        if (n == int(sizeof(expected)) && !std::memcmp(p, expected, sizeof(expected))) {
+            if (++s.startup == 1 && s.return_tx && s.trial != Trial::forward_no_start_ack)
+                s.ack(0, false);
+        } else if (n == 3 && p[0] == 0x05 && p[1] == 1 && p[2] == 0x08) {
+            ++s.return_acks;
+        } else if (s.return_tx && n > 2 && p[0] == 0x04 && p[1] == s.sequence+1) {
+            // Only contiguous data counts; retries are not appended twice.
+            ++s.sequence;
+            s.delivered.append(reinterpret_cast<const char*>(p+2), n-2);
+            if (s.sequence == 8)
+                s.ack(8, s.trial == Trial::forward_bad_ack);
+            if (s.sequence == 9 && (s.trial == Trial::duplex_dte || s.trial == Trial::duplex_bad_data)) {
+                if (!s.return_tx->send_dte(s.trial == Trial::duplex_bad_data))
+                    s.failed = true;
+            }
+        }
+        if (s.frames <= 16) {
+            std::fprintf(stderr, "forward RX FCS-valid:");
+            for (int i = 0; i < n; ++i)
+                std::fprintf(stderr, " %02x", p[i]);
+            std::fputc('\n', stderr);
+        }
     }
 };
 
@@ -236,8 +282,9 @@ int main(int argc, char **argv) {
         || (argc == 8 && std::strcmp(argv[6], "--forward-wav"))) {
         std::fprintf(stderr, "usage: %s SUP-ROM DSP-ROM native-role trace.log "
                      "[--plain-xid|--no-2225-kick|--hold-carrier|--omit-dm|"
-                     "--back-tx|--back-pcmu|--back-pcma|--back-silent|--back-bad-fcs] "
-                     "[--forward-wav PATH (with back-channel trials only)]\n", argv[0]);
+                     "--back-tx|--back-pcmu|--back-pcma|--back-silent|--back-bad-fcs|"
+                     "--duplex-dte|--duplex-bad-data|--forward-no-start-ack|--forward-bad-ack] "
+                     "[--forward-wav PATH (with HST waveform trials only)]\n", argv[0]);
         return 2;
     }
     const bool courier_calls = !std::strcmp(argv[3], "caller");
@@ -261,6 +308,14 @@ int main(int argc, char **argv) {
             trial = Trial::back_silent;
         else if (!courier_calls && !std::strcmp(argv[5], "--back-bad-fcs"))
             trial = Trial::back_bad_fcs;
+        else if (!courier_calls && !std::strcmp(argv[5], "--duplex-dte"))
+            trial = Trial::duplex_dte;
+        else if (!courier_calls && !std::strcmp(argv[5], "--duplex-bad-data"))
+            trial = Trial::duplex_bad_data;
+        else if (!courier_calls && !std::strcmp(argv[5], "--forward-no-start-ack"))
+            trial = Trial::forward_no_start_ack;
+        else if (!courier_calls && !std::strcmp(argv[5], "--forward-bad-ack"))
+            trial = Trial::forward_bad_ack;
         else
             return 2;
     }
@@ -289,12 +344,22 @@ int main(int argc, char **argv) {
     bool acquired = false, switched = false;
     const char *wav_path = argc == 8 ? argv[7] : nullptr;
     std::vector<int16_t> forward;
+    const bool dte_trial = trial == Trial::duplex_dte || trial == Trial::duplex_bad_data
+                        || trial == Trial::forward_no_start_ack || trial == Trial::forward_bad_ack;
     ForwardOnset onset;
     std::unique_ptr<HstProbeBackTx> back;
+    ForwardScore forward_score;
+    std::unique_ptr<hst_probe::ForwardRx> forward_rx;
     if (trial == Trial::back_tx || trial == Trial::back_pcmu || trial == Trial::back_pcma
-        || trial == Trial::back_silent || trial == Trial::back_bad_fcs) {
-        back = std::make_unique<HstProbeBackTx>(trial == Trial::back_bad_fcs);
-        if (!back->good())
+        || trial == Trial::back_silent || trial == Trial::back_bad_fcs || dte_trial) {
+        back = std::make_unique<HstProbeBackTx>(trial == Trial::back_bad_fcs, !dte_trial);
+        if (dte_trial) {
+            forward_score.return_tx = back.get();
+            forward_score.trial = trial;
+            board.set_hst_payload(dte_marker, 4800);
+        }
+        forward_rx = std::make_unique<hst_probe::ForwardRx>(ForwardScore::frame, &forward_score);
+        if (!back->good() || !forward_rx->good())
             return 2;
     }
     if (wav_path && !back)
@@ -323,6 +388,14 @@ int main(int argc, char **argv) {
                 forward.push_back(heard);
             int16_t out = peer.advance(heard);
             if (back && peer.muted) {
+                // No codec state is needed to start streaming acquisition.
+                // Only the local V.22bis mute starts the receive window.
+                int16_t received = heard;
+                if (trial == Trial::back_pcmu)
+                    received = ulaw_to_linear(linear_to_ulaw(received));
+                else if (trial == Trial::back_pcma)
+                    received = alaw_to_linear(linear_to_alaw(received));
+                forward_rx->put(received);
                 const bool started = onset.started;
                 if (onset.advance(heard)) {
                     if (!started)
@@ -344,9 +417,9 @@ int main(int argc, char **argv) {
     }, profile, log.get());
     char init[] = "ATX4&A3&N8&H1&K0", dial[] = "ATDT123", answer[] = "ATA";
     char *cmds[] = {init, courier_calls ? dial : answer};
-    if (board.begin(board.message_period(), true, 2, cmds, 9800000))
+    if (board.begin(board.message_period(), true, 2, cmds, dte_trial ? 15000000 : 9800000))
         return 2;
-    while (peer.good() && !board.finished() && dsp.seconds() < 10.5) {
+    while (peer.good() && !board.finished() && dsp.seconds() < (dte_trial ? 15.5 : 10.5)) {
         board.advance();
         const auto [tx, rx] = dsp.rates();
         if (!switched && (courier_calls ? tx == 3000 && rx == 7200 : tx == 7200 && rx == 3000)) {
@@ -365,12 +438,23 @@ int main(int argc, char **argv) {
                 static_cast<unsigned long long>(dsp.faults()), dsp.resets(),
                 static_cast<unsigned long long>(dsp.gaps()));
     if (back) {
+        std::printf("forward_trained=%d holdout_errors=%u rms=%.3f clock=%+.1fppm carrier=%.3fHz data_symbols=%u frames=%u startup_frames=%u\n",
+                    forward_rx->trained, forward_rx->training_errors, forward_rx->training_rms(),
+                    forward_rx->clock_ppm(), forward_rx->carrier_hz(), forward_rx->data_symbols,
+                    forward_score.frames, forward_score.startup);
         const auto report = board.connect_result();
         std::printf("back_started=%d back_acquired=%d native_rx_words=%u valid_markers=%u bad_markers=%u report=%s\n",
                     onset.started, acquired, back->words, back->valid_markers, back->bad_markers,
                     report.empty() ? "(no CONNECT)" : report.c_str());
     }
-    if (!peer.good() || dsp.faults() || dsp.resets() || dsp.gaps())
+    if (dte_trial) {
+        std::printf("dte_sent=%zu forward_bytes=%zu seq=%u startup_acks=%u window_acks=%u bad_window_acks=%u "
+                    "return_dte=%zu return_acks=%u return_data_frames=%u bad_return_data_frames=%u\n",
+                    board.hst_transmitted(), forward_score.delivered.size(), forward_score.sequence,
+                    back->startup_acks, back->window_acks, back->bad_window_acks, board.hst_payload().size(),
+                    forward_score.return_acks, back->valid_dte, back->bad_dte);
+    }
+    if (!peer.good() || forward_score.failed || dsp.faults() || dsp.resets() || dsp.gaps())
         return 1;
     switch (trial) {
     case Trial::plain_xid:
@@ -382,12 +466,37 @@ int main(int argc, char **argv) {
         return !(peer.trained && peer.got_xid && peer.sent_dm && !switched && !peer.muted);
     case Trial::omit_dm:
         return !(peer.trained && peer.got_xid && !peer.sent_dm && !switched && peer.muted);
+    case Trial::duplex_dte:
+    case Trial::duplex_bad_data:
+    case Trial::forward_no_start_ack:
+    case Trial::forward_bad_ack: {
+        const std::string expected(dte_marker);
+        if (!(peer.trained && switched && peer.got_xid && peer.sent_dm && peer.muted && onset.started
+              && forward_rx->trained && forward_score.startup && acquired
+              && board.hst_transmitted() == expected.size()))
+            return 1;
+        if (trial == Trial::duplex_dte || trial == Trial::duplex_bad_data) {
+            if (!(forward_score.delivered == expected && forward_score.sequence == 9
+                  && back->startup_acks == 1 && back->window_acks == 1 && !back->bad_window_acks))
+                return 1;
+            if (trial == Trial::duplex_bad_data)
+                return !board.hst_payload().empty() || forward_score.return_acks || back->valid_dte || back->bad_dte != 1;
+            return !(HstProbeBackTx::matches_dte(board.hst_payload()) && forward_score.return_acks
+                     && back->valid_dte == 1 && !back->bad_dte);
+        }
+        if (forward_score.delivered != expected.substr(0, 15) || forward_score.sequence != 8)
+            return 1;
+        if (trial == Trial::forward_no_start_ack)
+            return back->startup_acks || back->window_acks != 1 || back->bad_window_acks;
+        return back->startup_acks != 1 || back->window_acks || back->bad_window_acks != 1;
+    }
     case Trial::back_tx:
     case Trial::back_pcmu:
     case Trial::back_pcma:
     case Trial::back_silent:
     case Trial::back_bad_fcs:
-        if (!(peer.trained && switched && peer.got_xid && peer.sent_dm && peer.muted && onset.started))
+        if (!(peer.trained && switched && peer.got_xid && peer.sent_dm && peer.muted && onset.started
+              && forward_rx->trained && forward_score.startup == 1))
             return 1;
         if (trial == Trial::back_silent)
             return acquired || back->valid_markers || back->bad_markers;
