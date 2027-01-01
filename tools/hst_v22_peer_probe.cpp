@@ -15,6 +15,27 @@ extern "C" {
 
 namespace {
 constexpr int fs = 8000;
+
+bool write_forward_wav(const char *path, const std::vector<int16_t>& samples) {
+    std::ofstream wav(path, std::ios::binary);
+    auto le = [&](uint32_t n, int bytes) {
+        for (int i = 0; i < bytes; ++i)
+            wav.put(static_cast<char>((n >> (8*i)) & 0xff));
+    };
+    const auto length = static_cast<uint32_t>(samples.size()*2);
+    wav.write("RIFF", 4);
+    le(36 + length, 4);
+    wav.write("WAVEfmt ", 8);
+    le(16, 4); le(1, 2); le(1, 2); // PCM, mono
+    le(fs, 4); le(fs*2, 4); le(2, 2); le(16, 2);
+    wav.write("data", 4);
+    le(length, 4);
+    for (int16_t pcm : samples)
+        le(static_cast<uint16_t>(pcm), 2);
+    wav.close();
+    return !wav.fail();
+}
+
 // V.42 §7.2.1, with the nine additional mark bits observed on SUP0305.
 constexpr char odp[] = "01000100011111111110100010011111111111";
 constexpr char adp[] = "01010001011111111110110000101111111111";
@@ -210,15 +231,18 @@ public:
 } // namespace
 
 int main(int argc, char **argv) {
-    if (argc < 5 || argc > 6 || (std::strcmp(argv[3], "caller") && std::strcmp(argv[3], "answerer"))) {
+    if ((argc != 5 && argc != 6 && argc != 8)
+        || (std::strcmp(argv[3], "caller") && std::strcmp(argv[3], "answerer"))
+        || (argc == 8 && std::strcmp(argv[6], "--forward-wav"))) {
         std::fprintf(stderr, "usage: %s SUP-ROM DSP-ROM native-role trace.log "
                      "[--plain-xid|--no-2225-kick|--hold-carrier|--omit-dm|"
-                     "--back-tx|--back-pcmu|--back-pcma|--back-silent|--back-bad-fcs]\n", argv[0]);
+                     "--back-tx|--back-pcmu|--back-pcma|--back-silent|--back-bad-fcs] "
+                     "[--forward-wav PATH (with back-channel trials only)]\n", argv[0]);
         return 2;
     }
     const bool courier_calls = !std::strcmp(argv[3], "caller");
     Trial trial = Trial::normal;
-    if (argc == 6) {
+    if (argc >= 6) {
         if (courier_calls && !std::strcmp(argv[5], "--plain-xid"))
             trial = Trial::plain_xid;
         else if (!courier_calls && !std::strcmp(argv[5], "--no-2225-kick"))
@@ -262,7 +286,9 @@ int main(int argc, char **argv) {
     std::array<uint8_t, 512> profile;
     profile.fill(255);
     int last_reply = -1;
-    bool acquired = false;
+    bool acquired = false, switched = false;
+    const char *wav_path = argc == 8 ? argv[7] : nullptr;
+    std::vector<int16_t> forward;
     ForwardOnset onset;
     std::unique_ptr<HstProbeBackTx> back;
     if (trial == Trial::back_tx || trial == Trial::back_pcmu || trial == Trial::back_pcma
@@ -271,6 +297,8 @@ int main(int argc, char **argv) {
         if (!back->good())
             return 2;
     }
+    if (wav_path && !back)
+        return 2;
     board.set_native_link([&](uint16_t word) {
         if (word != 0x7f3f)
             std::fprintf(log.get(), "%.4f send %04x\n", dsp.seconds(), word);
@@ -291,6 +319,8 @@ int main(int argc, char **argv) {
         }
         while (dsp.line_due()) {
             const int16_t heard = static_cast<int16_t>(std::clamp(dsp.say()*0.5, -32768., 32767.));
+            if (wav_path && switched)
+                forward.push_back(heard);
             int16_t out = peer.advance(heard);
             if (back && peer.muted) {
                 const bool started = onset.started;
@@ -316,7 +346,6 @@ int main(int argc, char **argv) {
     char *cmds[] = {init, courier_calls ? dial : answer};
     if (board.begin(board.message_period(), true, 2, cmds, 9800000))
         return 2;
-    bool switched = false;
     while (peer.good() && !board.finished() && dsp.seconds() < 10.5) {
         board.advance();
         const auto [tx, rx] = dsp.rates();
@@ -326,6 +355,10 @@ int main(int argc, char **argv) {
             if (!back)
                 break;
         }
+    }
+    if (wav_path && (!switched || forward.empty() || !write_forward_wav(wav_path, forward))) {
+        std::fprintf(stderr, "No forward capture written to %s\n", wav_path);
+        return 2;
     }
     std::printf("native_switch=%d V22bis=%d XID=%d RX_DM=%d TX_DM=%d mute=%d 2225_kick=%d faults=%llu restarts=%u gaps=%llu\n",
                 switched, peer.trained, peer.got_xid, peer.got_dm, peer.sent_dm, peer.muted, peer.kicked,

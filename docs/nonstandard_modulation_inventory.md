@@ -1067,9 +1067,10 @@ up from a program-memory table in the modulator.
 
 ## Remaining first experiments
 
-1. **HST:** build the live forward receiver and grade its FCS while the
-   generated 450 bit/s return channel is active. Exercise the opposite role
-   separately; the native `CONNECT` line alone does not qualify either role.
+1. **HST:** move the training-directed forward replay receiver into a
+   streaming implementation. Both directions have checked physical frames
+   in the answerer probe; qualify the protocol, DTE delivery and opposite
+   role separately. The native `CONNECT` line alone does not qualify either role.
 2. **V.32terbo:** put the measured 512-point receiver behind the existing
    V.32bis front end and keep the extended-R path probe-only until a local
    19200 modem passes bidirectional data with a native peer. `--inherit-v8

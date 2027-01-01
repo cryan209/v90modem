@@ -242,18 +242,58 @@ criterion. This experiment proves one-way 450 bit/s physical-layer frame
 transfer to the original answerer's DSP, not peer DTE delivery, ARQ, or a
 bidirectional HST connection. No `AT+MS` behavior changed.
 
+## Forward receiver trained on original waveforms
+
+In the matched native 14400 call, the first stable forward segment
+(7.712–7.734 s) has three strong lines at 600, 1800 and 3000 Hz, consistent
+with two alternating points rather than a single 1800 Hz answer tone. By
+7.735–7.740 s the 1800 Hz power fraction drops from 46% to 7%.
+
+The following 3096-symbol segment is reproducible: clock the
+`1 + D^18 + D^23` scrambler, seeded with `0x1f7310`, with two mark bits at a
+time and use the output dibit **directly** as the index into the 4800
+constellation. In this training segment, applying the 4800 data differential
+encoder does not match the wire. `tools/hst_forward_training.py` correlates
+against the generated symbols, fits the carrier, sample clock and linear
+equalizer on training only, and checks an independent 844-symbol holdout.
+It then uses that same estimate for the 128-point 14400 data after the
+24-symbol rate segment. It does not use data or CRC to pick an orientation,
+fit the equalizer, or search for a working clock.
+
+In the capture with our synthesized 450 bit/s signal active, long training
+starts 123.6 ms after the codec switch. The holdout had **zero wrong symbols**
+(RMS 0.031); the following 898 data symbols had **zero hard-sliced trellis
+errors** and yielded `05 00 08`, FCS `39 73`. The exact frame also survived
+separate PCMU and PCMA trials (companding in the live back-channel path and
+applied to the captured forward audio before replay). The regression
+recovers it with a shortened acquisition window and with fixed ±200 ppm
+sample-clock offsets plus same-sign ±4 Hz carrier shifts. Silence and data
+without training do not acquire. The original native/native capture also
+passes the training receiver and yields the same initial control frame.
+
+**The silent return-channel control also emits that same forward frame.**
+The two checked directions in the active trial therefore prove physical
+frame transfer, not that the forward frame acknowledges our marker, nor
+DTE delivery or an ARQ exchange. This receiver is offline; it estimates
+fixed slopes and has no live tracking or reacquisition loop.
+
+To reproduce, append `--back-tx --forward-wav artifacts/hst-forward.wav`
+to the native-answerer probe command above. The WAV begins at the codec
+switch, at the actual 8 kHz PCM input to our endpoint. Then run:
+
+```sh
+.venv/bin/python tools/hst_forward_training.py artifacts/hst-forward.wav --duration 1.8
+make hst-replay-test HST_PYTHON=.venv/bin/python
+```
+
+The first 1.8 seconds are indexed in `reference-data/hst-training/`; the
+regression does not need the ROMs.
+
 ## Next step
 
-In the matched native 14400 call above, the forward TX is quiet after the
-7.619 s codec switch. Its first stable segment (7.712–7.734 s) has three
-strong lines at 600, 1800 and 3000 Hz; the 1800 Hz line accounts for 46%
-of the power in 5 ms windows, not the near-100% expected of a single tone.
-By the 7.735–7.740 s window this drops to 7%. Use this short three-line
-segment as a candidate timing marker, not as a verified symbol sequence.
-
-Decode the native answerer's first forward training sequence and build a
-receiver that tracks its carrier and symbol timing, then check forward FCS
-and data while the synthesized back channel is on. Exercise the opposite
-role separately. Use synchronized captures around subsequent reversals to
-distinguish requests, grants and acknowledgments before integrating a live
-HST datapump and ARQ engine.
+Move training-directed acquisition into a streaming receiver, with live
+clock/carrier tracking, and identify which return-channel control frames
+actually advance the native peer. Qualify DTE delivery and the opposite
+role separately. Use synchronized captures around reversals to distinguish
+requests, grants and acknowledgments before enabling native HST in the
+engine.

@@ -410,6 +410,7 @@ hst-replay-test: hst_startup_test
 	./hst_startup_test
 	$(HST_PYTHON) tools/test_hst_backchannel_replay.py
 	$(HST_PYTHON) tools/test_hst_forward_replay.py
+	$(HST_PYTHON) tools/test_hst_forward_training.py
 
 # Optional, uses sibling courier-emu headers and separately supplied local ROMs.
 HST_COURIER_DIR ?= ../courier-emu
