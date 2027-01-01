@@ -1528,5 +1528,5 @@ v90_upstream_slip_test.o: v90_upstream_slip_test.c $(SPANDSP_DIR)/v34rx.c
 gba_protocol_fixture: $(filter-out v90.o,$(HEADLESS_OBJS)) spandsp
 	mkdir -p port/gba-tone-demo/build
 	$(CC) $(CFLAGS) port/gba-tone-demo/gen_protocol.c $(filter-out v90.o,$(HEADLESS_OBJS)) -o port/gba-tone-demo/build/gen_protocol $(HEADLESS_LDFLAGS)
-	port/gba-tone-demo/build/gen_protocol > port/gba-tone-demo/build/protocol_fixture.h
-	cp port/gba-tone-demo/build/protocol_fixture.h port/gba-tone-demo/protocol_fixture.h
+	set -e; for p in 0 1 2 3; do port/gba-tone-demo/build/gen_protocol $$p > port/gba-tone-demo/build/protocol_fixture_$$p.h; done
+	set -e; for p in 0 1 2 3; do cp port/gba-tone-demo/build/protocol_fixture_$$p.h port/gba-tone-demo/protocol_fixture_$$p.h; done

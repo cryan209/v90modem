@@ -12,20 +12,24 @@
 #define SYMBOLS(n,baud) (((n)*RATE+(baud)-1)/(baud))
 #define INFO_COUNT(n) SYMBOLS((n)+9,600)
 #define UP_COUNT(n) SYMBOLS(n,3200)
-#define JA_SYMS (6*JA_BITS_N/2)
+#define JA_SYMS (JA_REPS*JA_BITS_N/2)
 #define CP_SYMS(n) (8*(n)/2)
 #define MP_SAMPLES (32*MP_BITS_N/12*6)
+#define CPT_SPEAKER UP_COUNT(CP_SYMS(CPT_BITS_N))
+#define CPT_DS0 (((CPT_SPEAKER-1)*8000)/RATE+1)
+#define RI_LEAD (384u+(6u-CPT_DS0%6u)%6u)
 const uint32_t stage_samples[STAGES] = {
     MS(800),MS(640),MS(1800),MS(2700),MS(900),MS(900),MS(100),
     INFO_COUNT(INFO0A_N),INFO_COUNT(INFO0D_N),MS(240),MS(240),
     MS(160),MS(400),PCM_COUNT(1280),PCM_COUNT(3200),INFO_COUNT(INFO1D_N),INFO_COUNT(INFO1A_N),
     UP_COUNT(128),UP_COUNT(16),UP_COUNT(288),UP_COUNT(2048),UP_COUNT(JA_SYMS),
-    PCM_COUNT(384),PCM_COUNT(48),PCM_COUNT(8004),PCM_COUNT(32*72),
-    UP_COUNT(128),PCM_COUNT(12),UP_COUNT(16),PCM_COUNT(6144),
-    UP_COUNT(128),UP_COUNT(16),PCM_COUNT(384),UP_COUNT(CP_SYMS(CPT_BITS_N)),
+    PCM_COUNT(384),PCM_COUNT(48),PCM_COUNT(TRN1_SAMPLES),PCM_COUNT(32*72),
+    UP_COUNT(128),PCM_COUNT(12),UP_COUNT(16),PCM_COUNT(DIL_SAMPLES),
+    UP_COUNT(128),UP_COUNT(16),PCM_COUNT(RI_LEAD),CPT_SPEAKER,
     PCM_COUNT(24),PCM_COUNT(8004),PCM_COUNT(MP_SAMPLES),UP_COUNT(CP_SYMS(CP_BITS_N)),
     PCM_COUNT(MP_SAMPLES),UP_COUNT(CP_SYMS(CPA_BITS_N)),UP_COUNT(10),UP_COUNT(UP_B1_N),
-    PCM_COUNT(12),PCM_COUNT(288),PCM_COUNT(8004),MS(500),0
+    PCM_COUNT(12),PCM_COUNT(288),PCM_COUNT(8004),MS(500),
+    MS(400),MS(500),MS(75),MS(400),SYMBOLS(BIS_MS_N,300),MS(75),SYMBOLS(BIS_ACK_N,300),MS(500),0
 };
 const char *const stage_name[STAGES] = {
     "DIAL TONE","DTMF 2900","WAIT ANSWER","V.8 ANSAM","V.21 CM","V.21 JM","V.21 CJ",
@@ -33,7 +37,7 @@ const char *const stage_name[STAGES] = {
     "UP S","UP S BAR","UP PP","UP TRN","UP JA","V.90 SD","SD BAR","TRN1D","JD",
     "UP S","JD PRIME","UP S BAR","DIL","UP S","UP S BAR","RI","CP TRAINING",
     "RI BAR","TRN2D","MP","CP","MP PRIME","CP PRIME","UP E","UP B1","ED","B1D","DATA 56K",
-    "SIM CONNECT","DONE"
+    "SIM CONNECT","V.8BIS WAIT","MRE","GAP","ESR","MS","GAP","ACK1","V.8BIS DONE","DONE"
 };
 /* V.8 CM/JM preamble + async 8N1 octets, low channel caller / high
  * channel answer. V.90, V.34, LAPM, PCM role, GSTN access. */
@@ -71,18 +75,33 @@ static unsigned is_up(unsigned stage)
         ||stage==UP_S3||stage==UP_SBAR3||stage==UP_CPT||stage==UP_CP
         ||stage==UP_CPA||stage==UP_E||stage==UP_B1;
 }
+static unsigned is_digital(unsigned stage)
+{
+    return (stage>=SD&&stage<=JD)||stage==JD_PRIME||stage==DIL||
+        stage==RI||stage==UP_CPT||stage==RI_BAR||stage==TRN2D||
+        stage==MP||stage==MPA||stage==ED||stage==B1D||stage==DATA;
+}
 static void enter(modem_tones_t *s,unsigned stage)
 {
-    unsigned prev=s->stage;
+    unsigned prev=s->stage, prev_slot=s->pcm_slot;
     s->stage=stage;s->pos=0;s->phase2=0;s->am=0;
     s->bit_clock=0;s->bit=0;s->hop=MS(450);
     s->pcm_phase=RATE;s->pcm_slot=0;s->pcm_value=0;s->msg_pos=0;s->dframe_pos=6;
+    if(!(is_digital(prev)&&is_digital(stage)))s->pcm_prev1=s->pcm_prev2=0;
+    if(stage==UP_CPT&&prev==RI)s->pcm_slot=prev_slot;
+    s->dil_sp=s->dil_tp=0;
     if(!(is_up(prev)&&is_up(stage))) {
         s->phase=0;
         reset_shaper(s);
     } else {
         /* Preserve the modulator phase/delay across contiguous primary signals. */
         s->symbol_index=0;s->symbol_phase=RATE;
+    }
+    if(stage==CM) {
+        /* ANSam remains audible briefly while the caller starts CM.
+         * Repeat the answerer's phase and modulation clock, not a new tone. */
+        s->phase2=MS(2700)*STEP(2100);
+        s->am=MS(2700)*STEP(15);
     }
     if(stage==L1||stage==PCM_L1)
         for(unsigned i=0;i<21;i++)s->probe_phase[i]=probe_neg[i]?HALF:0;
@@ -95,7 +114,12 @@ void tones_reset(modem_tones_t *s) {
     s->source_symbols=0;s->source_crc=UINT32_C(2166136261);
     s->up_symbols=0;s->up_crc=UINT32_C(2166136261);s->stage=DONE;
     s->up_scrambler=0;s->up_diff=0;s->sign=0;s->scrambler=0;
+    s->dil_crc=UINT32_C(2166136261);s->pcm_slot=0;
+#ifdef GBA_BIS_ONLY
+    enter(s,BIS_WAIT);
+#else
     enter(s,DIAL);
+#endif
 }
 static unsigned fsk_bit(unsigned bit, const uint8_t *message)
 {
@@ -166,15 +190,19 @@ static uint8_t digital_code(modem_tones_t *s)
         s->sign^=gpc(s,bit);positive=s->sign;break;
     }
     case DIL: {
-        const uint8_t train[8]={8,24,40,56,64,72,80,88};
-        /* H=31, segment 192 DS0s, six-sign/tone pattern per Ja. */
-        unsigned segment=s->msg_pos;
-        u=(s->symbol_index&1)?((train[segment]>>4)*16+4):train[segment];
-        positive=s->pcm_slot<3;
-        if(++s->symbol_index==192){s->symbol_index=0;s->msg_pos=(segment+1)&7;}
+        unsigned segment=s->msg_pos, train=DIL_TRAIN[segment];
+        unsigned chord=train>>4;
+        u=DIL_TP[s->dil_tp]?train:DIL_REF[chord];
+        positive=DIL_SP[s->dil_sp];
+        if(++s->dil_sp==DIL_SP_N)s->dil_sp=0;
+        if(++s->dil_tp==DIL_TP_N)s->dil_tp=0;
+        if(++s->symbol_index==(DIL_H[chord]+1u)*6u){
+            s->symbol_index=0;s->dil_sp=s->dil_tp=0;
+            if(++s->msg_pos==DIL_TRAIN_N)s->msg_pos=0;
+        }
         break;
     }
-    case RI:case RI_BAR:positive=(s->pcm_slot<3)^(s->stage==RI_BAR);break;
+    case RI:case UP_CPT:case RI_BAR:positive=(s->pcm_slot<3)^(s->stage==RI_BAR);break;
     default:
         if(s->dframe_pos>=6)map_frame(s);
         return s->dframe[s->dframe_pos++];
@@ -210,9 +238,19 @@ static int pcm_next(modem_tones_t *s)
         s->pcm_phase-=RATE;
         uint8_t code=digital_code(s);
         s->source_crc=(s->source_crc^code)*UINT32_C(16777619);s->source_symbols++;
+        if(s->stage==DIL)s->dil_crc=(s->dil_crc^code)*UINT32_C(16777619);
         unsigned u=127-(code&127);
-        unsigned magnitude=((((u&15)*8+132)<<(u>>4))-132+64)>>7;
-        s->pcm_value=(code&128)?(int)magnitude:-(int)magnitude;
+        int magnitude=(((u&15)*8+132)<<(u>>4))-132;
+        int linear=(code&128)?magnitude:-magnitude;
+        /* Conservative speaker-monitor smoothing (3-tap unity-gain FIR).
+         * Keep the source DS0 stream untouched and preserve DIL's dynamic
+         * range by allowing all 128 magnitudes before 8-bit quantisation. */
+        int filtered=(linear+6*s->pcm_prev1+s->pcm_prev2)>>3;
+        s->pcm_prev2=s->pcm_prev1;s->pcm_prev1=linear;
+        unsigned shift=s->stage==DIL?8:7;
+        int absval=filtered<0?-filtered:filtered;
+        int sample=(absval+(1<<(shift-1)))>>shift;
+        s->pcm_value=filtered<0?-sample:sample;
     }
     s->pcm_phase+=8000;
     return s->pcm_value;
@@ -307,7 +345,7 @@ static int shaped_next(modem_tones_t *s)
 int8_t tones_next(modem_tones_t *s)
 {
     if(s->stage==DONE) return 0;
-    if(s->pos>=stage_samples[s->stage]) enter(s,s->stage+1);
+    if(s->pos>=stage_samples[s->stage]) enter(s,s->stage==CONNECTED||s->stage==BIS_END?DONE:s->stage+1);
     uint32_t p=s->pos++;
     int v=0;
     switch(s->stage) {
@@ -324,6 +362,25 @@ int8_t tones_next(modem_tones_t *s)
                   38*wave(&s->phase2,STEP(dial_high[d])));
         break;
     }
+    case BIS_MRE:
+        /* V.8bis Table 1/2, initiating MRe at -13.5 dB relative level. */
+        if(p<MS(400))v=Q14(10*wave(&s->phase,STEP(1375))+10*wave(&s->phase2,STEP(2002)));
+        else v=Q14(14*wave(&s->phase,STEP(650)));
+        break;
+    case BIS_ESR:
+        /* ESr segment 1, segment 2 is the V.21(H) mark in BIS_MS. */
+        v=Q14(46*wave(&s->phase,STEP(1529))+46*wave(&s->phase2,STEP(2225)));
+        break;
+    case BIS_MS_FSK:case BIS_ACK_FSK: {
+        unsigned high=s->stage==BIS_MS_FSK;
+        const uint8_t *bits=high?BIS_MS:BIS_ACK;
+        unsigned n=high?BIS_MS_N:BIS_ACK_N;
+        unsigned b=s->bit<n?bits[s->bit]:1;
+        v=Q14(65*wave(&s->phase,STEP(high?(b?1650u:1850u):(b?980u:1180u))));
+        s->bit_clock+=300;
+        if(s->bit_clock>=RATE){s->bit_clock-=RATE;s->bit++;}
+        break;
+    }
     case ANSAM:
         /* V.8 ANSam/: 2100 Hz, 15 Hz AM at 20%, reversals every 450 ms. */
         if(p==s->hop) { s->phase+=HALF; s->hop+=MS(450); }
@@ -333,6 +390,13 @@ int8_t tones_next(modem_tones_t *s)
         unsigned b=fsk_bit(s->bit,s->stage==CM?cm:s->stage==JM?jm:0);
         uint32_t freq=s->stage==JM?(b?1650u:1850u):(b?980u:1180u);
         v=Q14(65*wave(&s->phase,STEP(freq)));
+        if(s->stage==CM && p<MS(300)) {
+            /* Monitor both ends during the initial CM. Fade answerer out
+             * over 20ms rather than add a hard audible cut. */
+            int level=24;
+            if(p>=MS(280))level=(int)((MS(300)-p)*24u>>7);
+            v+=Q14(wave(&s->phase2,STEP(2100))*(level+Q14((level>>2)*wave(&s->am,STEP(15)))));
+        }
         s->bit_clock+=300;
         if(s->bit_clock>=RATE) {
             s->bit_clock-=RATE;
@@ -360,7 +424,11 @@ int8_t tones_next(modem_tones_t *s)
     case INFO_A0:case INFO_D0:case INFO_A1:case INFO_D1:
     case UP_S:case UP_SBAR:case UP_PP:case UP_TRN:case UP_JA:case UP_S2:
     case UP_SBAR2:case UP_S3:case UP_SBAR3:case UP_CPT:case UP_CP:case UP_CPA:case UP_E:case UP_B1:
-        v=shaped_next(s);break;
+        v=shaped_next(s);
+        /* Ri continues from the digital side while the analogue side
+         * transmits CPt. End on a six-symbol frame boundary. */
+        if(s->stage==UP_CPT)v+=pcm_next(s)/2;
+        break;
     default: break;
     }
     if(v>127) v=127;

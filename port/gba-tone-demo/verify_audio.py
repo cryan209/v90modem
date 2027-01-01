@@ -13,6 +13,13 @@ with wave.open(sys.argv[1], "rb") as f:
     rate = f.getframerate()
     samples = struct.unpack("<%dh" % f.getnframes(), f.readframes(f.getnframes()))
 assert rate == 32768
+profile=int(sys.argv[2]) if len(sys.argv)>2 else 0
+bis=int(sys.argv[3]) if len(sys.argv)>3 else 0
+fixture=(Path(__file__).parent/f"protocol_fixture_{profile}.h").read_text()
+def fixture_bits(name):
+    body=re.search(r"static const uint8_t "+name+r"\[\d+\]=\{(.*?)\};",fixture,re.S)[1]
+    return list(map(int,re.findall("[01]",body)))
+
 # 8192 Hz GBA producer; 32768 Hz emulator output. Align to audible onset.
 start = next(i for i, x in enumerate(samples) if abs(x) > 500) + 8
 def ms(n):
@@ -54,6 +61,42 @@ def frame(message):
     return [1] * 10 + [bit for byte in message
                        for bit in [0] + [(byte >> i) & 1 for i in range(8)] + [1]]
 
+if bis:
+    # MRe begins after its mandatory preceding silence. ESR seg2 is the
+    # 30 mark-bit preamble of MS, not an extra 100ms added on.
+    ms_bits=fixture_bits("BIS_MS")
+    ack_bits=fixture_bits("BIS_ACK")
+    lengths=[ms(500),ms(75),ms(400),(len(ms_bits)*8192+299)//300,
+             ms(75),(len(ack_bits)*8192+299)//300]
+    offset=[start]
+    for n in lengths:offset.append(offset[-1]+4*n)
+    for stage,delay,duration,freqs in ((0,.02,.34,(1375,2002)),(0,.415,.07,(650,)),
+                                      (2,.02,.34,(1529,2225)),(3,.01,.08,(1650,))):
+        x=segment(stage,delay,duration)
+        for f in freqs:
+            assert abs(amp(x,f))>10*max(abs(amp(x,f-100)),abs(amp(x,f+100))), (stage,f)
+    def validate_frame(bits):
+        assert bits[:30]==[1]*30
+        assert bits[30:46]==[0,1,1,1,1,1,1,0]*2
+        assert bits[-8:]==[0,1,1,1,1,1,1,0]
+        raw=[];ones=0
+        for bit in bits[46:-8]:
+            if ones==5:
+                assert bit==0;ones=0;continue
+            raw.append(bit);ones=ones+1 if bit else 0
+        assert len(raw)%8==0
+        reg=0xffff
+        for bit in raw:
+            fb=((reg>>15)&1)^bit
+            reg=((reg<<1)&0xffff)^(0x1021 if fb else 0)
+        assert reg==0x1d0f,hex(reg)
+    for stage,bits,f0,f1 in ((3,ms_bits,1850,1650),(5,ack_bits,1180,980)):
+        recovered=decode(stage,len(bits),f0,f1)
+        assert recovered==bits,(stage,sum(a!=b for a,b in zip(recovered,bits)))
+        validate_frame(recovered)
+    print(f"V.8bis actual speaker: MRe and ESr tones, {len(ms_bits)+len(ack_bits)} frame bits exact, MS/ACK(1) FCS valid")
+    sys.exit(0)
+
 cm = frame([0xe0, 0xc1, 0x65, 0x13, 0x10, 0x2a, 0x27, 0x0d]) * 3
 jm = frame([0xe0, 0xc1, 0x65, 0x10, 0x10, 0x2a, 0x47, 0x8d]) * 3
 cj = ([0] * 9 + [1]) * 3
@@ -87,7 +130,7 @@ print("V.34 probe: 21 tones, four spectral nulls, L1/L2 level %.2f dB" % (20*mat
 # Its nine-tap RRC impulse response delays the bit centres ~4 symbols.
 # Absolute polarity is not meaningful for differential PSK: use the known
 # initial fill symbol as reference and check every subsequent transition.
-fixture=(Path(__file__).parent/"protocol_fixture.h").read_text()
+
 info_count=0
 for stage,name,freq in ((7,"INFO0A",2400),(8,"INFO0D",1200),
                         (15,"INFO1D",1200),(16,"INFO1A",2400)):
@@ -119,3 +162,51 @@ for stage in (13,14):
     rms.append(math.sqrt(sum(x*x for x in s)/len(s)))
 assert 1.8<rms[0]/rms[1]<2.2
 print("Digital probe: 21 lines, 4 nulls, L1/L2 %.2f dB"%(20*math.log10(rms[0]/rms[1])))
+# Check the actual captured DIL audio against the descriptor, not a recording.
+# This is independent of the source CRC in test_mgba. Account for the
+# emulator's DAC delay by searching a tiny alignment window.
+def define(name):
+    return int(re.search(r"#define "+name+r" (\d+)",fixture)[1])
+def array(name):
+    body=re.search(r"static const uint8_t "+name+r"\[\d+\]=\{(.*?)\};",fixture,re.S)[1]
+    return [int(v) for v in re.findall(r"\d+",body)]
+def up(n):
+    return (n*8192+3199)//3200
+extra=[up(128),up(16),up(288),up(2048),up(define("JA_REPS")*define("JA_BITS_N")//2),
+       pcm(384),pcm(48),pcm(define("TRN1_SAMPLES")),pcm(32*72),up(128),pcm(12),up(16)]
+dil_start=offset[-1]+4*sum(extra)
+h,ref,sp,tp,train=(array(n) for n in ("DIL_H","DIL_REF","DIL_SP","DIL_TP","DIL_TRAIN"))
+ds=[]
+for u in train:
+    for j in range((h[u>>4]+1)*6):
+        v=u if tp[j%len(tp)] else ref[u>>4]
+        linear=(((v&15)*8+132)<<(v>>4))-132
+        ds.append(linear if sp[j%len(sp)] else -linear)
+ds=(ds*((define("DIL_SAMPLES")+len(ds)-1)//len(ds)))[:define("DIL_SAMPLES")]
+z=[0,0]+ds
+filtered=[(z[i+2]+6*z[i+1]+z[i])>>3 for i in range(len(ds))]
+def quant(x):return (1 if x>=0 else -1)*((abs(x)+128)>>8)
+expected=[quant(filtered[(i*8000)//8192]) for i in range(pcm(len(ds)))]
+# Capture is 4x the GBA sample rate; sparse correlation still covers the
+# full profile, even for the long CX and SmartLink cycles.
+indices=range(24,len(expected)-24,3)
+energy=sum(expected[i]**2 for i in indices)
+def corr(delay):
+    got=[samples[dil_start+4*i+delay] for i in indices]
+    dot=sum(expected[i]*v for i,v in zip(indices,got))
+    return dot/math.sqrt(energy*sum(v*v for v in got))
+best=max(corr(d) for d in range(-20,21))
+assert best>.85,(profile,best)
+print("DIL actual speaker: %d DS0s, correlation %.3f against generated descriptor"%(len(ds),best))
+# The digital side must remain audible under CPt. Check Ri's 1333 1/3 Hz
+# line during the concurrent primary-modulated upstream message.
+cpt_symbols=8*define("CPT_BITS_N")//2
+cpt_samples=up(cpt_symbols)
+cpt_ds0=((cpt_samples-1)*8000)//8192+1
+ri_lead=384+(6-cpt_ds0%6)%6
+cpt_at=dil_start+4*(pcm(len(ds))+up(128)+up(16)+pcm(ri_lead))
+overlap=samples[cpt_at+round(.03*rate):cpt_at+round(.30*rate)]
+ri_line=abs(amp(overlap,8000/6))
+near=max(abs(amp(overlap,f)) for f in (1290,1310,1360,1380))
+assert ri_line>2*near,(ri_line,near)
+print("Concurrent CPt/Ri: digital Ri line %.1fx adjacent spectrum"%(ri_line/near))

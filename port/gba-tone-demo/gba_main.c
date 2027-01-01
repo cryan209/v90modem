@@ -1,6 +1,7 @@
 #include <stdint.h>
 #include "modem_tones.h"
 #include "font5x7.h"
+#include "protocol_fixture.h"
 #define REG16(a) (*(volatile uint16_t *)(a))
 #define REG32(a) (*(volatile uint32_t *)(a))
 #define DISPCNT REG16(0x04000000)
@@ -24,7 +25,7 @@
 #define FINISHED RGB(12,23,18)
 typedef struct {
     uint32_t magic, produced, crc, stage, deadline_misses, repeats, peak;
-    uint32_t source_symbols, source_crc, up_symbols, up_crc;
+    uint32_t source_symbols, source_crc, up_symbols, up_crc, dil_crc;
 } debug_t;
 #define DEBUG (*(volatile debug_t *)0x02000000)
 static modem_tones_t tones;
@@ -55,11 +56,19 @@ static void draw(void)
     PAL[0]=RGB(1,3,5); PAL[1]=RGB(18,31,25); PAL[2]=RGB(13,20,23);
     PAL[3]=RGB(31,23,8);
     text(12,8,"BAUD MODEM",1,2);
-    text(12,28,"GBA / LIVE ARM7 TONE SYNTH",2,1);
+#ifdef GBA_BIS_ONLY
+    text(12,28,"V.8BIS / MRE ESR MS ACK1",2,1);
+#else
+    text(12,28,DIL_NAME,2,1);
+#endif
     text(12,40,"SCRIPTED LINE - NO REAL CONNECTION",3,1);
     static const char *const groups[]={
+#ifdef GBA_BIS_ONLY
+        "WAIT","MRE","GAP","ESR","MS V.21H","GAP","ACK V.21L","COMPLETE"
+#else
         "DIAL / V.8","INFO / PROBE","UPSTREAM PH3","DOWNSTREAM PH3",
         "DIL","PHASE 4","DATA","COMPLETE"
+#endif
     };
     for(unsigned i=0;i<8;i++) {
         int x=i<4?12:128;
@@ -69,15 +78,26 @@ static void draw(void)
     text(12,116,"SIGNAL PROGRESS",2,1);
     for(unsigned i=0;i<STAGES;i++) {
         PAL[32+i]=MUTED;
-        for(int y=127;y<135;y++)for(int x=12+(int)i*5;x<16+(int)i*5;x++)
+#ifdef GBA_BIS_ONLY
+        if(i<BIS_WAIT)continue;
+        unsigned j=i-BIS_WAIT;
+        for(int y=127;y<135;y++)for(int x=12+(int)j*24;x<32+(int)j*24;x++)
             pixel(x,y,32+i);
+#else
+        for(int y=127;y<135;y++)for(int x=12+(int)i*4;x<15+(int)i*4;x++)
+            pixel(x,y,32+i);
+#endif
     }
     text(12,144,"A RESTART    B STOP",2,1);
 }
 static void status(unsigned stage)
 {
+#ifdef GBA_BIS_ONLY
+    unsigned group=stage>=BIS_END?7:stage-BIS_WAIT;
+#else
     unsigned group=stage<=CJ?0:stage<=INFO_A1?1:stage<=UP_JA?2:
                    stage<=UP_SBAR2?3:stage<=UP_SBAR3?4:stage<=B1D?5:stage<=DATA?6:7;
+#endif
     for(unsigned i=0;i<8;i++)PAL[10+i]=i==group?ACTIVE:i<group?FINISHED:MUTED;
     for(unsigned i=0;i<STAGES;i++)PAL[32+i]=i==stage?ACTIVE:i<stage?FINISHED:MUTED;
     DEBUG.stage=stage;
@@ -88,7 +108,7 @@ static void reset(void)
     DEBUG.produced=0; DEBUG.crc=UINT32_C(2166136261);
     DEBUG.peak=0; DEBUG.deadline_misses=0; DEBUG.repeats++;
     DEBUG.source_symbols=0; DEBUG.source_crc=tones.source_crc;
-    DEBUG.up_symbols=0;DEBUG.up_crc=tones.up_crc;
+    DEBUG.up_symbols=0;DEBUG.up_crc=tones.up_crc;DEBUG.dil_crc=tones.dil_crc;
     status(tones.stage);
 }
 void gba_main(void)
@@ -123,7 +143,7 @@ void gba_main(void)
         }
         FIFO_A=word;
         DEBUG.source_symbols=tones.source_symbols; DEBUG.source_crc=tones.source_crc;
-        DEBUG.up_symbols=tones.up_symbols;DEBUG.up_crc=tones.up_crc;
+        DEBUG.up_symbols=tones.up_symbols;DEBUG.up_crc=tones.up_crc;DEBUG.dil_crc=tones.dil_crc;
         if(tones.stage!=DEBUG.stage) status(tones.stage);
         unsigned keys=(~KEYINPUT)&3;
         if((keys&1) && !(previous_keys&1)) reset();
