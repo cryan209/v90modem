@@ -44,6 +44,7 @@ class ForwardRx {
     uint32_t descramble = 0;
     double start = 0, step = nominal, phase_step = 0;
     double best_score = 0, holdout_error = 0;
+    double timing_adjust = 0, phase_adjust = 0;
     bool fitted = false, rejected = false;
 
     static double sinc(double x) { return std::abs(x) < 1e-12 ? 1. : std::sin(pi*x)/(pi*x); }
@@ -98,13 +99,13 @@ class ForwardRx {
     }
     // The complex equalizer absorbs the phase intercept; remove only the
     // estimated phase slope here. The clock is fitted independently.
-    Vector row(int symbol, double d, double c) const {
+    Vector row(int symbol, double d, double c, double timing = 0) const {
         Vector v;
         const double first = symbol-half_taps*0.5;
         C phase = std::polar(1., -c*first);
         const C advance = std::polar(1., -c*0.5);
         for (int j = 0; j < taps; ++j) {
-            v[j] = interp(start + d*(first+j*0.5)) * phase;
+            v[j] = interp(start + timing + d*(first+j*0.5)) * phase;
             phase *= advance;
         }
         return v;
@@ -226,7 +227,9 @@ class ForwardRx {
         }
         return loss < 0.5;
     }
-    void input_symbol(C z) {
+    void input_symbol() {
+        const C rotation = std::polar(1., -phase_adjust);
+        const C z = dot(row(next, step, phase_step, timing_adjust), eq)*rotation;
         int label = 0;
         double dist = std::numeric_limits<double>::infinity();
         for (int i = 0; i < 128; ++i) {
@@ -235,6 +238,21 @@ class ForwardRx {
             if (d < dist) {
                 dist = d;
                 label = i;
+            }
+        }
+        // Keep training slopes as feed-forward terms. Track residual
+        // carrier phase and fractional sample timing using confident data
+        // decisions only. The timing loop uses a symmetric derivative of
+        // the same equalized sample, never adds/drops an input PCM sample.
+        if (dist < 0.81) {
+            const auto p = detail::v17_v32bis_14400_constellation[label];
+            const C point(p.re, p.im);
+            phase_adjust += 0.015*std::imag(z*std::conj(point))/(std::norm(point)+8);
+            if (data_symbols % 4 == 0) {
+                const C early = dot(row(next, step, phase_step, timing_adjust-0.25), eq);
+                const C late = dot(row(next, step, phase_step, timing_adjust+0.25), eq);
+                const C slope = (late-early)*rotation/0.5;
+                timing_adjust -= 0.025*std::real((z-point)*std::conj(slope))/(std::norm(slope)+12);
             }
         }
         const int next_diff = (label >> 1) & 3;
@@ -301,7 +319,7 @@ public:
             if (!fitted)
                 return;
         }
-        while (start + step*(next+half_taps*0.5) + radius + 1 < count) {
+        while (start + timing_adjust + step*(next+half_taps*0.5) + radius + 2 < count) {
             if (next < check_end) {
                 const C q = dot(row(next, step, phase_step), eq);
                 const double e = std::norm(q-reference[next]);
@@ -321,7 +339,7 @@ public:
                 if (rejected)
                     return;
             } else if (next >= long_train + rate_probe) {
-                input_symbol(dot(row(next, step, phase_step), eq));
+                input_symbol();
             }
             ++next;
         }

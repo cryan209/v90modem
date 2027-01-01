@@ -56,6 +56,9 @@ class ForwardTrainingTest(unittest.TestCase):
                 self.assertAlmostEqual(result.clock_ppm, ppm, delta=8)
                 self.assertAlmostEqual(result.carrier_hz, 1800/skew + hz, delta=0.03)
 
+    def test_arq(self):
+        subprocess.run([str(ROOT / "hst_forward_rx_test"), "--arq"], check=True, timeout=10)
+
     def test_no_training(self):
         silence = np.zeros_like(self.pcm)
         self.check_stream(silence, no_training=True)

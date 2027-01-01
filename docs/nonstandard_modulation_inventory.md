@@ -25,7 +25,7 @@ in V.8bis. `%19S2` carries an X2 string.
 | x2 | Asymmetric digital server and byte-exact-bearer analogue client, plus symmetric DS0 mode. Checked traffic against original Courier/I-modem firmware, including client LAPM/V.42bis; rate and role limits remain (`x2_implementation.md`). |
 | V.32bis, V.22(bis), V.21, V.23, Bell 103/212A, V.110, V.120 | wired |
 | **V.32terbo** | No callable datapump. `AT+MS=V32TERBO` falls back to V.32bis. The 19200 probe TX and offline RX have passed data against emulated MICA; local 19200 RX and rate selection are not integrated. |
-| **HST** (USR) | No callable engine datapump; same fallback. In the lab, the streaming probe exchanges byte-exact 14400/450 bit/s DTE markers with the native Courier answerer and advances one transmit window. Both roles pass the V.22bis handoff; only the answerer role has the active HST data proof. Offline replay covers a reversal ([hst_implementation.md](hst_implementation.md)). |
+| **HST** (USR) | No callable engine datapump; same fallback. The streaming probe exchanges byte-exact 14400/450 bit/s DTE markers with the native Courier answerer. Its forward RX passes 36 KiB with sequence wrap and controlled loss recovery. Both roles pass the V.22bis handoff; only the answerer role has active HST data evidence. Offline replay covers a reversal ([hst_implementation.md](hst_implementation.md)). |
 | **V.FC** (Rockwell V.Fast Class) | No callable datapump; same fallback. Original firmware peers exchange markers at 24000/26400 (3200 baud) and 28800 (3429 baud). Signature, frame and trellis code match native vectors; waveform startup and integration remain ([vfc_implementation.md](vfc_implementation.md)). |
 | **MNP 2–5** | Integrated, including MNP5 compression. Independent HSF vectors pass and physical peers have carried byte-exact MNP5. V.42bis **over MNP** is still missing; ordinary V.42bis over LAPM is supported ([mnp.md](mnp.md)). |
 | V.34 with terbo | not applicable to the datapump; it is a V.8/V.34 negotiation switch in MICA (`%15S0` vs `%15S1`) |
@@ -1067,9 +1067,9 @@ up from a program-memory table in the modulator.
 
 ## Remaining first experiments
 
-1. **HST:** build general ARQ and long-transfer coverage from the
-   byte-exact native-answerer probe. Qualify the opposite role and reversal
-   separately. The native `CONNECT` line alone does not qualify either role.
+1. **HST:** add a send window and qualify sustained back-channel data.
+   Qualify the opposite role and reversal separately; the 36 KiB forward
+   proof is against a native answerer that retains the faster channel.
 2. **V.32terbo:** put the measured 512-point receiver behind the existing
    V.32bis front end and keep the extended-R path probe-only until a local
    19200 modem passes bidirectional data with a native peer. `--inherit-v8

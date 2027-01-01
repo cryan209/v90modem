@@ -412,13 +412,14 @@ hst-replay-test: hst_startup_test hst_forward_rx_test
 	$(HST_PYTHON) tools/test_hst_forward_replay.py
 	$(HST_PYTHON) tools/test_hst_forward_training.py
 
-hst_forward_rx_test: tools/hst_forward_rx_test.cpp tools/hst_probe_forward_rx.hpp $(SPANDSP_LIB)
+hst_forward_rx_test: tools/hst_forward_rx_test.cpp tools/hst_probe_forward_rx.hpp tools/hst_probe_forward_arq.hpp $(SPANDSP_LIB)
 	$(CXX) $(CXXFLAGS) -std=c++17 -O2 -I$(SPANDSP_DIR) $(TIFF_CFLAGS) $(JPEG_CFLAGS) \
 		tools/hst_forward_rx_test.cpp $(SPANDSP_LIB) -lm -o $@
 
 # Optional, uses sibling courier-emu headers and separately supplied local ROMs.
 HST_COURIER_DIR ?= ../courier-emu
-hst_v22_peer_probe: tools/hst_v22_peer_probe.cpp tools/hst_probe_back_tx.hpp tools/hst_probe_forward_rx.hpp hst_startup.o \
+hst_v22_peer_probe: tools/hst_v22_peer_probe.cpp tools/hst_probe_back_tx.hpp tools/hst_probe_forward_rx.hpp \
+		tools/hst_probe_forward_arq.hpp hst_startup.o \
 		$(wildcard $(HST_COURIER_DIR)/courieremulib/src/*.hpp) $(SPANDSP_LIB)
 	$(CXX) $(CXXFLAGS) -std=c++17 -O2 -I. -I$(SPANDSP_DIR) $(TIFF_CFLAGS) $(JPEG_CFLAGS) \
 		-isystem $(HST_COURIER_DIR)/courieremulib/src tools/hst_v22_peer_probe.cpp \

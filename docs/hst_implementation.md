@@ -298,8 +298,11 @@ holds the first training samples; a one-time fit estimates fixed clock
 and carrier slopes and 21 half-symbol-spaced equalizer taps. A disjoint
 844-symbol holdout gates entry to the 128-point slicer. The receiver then
 feeds differential-decoded and descrambled bits into HDLC as samples
-arrive. The initial fit is a lab batch operation; there is no closed-loop
-phase/timing tracking, Viterbi decoder, or reversal reacquisition yet.
+arrive. In data mode, confident decisions drive a residual carrier phase
+loop and an early/late equalizer-gradient timing loop; they adjust the
+fractional sampling instant without changing line sample accounting. The
+initial fit is a lab batch operation; there is no Viterbi decoder or
+reversal reacquisition yet.
 
 The linear, PCMU and PCMA waveform trials each delivered `05 00 08` with
 valid FCS and zero holdout symbol errors; their holdout RMS was 0.074,
@@ -344,9 +347,41 @@ To reproduce, append `--duplex-dte` (or one control from the table) to the
 native-answerer probe command above. No new ROM-dependent data is needed
 by `make hst-replay-test`.
 
+## Long forward transfer, sequence wrap, and loss recovery
+
+The answerer probe now has a separate receive-side ARQ test. The original
+supervisor reads a deterministic **36 KiB** binary stream from its simulated
+19,200 bit/s DTE with `&K0`; the probe compares its recovered bytes against that
+independent source. `04 <seq>` and `08 <seq> …` add payload only in contiguous
+order, with an observed **`ff → 00 → 01`** sequence wrap. The probe ACKs the
+contiguous prefix after eight outstanding frames or 100 ms of partial-window
+idle (a local policy, not a measured native timer). It re-ACKs exact recent
+repeats without delivering their bytes again, and discards frames above a hole
+until the native peer replays them.
+
+| Probe option | Result | Loss/replay observation |
+|---|---|---|
+| `--long-forward` | 36,864 byte-exact, 270 contiguous frames, one wrap | No duplicates or out-of-order frames |
+| `--long-forward-loss` | 36,864 byte-exact, 276 contiguous frames, one wrap | Corrupted only the first window ACK (`05 08 08`) and waited for a repeat. First exact repeat arrived 3500.2 ms after the bad ACK was queued; 12 exact repeats were suppressed over the trial. The native receive-word tap records one bad and a later valid window ACK. |
+| `--long-forward-gap` | 36,864 byte-exact, 274 contiguous frames, one wrap | Dropped the first FCS-valid sequence-5 frame at the local ARQ input. Seven out-of-order arrivals were discarded before replay filled the hole. This is a frame-loss test, not a line-noise injection. |
+
+All three completed with zero DSP resets, faults or line gaps. On these
+long calls a frozen forward clock/carrier estimate lost valid frames that
+training-directed offline replay could still read; the decision-directed
+loops were required for the tested streaming setup. The earlier short
+bidirectional and PCMU/PCMA waveform tests still pass. The ROM-free tests
+also exercise the busy ACK slot, wrap, matching and conflicting repeats,
+out-of-order frames, and the partial-window timer.
+
+Use the native-answerer probe command above with one `--long-forward*`
+option. The 100-second simulated deadline is a test bound, not a protocol
+timer. These trials prove receiver-side recovery while the answerer keeps
+the fast channel; they do not qualify a general HST transmitter, long
+back-channel delivery, or hardware.
+
 ## Next step
 
-Implement sequence wrap, retransmission and acknowledgment timers, then
-qualify long transfers before adding the opposite role, reversal and
-reacquisition. Keep `AT+MS=HST` fallback until a callable engine datapump
-has independent peer evidence.
+Qualify sustained back-channel transmission with an actual send window and
+retransmission timers, then the opposite call role and channel reversal.
+Keep `AT+MS=HST` fallback until a callable engine datapump has independent
+peer evidence.
