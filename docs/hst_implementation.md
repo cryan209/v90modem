@@ -172,9 +172,9 @@ make hst_startup_test
 `tools/hst_v22_peer_probe.cpp` replaces one board in the call with our
 vendored SpanDSP V.22bis, HDLC, and `hst_startup` XID. It exchanges only 8 kHz
 line samples with the original SUP0305/DSP0529, at half amplitude each way;
-no replies or DSP state are injected into the native peer. Success is a
-native codec-rate change, **not HST training complete or CONNECT**. The
-probe stops at the rate change and does not transmit either HST waveform.
+no replies or DSP state are injected into the native peer. The default
+probe stops at the native codec-rate change. That result alone does not
+prove HST waveform training or data.
 
 | Native role | One change from the positive run | Observed through end of trial |
 |---|---|---|
@@ -207,11 +207,53 @@ Repeat with `caller` for the other native role. Optional controls are
 `--no-2225-kick` for the native answerer. The probe is not part of `make test`:
 it needs the sibling emulator and local ROMs.
 
+## Generated 450 bit/s back channel against the native answerer
+
+Use the `answerer` probe command above and append `--back-tx` to exercise
+one HST direction after the codec switch. The replacement caller generates
+8-DPSK at 375 Hz and 150 symbols/s with a short root-raised-cosine pulse,
+the observed back-channel differential map and scrambler, and HDLC bits
+from vendored SpanDSP. It sends a short mark lead-in, flags and one
+10-octet test frame (including `00 ff 7e`), without replaying native audio.
+The probe detects renewed activity after a quiet interval, then waits 60 ms
+before transmitting. This is a lab gate, not a measured HST protocol timer
+or a forward QAM detector. In this setup it starts at 7.470 s; the native
+DSP reports back-channel acquisition (`0347`) at 7.617 s.
+
+The native DSP demodulates and descrambles the signal. The probe passively
+grades fresh `3f40`–`3f47` receive words from its host interface, feeding
+the low three bits LSB first into an independent HDLC receiver. Passing
+requires both the DSP acquisition indication and exact frame bytes with a
+valid FCS. These diagnostic words do not drive the waveform or replace
+anything in the original firmware.
+
+| Probe mode | Native RX acquisition | Exact marker at the DSP/host boundary |
+|---|---|---|
+| `--back-tx` | Yes | 1 valid, 0 bad FCS |
+| `--back-pcmu` (one back-channel G.711 round trip) | Yes | 1 valid, 0 bad FCS |
+| `--back-pcma` (one back-channel G.711 round trip) | Yes | 1 valid, 0 bad FCS |
+| `--back-bad-fcs` (only the marker FCS changed) | Yes | 0 valid, 1 bad FCS |
+| `--back-silent` | No | No marker |
+
+All five trials had zero DSP faults, resets or line gaps. **The native
+supervisor printed `CONNECT 14400/ARQ/HST/HST` even with the replacement
+caller silent after DM.** The report is therefore not an acceptance
+criterion. This experiment proves one-way 450 bit/s physical-layer frame
+transfer to the original answerer's DSP, not peer DTE delivery, ARQ, or a
+bidirectional HST connection. No `AT+MS` behavior changed.
+
 ## Next step
 
-Keep the live probe running into asymmetric HST training. Use the native
-caller and answerer to establish the waveform and timing of each direction
-before integrating either into the engine. Use synchronized captures around
-subsequent reversals to distinguish requests, grants and acknowledgments.
-The startup proof and steady-channel decoders are not yet a live HST
-datapump or ARQ engine.
+In the matched native 14400 call above, the forward TX is quiet after the
+7.619 s codec switch. Its first stable segment (7.712–7.734 s) has three
+strong lines at 600, 1800 and 3000 Hz; the 1800 Hz line accounts for 46%
+of the power in 5 ms windows, not the near-100% expected of a single tone.
+By the 7.735–7.740 s window this drops to 7%. Use this short three-line
+segment as a candidate timing marker, not as a verified symbol sequence.
+
+Decode the native answerer's first forward training sequence and build a
+receiver that tracks its carrier and symbol timing, then check forward FCS
+and data while the synthesized back channel is on. Exercise the opposite
+role separately. Use synchronized captures around subsequent reversals to
+distinguish requests, grants and acknowledgments before integrating a live
+HST datapump and ARQ engine.

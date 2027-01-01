@@ -1,7 +1,7 @@
 // Isolated live audio proof of the 1991 Courier's V.22bis -> HST handoff.
 // Requires the sibling courier-emu source and locally supplied SUP0305/DSP0529
-// ROMs. The emulator and this endpoint exchange only line samples. No HST
-// waveform is synthesized here; stop when the native DSP changes codec rates.
+// ROMs. The emulator and this endpoint exchange only line samples. The
+// default trial stops at the codec switch; the back-channel trials continue.
 #include "hst_supervisor.hpp"
 #include "hst_codec.hpp"
 extern "C" {
@@ -11,6 +11,7 @@ extern "C" {
 }
 
 #include <memory>
+#include "hst_probe_back_tx.hpp"
 
 namespace {
 constexpr int fs = 8000;
@@ -19,7 +20,31 @@ constexpr char odp[] = "01000100011111111110100010011111111111";
 constexpr char adp[] = "01010001011111111110110000101111111111";
 constexpr unsigned period = sizeof(odp) - 1;
 static_assert(period == 38 && sizeof(odp) == sizeof(adp));
-enum class Trial { normal, plain_xid, no_tone_kick, hold_carrier, omit_dm };
+enum class Trial { normal, plain_xid, no_tone_kick, hold_carrier, omit_dm,
+                   back_tx, back_pcmu, back_pcma, back_silent, back_bad_fcs };
+
+// Lab-only gate: distinguish the forward onset from the tail of the
+// answerer's 2400 bps carrier. Watch changes rather than level: the codec
+// can sit at DC during the quiet interval. This does not decode forward QAM.
+class ForwardOnset {
+    int previous = 0, quiet = 0, activity = 0, wait = 0;
+public:
+    bool started = false;
+    bool advance(int16_t sample) {
+        const int change = std::abs(int(sample) - previous);
+        previous = sample;
+        if (started)
+            return true;
+        if (quiet < fs/40) {
+            quiet = change < 100 ? quiet + 1 : 0;
+        } else if (activity < 24) {
+            activity = change > 400 ? activity + 1 : std::max(0, activity - 1);
+        } else if (++wait > 60*fs/1000) {
+            started = true;
+        }
+        return started;
+    }
+};
 
 class Peer {
     v22bis_state_t *modem;
@@ -187,7 +212,8 @@ public:
 int main(int argc, char **argv) {
     if (argc < 5 || argc > 6 || (std::strcmp(argv[3], "caller") && std::strcmp(argv[3], "answerer"))) {
         std::fprintf(stderr, "usage: %s SUP-ROM DSP-ROM native-role trace.log "
-                     "[--plain-xid|--no-2225-kick|--hold-carrier|--omit-dm]\n", argv[0]);
+                     "[--plain-xid|--no-2225-kick|--hold-carrier|--omit-dm|"
+                     "--back-tx|--back-pcmu|--back-pcma|--back-silent|--back-bad-fcs]\n", argv[0]);
         return 2;
     }
     const bool courier_calls = !std::strcmp(argv[3], "caller");
@@ -201,6 +227,16 @@ int main(int argc, char **argv) {
             trial = Trial::hold_carrier;
         else if (!courier_calls && !std::strcmp(argv[5], "--omit-dm"))
             trial = Trial::omit_dm;
+        else if (!courier_calls && !std::strcmp(argv[5], "--back-tx"))
+            trial = Trial::back_tx;
+        else if (!courier_calls && !std::strcmp(argv[5], "--back-pcmu"))
+            trial = Trial::back_pcmu;
+        else if (!courier_calls && !std::strcmp(argv[5], "--back-pcma"))
+            trial = Trial::back_pcma;
+        else if (!courier_calls && !std::strcmp(argv[5], "--back-silent"))
+            trial = Trial::back_silent;
+        else if (!courier_calls && !std::strcmp(argv[5], "--back-bad-fcs"))
+            trial = Trial::back_bad_fcs;
         else
             return 2;
     }
@@ -226,6 +262,15 @@ int main(int argc, char **argv) {
     std::array<uint8_t, 512> profile;
     profile.fill(255);
     int last_reply = -1;
+    bool acquired = false;
+    ForwardOnset onset;
+    std::unique_ptr<HstProbeBackTx> back;
+    if (trial == Trial::back_tx || trial == Trial::back_pcmu || trial == Trial::back_pcma
+        || trial == Trial::back_silent || trial == Trial::back_bad_fcs) {
+        back = std::make_unique<HstProbeBackTx>(trial == Trial::back_bad_fcs);
+        if (!back->good())
+            return 2;
+    }
     board.set_native_link([&](uint16_t word) {
         if (word != 0x7f3f)
             std::fprintf(log.get(), "%.4f send %04x\n", dsp.seconds(), word);
@@ -236,9 +281,34 @@ int main(int argc, char **argv) {
             std::fprintf(log.get(), "%.4f reply %04x\n", dsp.seconds(), reply);
             last_reply = reply;
         }
+        if (back && onset.started) {
+            if (!acquired && (reply & 0xfff8) == 0x0340) {
+                acquired = true;
+                std::fprintf(stderr, "%.4f native back RX reports training (%04x)\n", dsp.seconds(), reply);
+            }
+            if (acquired)
+                back->receive_word(reply);
+        }
         while (dsp.line_due()) {
             const int16_t heard = static_cast<int16_t>(std::clamp(dsp.say()*0.5, -32768., 32767.));
-            dsp.hear(peer.advance(heard)*0.5);
+            int16_t out = peer.advance(heard);
+            if (back && peer.muted) {
+                const bool started = onset.started;
+                if (onset.advance(heard)) {
+                    if (!started)
+                        std::fprintf(stderr, "%.4f back-channel trial starts (%s)\n", dsp.seconds(), argv[5]);
+                    if (trial != Trial::back_silent)
+                        out = back->advance();
+                }
+            }
+            // One bearer quantization, only on the generated back channel.
+            // This is a lab test; it does not touch the engine's G.711 path.
+            if (onset.started && trial == Trial::back_pcmu)
+                dsp.hear(ulaw_to_linear(linear_to_ulaw(out/2)));
+            else if (onset.started && trial == Trial::back_pcma)
+                dsp.hear(alaw_to_linear(linear_to_alaw(out/2)));
+            else
+                dsp.hear(out*0.5);
         }
         return reply;
     }, profile, log.get());
@@ -250,16 +320,23 @@ int main(int argc, char **argv) {
     while (peer.good() && !board.finished() && dsp.seconds() < 10.5) {
         board.advance();
         const auto [tx, rx] = dsp.rates();
-        switched = courier_calls ? tx == 3000 && rx == 7200 : tx == 7200 && rx == 3000;
-        if (switched) {
+        if (!switched && (courier_calls ? tx == 3000 && rx == 7200 : tx == 7200 && rx == 3000)) {
+            switched = true;
             std::fprintf(stderr, "%.4f native HST codec %.0f/%.0f Hz\n", dsp.seconds(), tx, rx);
-            break;
+            if (!back)
+                break;
         }
     }
     std::printf("native_switch=%d V22bis=%d XID=%d RX_DM=%d TX_DM=%d mute=%d 2225_kick=%d faults=%llu restarts=%u gaps=%llu\n",
                 switched, peer.trained, peer.got_xid, peer.got_dm, peer.sent_dm, peer.muted, peer.kicked,
                 static_cast<unsigned long long>(dsp.faults()), dsp.resets(),
                 static_cast<unsigned long long>(dsp.gaps()));
+    if (back) {
+        const auto report = board.connect_result();
+        std::printf("back_started=%d back_acquired=%d native_rx_words=%u valid_markers=%u bad_markers=%u report=%s\n",
+                    onset.started, acquired, back->words, back->valid_markers, back->bad_markers,
+                    report.empty() ? "(no CONNECT)" : report.c_str());
+    }
     if (!peer.good() || dsp.faults() || dsp.resets() || dsp.gaps())
         return 1;
     switch (trial) {
@@ -272,6 +349,18 @@ int main(int argc, char **argv) {
         return !(peer.trained && peer.got_xid && peer.sent_dm && !switched && !peer.muted);
     case Trial::omit_dm:
         return !(peer.trained && peer.got_xid && !peer.sent_dm && !switched && peer.muted);
+    case Trial::back_tx:
+    case Trial::back_pcmu:
+    case Trial::back_pcma:
+    case Trial::back_silent:
+    case Trial::back_bad_fcs:
+        if (!(peer.trained && switched && peer.got_xid && peer.sent_dm && peer.muted && onset.started))
+            return 1;
+        if (trial == Trial::back_silent)
+            return acquired || back->valid_markers || back->bad_markers;
+        if (trial == Trial::back_bad_fcs)
+            return !acquired || back->valid_markers || back->bad_markers != 1;
+        return !acquired || back->valid_markers != 1 || back->bad_markers;
     case Trial::normal:
         return !(peer.trained && switched && peer.got_xid
                  && (courier_calls ? peer.got_dm : peer.sent_dm && peer.muted));

@@ -25,7 +25,7 @@ in V.8bis. `%19S2` carries an X2 string.
 | x2 | Asymmetric digital server and byte-exact-bearer analogue client, plus symmetric DS0 mode. Checked traffic against original Courier/I-modem firmware, including client LAPM/V.42bis; rate and role limits remain (`x2_implementation.md`). |
 | V.32bis, V.22(bis), V.21, V.23, Bell 103/212A, V.110, V.120 | wired |
 | **V.32terbo** | No callable datapump. `AT+MS=V32TERBO` falls back to V.32bis. The 19200 probe TX and offline RX have passed data against emulated MICA; local 19200 RX and rate selection are not integrated. |
-| **HST** (USR) | No callable datapump; same fallback. The active V.22bis probe switches native Courier firmware into HST in both roles. Offline 14400/450 bit/s replay recovers exact payloads across a reversal ([hst_implementation.md](hst_implementation.md)). |
+| **HST** (USR) | No callable datapump; same fallback. The probe switches the native Courier into HST in both roles and sends a checked 450 bit/s frame to the native answerer DSP. Offline 14400/450 bit/s replay recovers exact payloads across a reversal ([hst_implementation.md](hst_implementation.md)). |
 | **V.FC** (Rockwell V.Fast Class) | No callable datapump; same fallback. Original firmware peers exchange markers at 24000/26400 (3200 baud) and 28800 (3429 baud). Signature, frame and trellis code match native vectors; waveform startup and integration remain ([vfc_implementation.md](vfc_implementation.md)). |
 | **MNP 2–5** | Integrated, including MNP5 compression. Independent HSF vectors pass and physical peers have carried byte-exact MNP5. V.42bis **over MNP** is still missing; ordinary V.42bis over LAPM is supported ([mnp.md](mnp.md)). |
 | V.34 with terbo | not applicable to the datapump; it is a V.8/V.34 negotiation switch in MICA (`%15S0` vs `%15S1`) |
@@ -1067,8 +1067,9 @@ up from a program-memory table in the modulator.
 
 ## Remaining first experiments
 
-1. **HST:** advance the existing live V.22bis proof into asymmetric training;
-   capture the native first symbols and data handoff separately in each role.
+1. **HST:** build the live forward receiver and grade its FCS while the
+   generated 450 bit/s return channel is active. Exercise the opposite role
+   separately; the native `CONNECT` line alone does not qualify either role.
 2. **V.32terbo:** put the measured 512-point receiver behind the existing
    V.32bis front end and keep the extended-R path probe-only until a local
    19200 modem passes bidirectional data with a native peer. `--inherit-v8

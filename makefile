@@ -413,7 +413,7 @@ hst-replay-test: hst_startup_test
 
 # Optional, uses sibling courier-emu headers and separately supplied local ROMs.
 HST_COURIER_DIR ?= ../courier-emu
-hst_v22_peer_probe: tools/hst_v22_peer_probe.cpp hst_startup.o \
+hst_v22_peer_probe: tools/hst_v22_peer_probe.cpp tools/hst_probe_back_tx.hpp hst_startup.o \
 		$(wildcard $(HST_COURIER_DIR)/courieremulib/src/*.hpp) $(SPANDSP_LIB)
 	$(CXX) $(CXXFLAGS) -std=c++17 -O2 -I. -I$(SPANDSP_DIR) $(TIFF_CFLAGS) $(JPEG_CFLAGS) \
 		-isystem $(HST_COURIER_DIR)/courieremulib/src tools/hst_v22_peer_probe.cpp \
