@@ -17,7 +17,10 @@
 
 #include <math.h>
 #include <string.h>
-#if defined(EMBEDDED_SHARED_LS_SCRATCH)
+#if defined(EMBEDDED_ADAPTIVE_WORKSPACE)
+#include <stdlib.h>
+static void pf_free(double **p) { free(*p); }
+#elif defined(EMBEDDED_SHARED_LS_SCRATCH)
 #include "embedded/scratch.h"
 _Static_assert(2*V92_PF_MAX_W*V92_PF_MAX_W <= EMBEDDED_LS_DOUBLES, "prefilter scratch too small");
 _Static_assert(V92_PF_CH*V92_PF_CH <= EMBEDDED_LS_DOUBLES, "channel scratch too small");
@@ -84,7 +87,9 @@ static double step_at(const double *levels, double r)
 bool v92_pf_fit_channel(v92_pf_channel_t *ch, const double *r, const double *t,
                         int n, const double *levels)
 {
-#if defined(EMBEDDED_SHARED_LS_SCRATCH)
+#if defined(EMBEDDED_ADAPTIVE_WORKSPACE)
+    double *a __attribute__((cleanup(pf_free))) = NULL;
+#elif defined(EMBEDDED_SHARED_LS_SCRATCH)
     double *a = embedded_ls_scratch;
 #else
     static double a[V92_PF_CH*V92_PF_CH];
@@ -94,6 +99,10 @@ bool v92_pf_fit_channel(v92_pf_channel_t *ch, const double *r, const double *t,
 
     if (!ch || !r || !t || n < 4*V92_PF_CH)
         return false;
+#ifdef EMBEDDED_ADAPTIVE_WORKSPACE
+    a = malloc(V92_PF_CH*V92_PF_CH*sizeof(double));
+    if (!a) return false;
+#endif
     memset(ch, 0, sizeof(*ch));
     memset(a, 0, V92_PF_CH*V92_PF_CH*sizeof(double));
     memset(v, 0, sizeof(v));
@@ -145,7 +154,10 @@ bool v92_pf_design(v92_pf_design_t *out, const v92_pf_channel_t *ch,
                    int lw, int lb)
 {
     enum { KMAX = V92_PF_CH + V92_PF_MAX_W - 1 };
-#if defined(EMBEDDED_SHARED_LS_SCRATCH)
+#if defined(EMBEDDED_ADAPTIVE_WORKSPACE)
+    double *base __attribute__((cleanup(pf_free))) = NULL;
+    double *a;
+#elif defined(EMBEDDED_SHARED_LS_SCRATCH)
     double *base = embedded_ls_scratch;
     double *a = base + V92_PF_MAX_W*V92_PF_MAX_W;
 #else
@@ -160,6 +172,11 @@ bool v92_pf_design(v92_pf_design_t *out, const v92_pf_channel_t *ch,
 
     if (!out || !ch || lw < 1 || lw > V92_PF_MAX_W || lb < 0 || lb > V92_PF_MAX_B)
         return false;
+#ifdef EMBEDDED_ADAPTIVE_WORKSPACE
+    base = malloc(2*(size_t)lw*lw*sizeof(double));
+    if (!base) return false;
+    a = base + (size_t)lw*lw;
+#endif
     memset(out, 0, sizeof(*out));
     /* base = H'H + s^2 I (Toeplitz in the channel's autocorrelation). */
     for (int i = 0; i < lw; i++)

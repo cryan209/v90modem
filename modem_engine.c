@@ -1962,7 +1962,37 @@ static void v90_concede_to_v34_locked(const char *why)
     g_mod = ME_MOD_V34;
 }
 
-static v92_p3_rx_t    g_v92_p3_rx;
+/* V.92 §9.5.1: only the selected digital PCM-upstream role needs
+ * this Phase 3 receiver. Keep its trained equaliser through data and
+ * rate renegotiation (§9.8); release it on call/retrain reset. */
+#ifdef EMBEDDED_ADAPTIVE_WORKSPACE
+static v92_p3_rx_t *g_v92_p3_storage;
+#define g_v92_p3_rx (*g_v92_p3_storage)
+#define V92_P3_RX_READY (g_v92_p3_storage != NULL)
+#else
+static v92_p3_rx_t g_v92_p3_rx;
+#define V92_P3_RX_READY true
+#endif
+static void v92_p3_workspace_reset(void)
+{
+#ifdef EMBEDDED_ADAPTIVE_WORKSPACE
+    free(g_v92_p3_storage);
+    g_v92_p3_storage = NULL;
+#else
+    v92_p3_rx_init(&g_v92_p3_rx);
+#endif
+}
+static bool v92_p3_workspace_start(void)
+{
+#ifdef EMBEDDED_ADAPTIVE_WORKSPACE
+    if (!g_v92_p3_storage)
+        g_v92_p3_storage = malloc(sizeof(*g_v92_p3_storage));
+    if (!g_v92_p3_storage)
+        return false;
+#endif
+    v92_p3_rx_init(&g_v92_p3_rx);
+    return true;
+}
 static bool           g_v92_p3_rx_active = false;
 static bool           g_v92_p3_rx_result_applied = false;
 static bool           g_v92_p3_rx_failure_logged = false;
@@ -2077,10 +2107,41 @@ static bool           g_v92_upstream_keep_fb = false;
 /* V.92 6.4.2 prefilter design (v92_prefilter.h): TRN2u's raw A/D samples
  * and its four-level decisions, by symbol, since the last Phase 4 re-solve. */
 #define V92_PF_CAPTURE 4096
-static double         g_v92_pf_r[V92_PF_CAPTURE];
-static double         g_v92_pf_t[V92_PF_CAPTURE];
-static int            g_v92_pf_n = 0;          /* symbols captured (ring) */
-static bool           g_v92_pf_logged = false;
+static int g_v92_pf_n = 0; /* symbols captured (ring) */
+static bool g_v92_pf_logged = false;
+#ifdef EMBEDDED_ADAPTIVE_WORKSPACE
+static double *g_v92_pf_r, *g_v92_pf_t;
+static void v92_pf_workspace_reset(void)
+{
+    free(g_v92_pf_r); g_v92_pf_r = NULL;
+    free(g_v92_pf_t); g_v92_pf_t = NULL;
+    g_v92_pf_n = 0;
+    g_v92_pf_logged = false;
+}
+static bool v92_pf_workspace_start(void)
+{
+    const char *log = getenv("ME_V92_PF_LOG");
+    const char *compat = getenv("ME_V92_SIPPY_COMPAT");
+    bool diagnostic = log && atoi(log) > 0;
+    bool grid = compat && !strcmp(compat, "1");
+    v92_pf_workspace_reset();
+    if (diagnostic || grid)
+        g_v92_pf_r = malloc(V92_PF_CAPTURE*sizeof(double));
+    if (diagnostic)
+        g_v92_pf_t = malloc(V92_PF_CAPTURE*sizeof(double));
+    if (((diagnostic || grid) && !g_v92_pf_r) || (diagnostic && !g_v92_pf_t)) {
+        v92_pf_workspace_reset();
+        return false;
+    }
+    return true;
+}
+static void v92_pf_tmp_release(double **p) { free(*p); }
+#else
+static double g_v92_pf_r[V92_PF_CAPTURE];
+static double g_v92_pf_t[V92_PF_CAPTURE];
+static void v92_pf_workspace_reset(void) {}
+static bool v92_pf_workspace_start(void) { return true; }
+#endif
 /* V.92 9.8 rate renegotiation, digital-initiated, to redesign the PCM
  * upstream CPd on the noise data mode measures (TRN2u cannot see it: its
  * 4-point levels sit on wide G.711 steps; docs/v92_quick_connect.md).
@@ -2400,7 +2461,20 @@ static int g_v91_rx_phil_count;
 static int g_v91_tx_phil_sent;
 static uint8_t g_v91_local_drn;
 static uint8_t g_v91_peer_drn;
+/* V.91 §8.2 startup codewords are dead once B1 has left the sender.
+ * Allocate for startup/retrain, not while another modulation is active. */
+#ifdef EMBEDDED_ADAPTIVE_WORKSPACE
+static uint8_t *g_v91_startup_tx;
+#else
 static uint8_t g_v91_startup_tx[V91_LIVE_TX_MAX];
+#endif
+static void v91_startup_workspace_release(void)
+{
+#ifdef EMBEDDED_ADAPTIVE_WORKSPACE
+    free(g_v91_startup_tx);
+    g_v91_startup_tx = NULL;
+#endif
+}
 static int g_v91_startup_tx_len;
 static int g_v91_startup_tx_pos;
 static v91_live_tx_stage_t g_v91_tx_stage;
@@ -2667,6 +2741,7 @@ static int v91_live_build_tail(v91_state_t *state, uint8_t *out, int out_cap)
 
 static void v91_live_reset(void)
 {
+    v91_startup_workspace_release();
     memset(&g_v91_tx, 0, sizeof(g_v91_tx));
     memset(&g_v91_rx, 0, sizeof(g_v91_rx));
     g_v91_startup_tx_len = 0;
@@ -2739,6 +2814,11 @@ static bool v91_live_begin_startup_locked(bool keep_clock)
     long long rx_abs = g_v91_rx_abs_pos;
 
     v91_live_reset();
+#ifdef EMBEDDED_ADAPTIVE_WORKSPACE
+    g_v91_startup_tx = malloc(V91_LIVE_TX_MAX);
+    if (!g_v91_startup_tx)
+        return false;
+#endif
     if (keep_clock) {
         g_v91_tx_abs_pos = tx_abs;
         g_v91_rx_abs_pos = rx_abs;
@@ -2810,7 +2890,7 @@ static bool v91_live_begin_startup_locked(bool keep_clock)
     g_v91_startup_tx_len = v91_live_build_startup(law,
                                                   &g_v91_tx,
                                                   g_v91_startup_tx,
-                                                  sizeof(g_v91_startup_tx),
+                                                  V91_LIVE_TX_MAX,
                                                   keep_clock);
     v91_init(&g_v91_rx, law, V91_MODE_TRANSPARENT);
     g_v91_tx.sippy_compat = g_v91_rx.sippy_compat = parse_env_int("ME_V91_SIPPY_COMPAT", 0) != 0;
@@ -2870,6 +2950,7 @@ static void v91_live_escape_to_v34_locked(const char *why)
     ME_LOG("[ME] V.91 start-up abandoned (%s): escaping to V.34\n", why);
     trace_phase("V91 escape to V34: %s", why);
     g_v91_retraining = false;
+    v91_startup_workspace_release();
     start_v34_training();
 }
 
@@ -3048,6 +3129,7 @@ static bool v91_live_activate_tx_data_locked(void)
     g_v91_data_tx_bytes = (int)g_v91_peer_drn + 20;
     g_v91_data_tx_pos = V91_LIVE_DATA_CODEWORDS;
     g_v91_tx_data_live = true;
+    v91_startup_workspace_release();
     return true;
 }
 
@@ -3111,7 +3193,7 @@ static bool v91_live_tx_refill_locked(void)
             bool phil_next;
 
             len = v91_live_build_info_ack_eu_dil(&g_v91_tx, g_v91_startup_tx,
-                                                 (int)sizeof(g_v91_startup_tx),
+                                                 (int)V91_LIVE_TX_MAX,
                                                  &phil_next);
             if (len <= 0)
                 return false;
@@ -3126,7 +3208,7 @@ static bool v91_live_tx_refill_locked(void)
 
             v91_live_fill_info(&info, g_v91_tx.law, false);
             len = v91_tx_info_codewords(&g_v91_tx, g_v91_startup_tx,
-                                        (int)sizeof(g_v91_startup_tx), &info);
+                                        (int)V91_LIVE_TX_MAX, &info);
             if (len <= 0)
                 return false;
             g_v91_startup_tx_len = len;
@@ -3140,7 +3222,7 @@ static bool v91_live_tx_refill_locked(void)
          * (7.10). */
         if (g_v91_peer_j_valid) {
             len = v91_live_build_em_dil(&g_v91_tx, &g_v91_peer_j, g_v91_startup_tx,
-                                        (int)sizeof(g_v91_startup_tx));
+                                        (int)V91_LIVE_TX_MAX);
             if (len <= 0)
                 return false;
             g_v91_startup_tx_len = len;
@@ -3151,7 +3233,7 @@ static bool v91_live_tx_refill_locked(void)
         if (g_v91_tx_phil_sent >= V91_LIVE_SCR_MAX_SYMBOLS)
             return false;
         len = v91_tx_phil_codewords(&g_v91_tx, g_v91_startup_tx,
-                                    (int)sizeof(g_v91_startup_tx),
+                                    (int)V91_LIVE_TX_MAX,
                                     VPCM_CP_FRAME_INTERVALS,
                                     g_v91_local_specify || g_v91_tx_phil_sent > 0);
         if (len != VPCM_CP_FRAME_INTERVALS)
@@ -3163,7 +3245,7 @@ static bool v91_live_tx_refill_locked(void)
     case V91_LIVE_TX_SCRIPT:
         /* Fixed script drained: start the SCR run (GPC reset). */
         len = v91_tx_scr_codewords(&g_v91_tx, g_v91_startup_tx,
-                                   (int)sizeof(g_v91_startup_tx),
+                                   (int)V91_LIVE_TX_MAX,
                                    V91_LIVE_SCR_FIRST_SYMBOLS);
         if (len != V91_LIVE_SCR_FIRST_SYMBOLS)
             return false;
@@ -3183,7 +3265,7 @@ static bool v91_live_tx_refill_locked(void)
         /* Keep the line filled with SCR (no GPC reset) while the peer's
          * DIL is still arriving. */
         len = v91_tx_phil_codewords(&g_v91_tx, g_v91_startup_tx,
-                                    (int)sizeof(g_v91_startup_tx),
+                                    (int)V91_LIVE_TX_MAX,
                                     VPCM_CP_FRAME_INTERVALS, true);
         if (len != VPCM_CP_FRAME_INTERVALS)
             return false;
@@ -3203,7 +3285,7 @@ static bool v91_live_tx_refill_locked(void)
                 return false;
             }
             len = v91_tx_phil_codewords(&g_v91_tx, g_v91_startup_tx,
-                                        (int)sizeof(g_v91_startup_tx),
+                                        (int)V91_LIVE_TX_MAX,
                                         VPCM_CP_FRAME_INTERVALS, true);
             if (len != VPCM_CP_FRAME_INTERVALS)
                 return false;
@@ -3218,7 +3300,7 @@ static bool v91_live_tx_refill_locked(void)
                 || g_v91_rx_stage == V91_LIVE_RX_B1
                 || g_v91_rx_stage == V91_LIVE_RX_DONE)) {
             len = v91_live_build_tail(&g_v91_tx, g_v91_startup_tx,
-                                      (int)sizeof(g_v91_startup_tx));
+                                      (int)V91_LIVE_TX_MAX);
             if (len <= 0)
                 return false;
             g_v91_startup_tx_len = len;
@@ -3227,7 +3309,7 @@ static bool v91_live_tx_refill_locked(void)
             return true;
         }
         len = v91_live_build_cp(&g_v91_tx, g_v91_startup_tx,
-                                (int)sizeof(g_v91_startup_tx));
+                                (int)V91_LIVE_TX_MAX);
         if (len <= 0)
             return false;
         g_v91_startup_tx_len = len;
@@ -10708,7 +10790,12 @@ static double me_v92_lu_rx_locked(void)
  * before the 9.5.1.1.8 Jp phase (me_v92_jp_phase_locked()). */
 static void me_v92_pf_design_log_locked(const v92_p3_eq_t *eq)
 {
+#ifdef EMBEDDED_ADAPTIVE_WORKSPACE
+    double *r __attribute__((cleanup(v92_pf_tmp_release))) = NULL;
+    double *t;
+#else
     static double r[V92_PF_CAPTURE], t[V92_PF_CAPTURE];
+#endif
     double levels[128];
     int nlev = 0;
     v92_pf_channel_t ch;
@@ -10729,6 +10816,14 @@ static void me_v92_pf_design_log_locked(const v92_p3_eq_t *eq)
                g_v92_pf_n, lead);
         return;
     }
+#ifdef EMBEDDED_ADAPTIVE_WORKSPACE
+    if (!g_v92_pf_r || !g_v92_pf_t)
+        return;
+    r = malloc(2*(size_t)n*sizeof(double));
+    if (!r)
+        return;
+    t = r + n;
+#endif
     for (int i = 0; i < n; i++) {
         r[i] = g_v92_pf_r[(first + i) % V92_PF_CAPTURE];
         t[i] = g_v92_pf_t[(first + i) % V92_PF_CAPTURE];
@@ -10800,7 +10895,7 @@ static void me_v92_data_slicer_locked(void)
     int n;
 
     if (!g_v92_upstream_rx_active || !g_v92_upstream_eq_mode
-        || g_v92_upstream_slicer_set || !g_v90 || g_v92_p3_rx.eq_law < 0
+        || g_v92_upstream_slicer_set || !g_v90 || !V92_P3_RX_READY || g_v92_p3_rx.eq_law < 0
         || lu <= 0.0)
         return;
     unit = v90_get_v92_upstream_ds0_per_unit(g_v90);
@@ -11176,7 +11271,7 @@ static void me_v92_arm_b1u_locked(void)
      * only path that has ever decoded this upstream), B1u is
      * taken from its output and found by decoding; raw
      * codewords and the reference correlator are the fallback. */
-    bool eq_mode = g_v92_p3_trn1u2_locked && g_v92_p3_rx.eq_law >= 0;
+    bool eq_mode = g_v92_p3_trn1u2_locked && V92_P3_RX_READY && g_v92_p3_rx.eq_law >= 0;
 
     bool built = v90_build_v92_cpd_frame(g_v90, &cpd);
 
@@ -11318,7 +11413,7 @@ static void me_v92_rn_check_locked(void)
     if (!g_v92_active || !g_v90 || g_v92_rn_rx_active || !me_v92_rn_enabled()
         || me_v92_rn_max() <= 0
         || !g_v92_upstream_rx_active || !g_v92_upstream_rx.locked
-        || !g_v92_upstream_slicer_set || g_v92_p3_rx.eq_law < 0
+        || !g_v92_upstream_slicer_set || !V92_P3_RX_READY || g_v92_p3_rx.eq_law < 0
         || v90_get_tx_phase(g_v90) != V90_TX_DATA
         || v90_rate_renegotiation_active(g_v90) || g_v92_ru_heard
         || v90_rate_renegotiation_pending(g_v90)
@@ -11391,7 +11486,7 @@ static void me_v92_rn_rx_begin_locked(void)
 {
     v92_p3_eq_t *eq;
 
-    if (!g_v92_active || !g_v90 || g_v92_p3_rx.eq_law < 0)
+    if (!g_v92_active || !g_v90 || !V92_P3_RX_READY || g_v92_p3_rx.eq_law < 0)
         return;
     eq = &g_v92_p3_rx.eq[g_v92_p3_rx.eq_law];
     const bool responding = g_v92_rn_responding;
@@ -11842,7 +11937,8 @@ static void cleanup_v34_v90_training_locked(void)
     v90_cp_rx_reset(&g_v90_cp_rx);
     v90_cp_rx_clear_votes(&g_v90_cp_rx);
     v92_cp_rx_reset(&g_v92_cp_rx);
-    v92_p3_rx_init(&g_v92_p3_rx);
+    v92_p3_workspace_reset();
+    v92_pf_workspace_reset();
     v92_cp_rx_reset(&g_v92_p3_cpt_rx);
     memset(&g_v92_trn2u_demod, 0, sizeof(g_v92_trn2u_demod));
     memset(&g_v92_p3_cpt_demod, 0, sizeof(g_v92_p3_cpt_demod));
@@ -12435,7 +12531,8 @@ static bool restart_v90_phase2_locked(const char *reason)
     g_v92_rn_rx_active = false;
     g_v92_rn_arm_pending = false;
     memset(&g_v92_trn2u_demod, 0, sizeof(g_v92_trn2u_demod));
-    v92_p3_rx_init(&g_v92_p3_rx);
+    v92_p3_workspace_reset();
+    v92_pf_workspace_reset();
     v92_cp_rx_reset(&g_v92_p3_cpt_rx);
     memset(&g_v92_p3_cpt_demod, 0, sizeof(g_v92_p3_cpt_demod));
     g_v92_p3_rx_active = false;
@@ -17941,7 +18038,8 @@ static void v92_call_state_reset_locked(void)
     g_v92_info0_peer_capable = false;
     g_v92_info0_peer_short_phase2 = false;
     g_v92_info0_mutual = false;
-    v92_p3_rx_init(&g_v92_p3_rx);
+    v92_p3_workspace_reset();
+    v92_pf_workspace_reset();
     v92_cp_rx_reset(&g_v92_p3_cpt_rx);
     memset(&g_v92_p3_cpt_demod, 0, sizeof(g_v92_p3_cpt_demod));
     g_v92_p3_rx_active = false;
@@ -21730,7 +21828,7 @@ static void me_v92_jp_phase_locked(void)
     if (!g_v90 || !v90_set_v92_jp_phase(g_v90, (uint16_t)code))
         return;
     v92_su_set_jp_phase(&g_v92_su_rx, (uint16_t)code);
-    v92_p3_rx_set_jp_phase(&g_v92_p3_rx, (uint16_t)code);
+    if (V92_P3_RX_READY) v92_p3_rx_set_jp_phase(&g_v92_p3_rx, (uint16_t)code);
     ME_LOG("[ME] V.92 9.5.1.1.8: Jp asks for a %.3fT Su extension (%ld/65536, %s, %u Su blocks)\n",
            code/65536.0, code, how, blocks);
 }
@@ -21763,7 +21861,7 @@ static void v92_su_rx_feed_locked(uint8_t codeword, uint64_t sample_index)
         g_v92_su_final_pending = true;
         (void)v90_handle_rx_event(g_v90, V90_RX_EVENT_SU_FINAL);
         if (g_v92_p3_follow_active)
-            v92_p3_rx_expect_trn1u2(&g_v92_p3_rx, (int)sample_index);
+            if (V92_P3_RX_READY) v92_p3_rx_expect_trn1u2(&g_v92_p3_rx, (int)sample_index);
         break;
     default:
         break;
@@ -21877,7 +21975,7 @@ static void me_v92_p4_eq_mode_locked(void)
     v92_p3_eq_t *eq;
     int phase;
 
-    if (!g_v90 || g_v92_p3_rx.eq_law < 0)
+    if (!g_v90 || !V92_P3_RX_READY || g_v92_p3_rx.eq_law < 0)
         return;
     /* From the CPd acknowledgement on, me_v92_data_slicer_locked() owns the
      * equaliser (held, feed-forward only, slicing on the data levels,
@@ -21919,7 +22017,7 @@ static void me_v92_p3_follow_locked(const uint8_t *codewords, int count,
      * decision-directed loop walked off on that TRN2u (outputs to 3 LU
      * against slmodemd).  Freeze it from Ri: CPt, E1u and TRN2u then all go
      * through the taps the second TRN1u trained. */
-    if (g_v90 && g_v92_p3_trn1u2_locked && g_v92_p3_rx.eq_law >= 0)
+    if (g_v90 && g_v92_p3_trn1u2_locked && V92_P3_RX_READY && g_v92_p3_rx.eq_law >= 0)
         me_v92_p4_eq_mode_locked();
 
     for (int i = 0; i < count && g_v92_p3_follow_active; i++) {
@@ -22909,7 +23007,11 @@ static void prepare_v90_phase3_locked(void)
             g_v90_wait_info1_logged = false;
             g_v90_reject_info1a_logged = false;
             if (g_v92_active) {
-                v92_p3_rx_init(&g_v92_p3_rx);
+                if (!v92_p3_workspace_start() || !v92_pf_workspace_start()) {
+                    ME_LOG("[ME] V.92: no Phase 3 workspace available\n");
+                    g_state = ME_HANGUP;
+                    return;
+                }
                 v92_p3_rx_start(&g_v92_p3_rx, (int)g_g711_rx_octets);
                 /* V.92 Table 18: PCM-upstream MD units are 276 symbols
                  * (34.5 ms), unlike V.90/Table 19's 35 ms. Zero skips
@@ -25844,7 +25946,7 @@ static void me_rx_g711_impl(const uint8_t *codewords, int count)
                             && v90_get_tx_phase(g_v90) < V90_TX_DATA)
                          || v92_rn;
 
-        if (g_v92_p3_trn1u2_locked && g_v92_p3_rx.eq_law >= 0) {
+        if (g_v92_p3_trn1u2_locked && V92_P3_RX_READY && g_v92_p3_rx.eq_law >= 0) {
             /* E1u, TRN2u, SUVu and CPu arrive through the same upstream path
              * as TRN1u, and raw codewords do not survive it: against
              * slmodemd (its 9600 Hz DSP behind an interpolator) the raw
@@ -25893,8 +25995,14 @@ static void me_rx_g711_impl(const uint8_t *codewords, int count)
                     if (trn2u_phase && !g_v92_upstream_slicer_set) {
                         int slot = g_v92_pf_n % V92_PF_CAPTURE;
 
+#ifdef EMBEDDED_ADAPTIVE_WORKSPACE
+                        if (g_v92_pf_r)
+#endif
                         g_v92_pf_r[slot] = v92_p3_eq_sample(
                             eq, v92_p3_eq_last_index(eq) - (n - 1 - k));
+#ifdef EMBEDDED_ADAPTIVE_WORKSPACE
+                        if (g_v92_pf_t)
+#endif
                         g_v92_pf_t[slot] = d/sqrt(5.0);
                         g_v92_pf_n++;
                     }
@@ -26032,7 +26140,11 @@ static void me_rx_g711_impl(const uint8_t *codewords, int count)
                     double design_lu = lu_rx;
                     const char *compat = getenv("ME_V92_SIPPY_COMPAT");
                     int direct_lu = g_v92_p3_rx.trn1u2_direct_lu;
-                    if (compat && !strcmp(compat, "1") && direct_lu > 0) {
+                    if (compat && !strcmp(compat, "1") && direct_lu > 0
+#ifdef EMBEDDED_ADAPTIVE_WORKSPACE
+                        && g_v92_pf_r
+#endif
+                        ) {
                         int captured = g_v92_pf_n < V92_PF_CAPTURE ? g_v92_pf_n : V92_PF_CAPTURE;
                         if (v92_p3_rx_confirm_grid_lu(direct_lu,
                                     g_law == ME_LAW_ALAW, g_v92_pf_r, captured)) {

@@ -10,7 +10,7 @@ from unicorn.arm_const import UC_ARM_REG_PC, UC_CPU_ARM_946
 
 p=argparse.ArgumentParser()
 p.add_argument('elf',type=Path)
-p.add_argument('--mode',type=int,choices=(32,34,90,92),default=90)
+p.add_argument('--mode',type=int,choices=(32,34,90,91,92),default=90)
 a=p.parse_args()
 image=a.elf.read_bytes()
 assert image[:6]==b'\x7fELF\x01\x01'

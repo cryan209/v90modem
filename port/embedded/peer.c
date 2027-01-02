@@ -24,7 +24,7 @@ static v250_ctl_t settings;
 int embedded_init(int mode,int calling) {
     received_n=connected_rate=0;memset(&report,0,sizeof report);
     v250_ctl_reset(&settings);
-    const char *name=mode==92?"v92":mode==90?"v90":mode==34?"v34":"v32bis";
+    const char *name=mode==92?"v92":mode==91?"v91":mode==90?"v90":mode==34?"v34":"v32bis";
     setenv("ME_MODE",name,1);
     setenv("ME_DATA_FRAMING","lapm",1);
     setenv("ME_V90_DATA_LEAN","1",1);
@@ -33,6 +33,7 @@ int embedded_init(int mode,int calling) {
     setenv("ME_V90_UPSTREAM_3429","0",1);
     if(mode==92)settings.pig=0;
     if((mode==90||mode==92)&&calling)setenv("ME_V90_ROLE","analogue",1);
+    else unsetenv("ME_V90_ROLE");
     me_set_verbose(0);me_init();me_set_law(ME_LAW_ULAW);
     if(calling)me_dial("embedded-peer");
     me_on_sip_connected();return 0;
@@ -45,7 +46,7 @@ int embedded_send(const uint8_t *p,int n){return me_put_data(p,n);}
 int embedded_rate(void){return connected_rate;}
 int embedded_rx_rate(void){return report.rx_rate;}
 int embedded_lapm(void){return report.ec&&!strcmp(report.ec,"LAPM");}
-int embedded_pcm_mode(void){return report.carrier&&(!strcmp(report.carrier,"V90")||!strcmp(report.carrier,"V92"));}
+int embedded_pcm_mode(void){return report.carrier&&(!strcmp(report.carrier,"V90")||!strcmp(report.carrier,"V92")||!strcmp(report.carrier,"V91"));}
 int embedded_tx_rate(void){return report.tx_rate;}
 int embedded_received(uint8_t *p,int max){
     int n=received_n<max?received_n:max;

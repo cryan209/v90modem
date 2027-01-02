@@ -7,6 +7,8 @@
 #include <sys/stat.h>
 #include <sys/time.h>
 #include <stdlib.h>
+#include <string.h>
+#include <malloc.h>
 #include <time.h>
 #include <unistd.h>
 #include <dirent.h>
@@ -30,6 +32,13 @@ static int get(void *p,unsigned n){unsigned char *q=p;while(n){int r=raw_read(q,
 static int put(const void *p,unsigned n){const unsigned char *q=p;while(n){int r=raw_write(q,n);if(r<=0)return 0;q+=r;n-=r;}return 1;}
 int main(int argc,char **argv){
     int calling=argc>1&&argv[1][0]=='c',mode=argc>2?atoi(argv[2]):90;
+    /* Linux pipe test only: newlib has no crt environment initialisation. */
+    for(int i=3;i<argc;i++){
+        char *sep=strchr(argv[i],'=');
+        if(!sep||sep==argv[i])return 1;
+        *sep=0;
+        if(setenv(argv[i],sep+1,1))return 1;
+    }
     embedded_init(mode,calling);
     uint8_t in[16384],out[16384],header[4];
     for(;;){
@@ -47,6 +56,16 @@ int main(int argc,char **argv){
             int k=embedded_received(out,sizeof out);
             uint32_t info[]={embedded_rate(),embedded_rx_rate(),embedded_tx_rate(),k,embedded_heap_high(),embedded_lapm(),embedded_pcm_mode()};
             if(!put(info,sizeof info)||!put(out,k))break;
+        }else if(header[0]==5&&(n==32||n==34||n==90||n==91||n==92)) {
+            /* Switch modes in the same process and same arena. The working
+             * set must be reclaimed on close, not just hidden in the heap. */
+            uint32_t live[3];
+            live[0]=(uint32_t)mallinfo().uordblks;
+            embedded_destroy();
+            live[1]=(uint32_t)mallinfo().uordblks;
+            embedded_init((int)n,calling);
+            live[2]=(uint32_t)mallinfo().uordblks;
+            if(!put(live,sizeof live))break;
         }else if(header[0]==4)break;
         else break;
     }

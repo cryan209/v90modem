@@ -307,3 +307,83 @@ strict CRC-valid CPt hits in the V.90 call, and four independent
 TWL mailbox boot/200-block/close checks passed. The next structural
 target is the still-resident mode-specific state (2.23 MB static
 writable before allocating any call context).
+
+## Adaptive by protocol and solve lifetime
+
+`--adaptive-workspace` is compatible with the other embedded options and
+supersedes the fixed `--compact-scratch` allocation. It does not select a
+modulation at build time or disable any negotiated modulation.
+
+* V.92 §9.5.1 digital Phase 3 RX (375,656 B) is acquired when INFO1a
+  selects PCM upstream, not before negotiation and not for the analogue
+  role. Keep the trained equaliser through data mode and §9.8 rate
+  renegotiation, release it on a call reset or a return to Phase 2.
+* V.91 §8.2 startup TX (199,936 B) is acquired for startup/retrain and
+  released once B1 has actually drained, or on fallback/close.
+* V.92 §6.4.2 / §9.6 least-squares temporary storage is scoped to the
+  solve. The 262,144 B shared static arena is replaced with one 72,960 B
+  maximum equaliser matrix or a prefilter matrix sized to the actual
+  requested tap count (two 64x64 doubles = 65,536 B, not two 128x128).
+  The feed-forward refit workspace is freed before a feedback-limited
+  solve. No change to precision, coefficients or normal equations.
+* TRN2u diagnostic captures (65,536 B), and the diagnostic's linearised
+  copy (65,536 B), are not reserved during normal calls. The raw ring is
+  acquired when ME_V92_SIPPY_COMPAT=1 needs the codec-grid check, and both
+  rings when ME_V92_PF_LOG asks for the optional prefilter design. The
+  temporary linearised copy is allocated to the captured length.
+  Allocation failure returns a failed solve or an explicit call failure;
+  no capacity overflow silently discards signal information.
+
+The resulting static working set is **1,261,848 B** excluding the 2 MiB
+newlib heap reservation: 968,792 B (43.4%) less than the previous
+2,230,640 B. Code/read-only bytes are 1,970,388; the TWL ELF links
+5,329,388 B including the reserved heap. The main remaining reservation
+is the 287,192 B line echo state, followed by CP capture, K56Flex solve
+scratch, V.92 upstream state, X2 hold data, link buffers and other
+always-present storage. The 500 KiB target needs more than lifecycle
+changes: bounded streaming acquisition and genuinely smaller filter/link
+state are still necessary. The existing short-history direct profile
+remains experimental, not a replacement for the unrestricted desktop
+profile.
+
+The Linux pipe harness can now close and reinitialise different modes
+within the same two emulator processes, reporting newlib's live allocated
+bytes before close, after close and after reopening. Unlike the
+`_sbrk` arena high-water, this number decreases when memory is freed.
+V.91 digital 52 kbit/s startup and data are now independently tested as
+well (synchronous framing, not a claim of LAPM). The TWL mailbox smoke
+test accepts the fifth modulation. None of these tests measure physical
+real-time ARM9 CPU usage.
+
+Verified on ARM946 under QEMU: fresh V.32bis 14.4k, V.34 33.6k,
+V.90 56k/31.2k, V.91 52k/52k, V.92 56k/48k; 57,344 bytes total
+DTE, all full DS0 streams matching the corresponding nonadaptive
+reference. The V.91 forced-retrain test with 16 KiB per direction
+and the V.92 optional diagnostic-enabled 8 KiB per direction also
+passed (the V.92 PCM hashes were unchanged). Host prefilter and
+refit-guard outputs match their default builds exactly.
+
+A same-process V.92 -> V.91 -> V.32bis sequence passed all three
+2048-byte duplex transfers. The digital answerer's live allocated
+heap dropped from 763,272 B to 952 B on closing V.92; V.91
+reopened at 11,472 B and closed at 952 B again. The analogue
+caller closed at 33,224 B in both cases (still-resident allocations
+require a separate audit). Arena high-water was not reset and is
+not a measure of currently allocated data. Five independent TWL
+mailbox boot, 200 PCM block and close tests passed.
+
+Fresh-call arena high-water and conservative estimated mutable RAM
+(static writable + arena high-water, excluding stack) by modulation:
+
+| Mode | Max arena (B) | Working (B) |
+|---|---:|---:|
+| V.32bis | 80,832 | 1,342,680 |
+| V.34 | 551,872 | 1,813,720 |
+| V.90 | 1,108,928 | 2,370,776 |
+| V.91 | 216,000 | 1,477,848 |
+| V.92 | 940,992 | 2,202,840 |
+
+The worst fresh-call estimated working set fell 29.0% (3,339,592 to
+2,370,776 B); combined with code/read-only bytes it is still 4,341,164
+B before stack/padding. This profile does not yet qualify for 4 MiB DS
+mode, let alone 500 KiB working RAM.

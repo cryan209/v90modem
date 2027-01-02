@@ -34,6 +34,7 @@ p.add_argument('--compact-anspcm',action='store_true',help='Sparse exact ANSpcm 
 p.add_argument('--stream-cp-timing',action='store_true',help='Stream CP carrier/16 timing trials with packed quadrant histories and exact candidate-score replay')
 p.add_argument('--rolling-cp-capture',action='store_true',help='Retain a rolling six-second CP capture (experimental direct-only profile)')
 p.add_argument('--compact-p3-result',action='store_true',help='Tight proven demod symbol capacity and grow segment storage only when used')
+p.add_argument('--adaptive-workspace',action='store_true',help='Allocate training state and least-squares scratch by active protocol and solve size')
 p.add_argument('--heap-mib',type=int,choices=range(1,9),default=8,help='Size of reserved newlib heap (MiB)')
 a=p.parse_args()
 if a.rolling_cp_capture and not (a.compact_engine and a.stream_cp_timing):
@@ -96,7 +97,9 @@ flags=[*arch,'-std=gnu11','-ffp-contract=off','-ffunction-sections','-fdata-sect
 flags+=['-DEMBEDDED_HEAP_BYTES='+str(a.heap_mib*1024*1024)]
 if a.compact_fx_cache:
     flags+=['-DV34_V90_T3_FX_SIZE=1024']
-if a.compact_scratch:
+if a.adaptive_workspace:
+    flags+=['-DEMBEDDED_ADAPTIVE_WORKSPACE']
+if a.compact_scratch and not a.adaptive_workspace:
     flags+=['-DEMBEDDED_SHARED_LS_SCRATCH']
     sources.append(P/'scratch.c')
 if a.compact_b1_capture:

@@ -261,3 +261,31 @@ cc -O2 -ffp-contract=off -ffunction-sections -fdata-sections -I. \
 /tmp/p3-compact >/tmp/p3-compact.txt
 diff /tmp/p3-dense.txt /tmp/p3-compact.txt
 ```
+
+### Adaptive workspace
+
+Add `--adaptive-workspace` to the constrained build to allocate the V.92
+digital training receiver, V.91 startup buffer, least-squares solves and
+optional V.92 diagnostics according to their actual lifetimes. Unlike a
+fixed mode build this keeps all the modem choices. It supersedes the
+fixed `--compact-scratch` arena.
+
+```sh
+# Reuse each peer's allocator across modulation changes (2048 B per direction).
+python3 port/embedded/test_pair.py qemu-arm /tmp/modem-arm9/peer.elf \
+  --mode 92 --next-mode 91 --next-mode 32 --bytes 2048
+# V.91 direct digital, 52 kbit/s default, no LAPM requirement.
+python3 port/embedded/test_pair.py qemu-arm /tmp/modem-arm9/peer.elf \
+  --mode 91 --bytes 8192
+# Exercise forced V.91 retrain and the optional V.92 diagnostic allocations.
+python3 port/embedded/test_pair.py qemu-arm /tmp/modem-arm9/peer.elf \
+  --mode 91 --peer-env V91_TEST_RETRAIN_AFTER_MS=100 --bytes 16384
+python3 port/embedded/test_pair.py qemu-arm /tmp/modem-arm9/peer.elf \
+  --mode 92 --peer-env ME_V92_PF_LOG=1 --bytes 8192
+```
+
+`--peer-env` passes explicit settings through argv to the freestanding
+newlib test peer (the test's minimal startup does not initialise a
+Linux environment). It does not change the firmware ABI. See
+[embedded memory audit](../../docs/embedded_memory_audit.md) for sizes,
+limitations, and the remaining working set.

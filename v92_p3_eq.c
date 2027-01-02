@@ -115,12 +115,27 @@ static int reference_next(uint32_t *reg)
 }
 
 #define LS_MAX (V92_P3_EQ_MAX_TAPS + V92_P3_EQ_MAX_FB)
-#if defined(EMBEDDED_SHARED_LS_SCRATCH)
+#if defined(EMBEDDED_ADAPTIVE_WORKSPACE)
+/* V.92 §9.6: a solve is temporary, unlike the trained taps and the
+ * accumulated normal equations. Scope the matrix to the solve. */
+static void ls_free(double (**m)[LS_MAX+1])
+{
+    free(*m);
+    *m = NULL;
+}
+#define LS_WORK(name, failure) \
+    double (*name)[LS_MAX+1] __attribute__((cleanup(ls_free))) = malloc(LS_MATRIX_BYTES); \
+    if (!name) { failure; }
+#define LS_DONE(name) ls_free(&name)
+#elif defined(EMBEDDED_SHARED_LS_SCRATCH)
 #include "embedded/scratch.h"
 _Static_assert(LS_MAX*(LS_MAX+1) <= EMBEDDED_LS_DOUBLES, "LS scratch too small");
-#define LS_WORK(name) double (*name)[LS_MAX+1] = (double (*)[LS_MAX+1])embedded_ls_scratch
+#define LS_WORK(name, failure) double (*name)[LS_MAX+1] = (double (*)[LS_MAX+1])embedded_ls_scratch
 #else
-#define LS_WORK(name) static double name[LS_MAX][LS_MAX+1]
+#define LS_WORK(name, failure) static double name[LS_MAX][LS_MAX+1]
+#endif
+#ifndef LS_DONE
+#define LS_DONE(name) ((void)0)
 #endif
 #define LS_MATRIX_BYTES (LS_MAX*(LS_MAX+1)*sizeof(double))
 
@@ -185,7 +200,7 @@ static void accumulate(double m[LS_MAX][LS_MAX + 1], int dim,
 static bool least_squares(const double *z, const int8_t *ref, int rows,
                           int n, int nfb, double fb_scale, double *w)
 {
-    LS_WORK(m);
+    LS_WORK(m, return false);
     const int dim = n + nfb;
     double a[LS_MAX];
 
@@ -241,7 +256,7 @@ static double joint_residual(const v92_p3_eq_t *eq, const double *w)
  * solution (the last one tried if none qualifies). */
 static bool solve_fb_limited(v92_p3_eq_t *eq, double *w)
 {
-    LS_WORK(m);
+    LS_WORK(m, return false);
     const int n = eq->cfg.ntaps;
     const int nfb = eq->cfg.nfb;
     const int dim = n + nfb;
@@ -425,7 +440,7 @@ static void refit_finish(v92_p3_eq_t *eq)
     eq->retime_hold = false;   /* the taps are solved for the instant */
     const int accepted_before = eq->refits;
 
-    LS_WORK(mff);
+    LS_WORK(mff, goto rejected);
     double wff[LS_MAX];
     bool ff_ok;
 
@@ -440,6 +455,7 @@ static void refit_finish(v92_p3_eq_t *eq)
         mff[i][n] = eq->refit_m[i][dim];
     }
     ff_ok = solve_normal(mff, n, wff);
+    LS_DONE(mff);
     if (eq->ff_only) {
         /* Feedback is off: the feed-forward solution is the solve. */
         double fitff = 0.0;
@@ -897,7 +913,7 @@ double v92_p3_eq_train_on_reference(v92_p3_eq_t *eq, const double *ref, int nref
                                     int skip, double min_corr,
                                     int *at, double *corr)
 {
-    LS_WORK(m);
+    LS_WORK(m, return -1.0);
     double w[LS_MAX];
     const int n = eq ? eq->cfg.ntaps : 0;
     double row[V92_P3_EQ_MAX_TAPS];
@@ -1059,7 +1075,7 @@ bool v92_p3_eq_use_ff(v92_p3_eq_t *eq)
 
 bool v92_p3_eq_solve_for_feedback(v92_p3_eq_t *eq, const double *feedback, int nfb)
 {
-    LS_WORK(m);
+    LS_WORK(m, return false);
     double w[LS_MAX];
     const int n = eq ? eq->cfg.ntaps : 0;
 
