@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run the freestanding ARM926/946 engine pair over byte-exact DS0 blocks.
 Uses Linux syscalls in the test transport only, not the modem core."""
-import argparse, pathlib, random, struct, subprocess, os, sys
+import argparse, hashlib, pathlib, random, struct, subprocess, os, sys
 p=argparse.ArgumentParser()
 p.add_argument('qemu');p.add_argument('peer')
 p.add_argument('--cpu',default='arm946')
@@ -39,10 +39,12 @@ peers=[Peer('call'),Peer('answer')]
 rng=[random.Random(12345),random.Random(98765)]
 source=[r.randbytes(a.bytes) for r in rng]
 rx=[bytearray(),bytearray()]; sent=[0,0]; prev=[b'\xff'*a.samples]*2
+pcm_hash=[hashlib.sha256(),hashlib.sha256()]
 try:
  for i in range(60*8000//a.samples):
   # Both outputs derive from previous block of the other endpoint.
   new=[peers[k].step(prev[1-k]) for k in range(2)]; prev=new
+  for k in range(2):pcm_hash[k].update(new[k])
   stats=[]
   for k in range(2):
    st,packet=peers[k].status();stats.append(st);rx[k].extend(packet)
@@ -54,7 +56,8 @@ try:
    assert all(s[0] and s[4] and s[5] for s in stats), 'not a negotiated PCM/LAPM call'
    assert stats[0][0]==(48000 if a.mode==92 else 31200),stats
    assert stats[1][0]==56000,stats
-   print('PASS',stats,'bytes each direction',a.bytes,flush=True);break
+   print('PASS',stats,'bytes each direction',a.bytes,'samples',(i+1)*a.samples,
+         'PCM SHA256',[h.hexdigest() for h in pcm_hash],flush=True);break
  else:raise RuntimeError('call or payload timed out')
 finally:
  for p in peers:p.close()

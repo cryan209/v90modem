@@ -589,6 +589,37 @@ static __inline__ void v34_fx_ring_window(v34_fx_complex_t *out,
 }
 
 
+/* Keep a small recent mirror and rebuild older windows from the retained
+ * original samples. The callback returns the original quantised sample
+ * (or zero outside the full history). It is used only on the slow path.
+ * The caller guarantees 1 <= n <= 63 and a power-of-two cache size. */
+typedef v34_fx_complex_t (*v34_fx_history_get_t)(const void *, int64_t);
+static __inline__ void v34_fx_cached_window(v34_fx_complex_t *out,
+    const v34_fx_complex_t *cache, int64_t index, int32_t frac_q16,
+    int64_t count, int64_t size, int n, int conjugate,
+    v34_fx_history_get_t history_get, const void *history)
+{
+    int32_t f = frac_q16 % 65536;
+    int32_t whole = frac_q16 / 65536;
+    if (f < 0)
+    {
+        --whole;
+        f += 65536;
+    }
+    int64_t first = index + whole;
+    if (first < count - size)
+    {
+        v34_fx_complex_t tmp[64];
+        int filled = n + (f > 6);
+        for (int k = 0; k < filled; ++k)
+            tmp[k] = history_get(history, first + k);
+        v34_fx_ring_window(out, tmp, 0, f, filled, 64, 63, n, conjugate);
+        return;
+    }
+    v34_fx_ring_window(out, cache, index, frac_q16, count, size,
+                       size - 1, n, conjugate);
+}
+
 /* ---- Front end: NCO and the receive RRC --------------------------------
  *
  * v90_t3_put_sample() is the per-INPUT-sample work, and it is the largest

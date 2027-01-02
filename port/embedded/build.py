@@ -20,6 +20,9 @@ p.add_argument('--cc',default=os.getenv('ARM_CC','arm-none-eabi-gcc'))
 p.add_argument('--newlib-include',default=os.getenv('ARM_NEWLIB_INCLUDE'))
 p.add_argument('--newlib-lib',default=os.getenv('ARM_NEWLIB_LIB'))
 p.add_argument('--jobs',type=int,default=4)
+p.add_argument('--compact-fx-cache',action='store_true',help='Keep full float history with a 1024-sample integer cache')
+p.add_argument('--compact-scratch',action='store_true',help='Reuse single-threaded V.92 least-squares temporary matrices')
+p.add_argument('--heap-mib',type=int,choices=range(1,9),default=8,help='Size of reserved newlib heap (MiB)')
 a=p.parse_args()
 D=a.output.resolve(); G=D/'gen'; O=D/'obj'
 if (S/'config.h').exists() or (S/'spandsp.h').exists():
@@ -74,6 +77,12 @@ newliblib=['-L'+a.newlib_lib] if a.newlib_lib else []
 flags=[*arch,'-std=gnu11','-ffp-contract=off','-ffunction-sections','-fdata-sections',
        '-DV34_FIXED_POINT','-DHAVE_CONFIG_H','-I'+str(P/'include'),'-I'+str(G),
        '-I'+str(R),'-I'+str(S),'-I'+str(R/'port'),*newlibinc,'-include',str(G/'config.h')]
+flags+=['-DEMBEDDED_HEAP_BYTES='+str(a.heap_mib*1024*1024)]
+if a.compact_fx_cache:
+    flags+=['-DV34_V90_T3_FX_SIZE=1024']
+if a.compact_scratch:
+    flags+=['-DEMBEDDED_SHARED_LS_SCRATCH']
+    sources.append(P/'scratch.c')
 def compile(src):
     obj=O/(str(src.relative_to(R)).replace('/','_')+'.o')
     opts=['-O2'] if src.parent!=S or src.name=='v34rx.c' else ['-O0']

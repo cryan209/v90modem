@@ -13533,6 +13533,36 @@ static complexf_t v90_t3_raw_get(const v34_rx_state_t *s, int64_t index)
         z = s->v90_t3_raw[index & V34_V90_T3_RAW_MASK];
     return z;
 }
+#if defined(V34_FIXED_POINT)
+#if V34_V90_T3_FX_SIZE < V34_V90_T3_RAW_SIZE
+static v34_fx_complex_t v90_t3_fx_history_get(const void *context, int64_t index)
+{
+    const v34_rx_state_t *s = context;
+    complexf_t v = v90_t3_raw_get(s, index);
+    v34_fx_complex_t q = {
+        v34_fx_from_float(v.re, s->v90_t3_fx_rshift),
+        v34_fx_from_float(v.im, s->v90_t3_fx_rshift)
+    };
+    return q;
+}
+#endif
+/* V.90 9.4.2.4-.5: keep the complete B1 search history. Old integer
+   samples are regenerated with the same quantisation and interpolation. */
+static __inline__ void v90_t3_fx_window(const v34_rx_state_t *s,
+                                       v34_fx_complex_t *out, int64_t index,
+                                       int32_t frac_q16, int n, int conjugate)
+{
+#if V34_V90_T3_FX_SIZE < V34_V90_T3_RAW_SIZE
+    v34_fx_cached_window(out, s->v90_t3_raw_fx, index, frac_q16,
+                         s->v90_t3_raw_count, V34_V90_T3_FX_SIZE, n,
+                         conjugate, v90_t3_fx_history_get, s);
+#else
+    v34_fx_ring_window(out, s->v90_t3_raw_fx, index, frac_q16,
+                       s->v90_t3_raw_count, V34_V90_T3_FX_SIZE,
+                       V34_V90_T3_FX_MASK, n, conjugate);
+#endif
+}
+#endif
 #if defined(V34RX_OPTIMIZE_REGIONS)
 #pragma clang optimize off
 #endif
@@ -14543,14 +14573,16 @@ static void v90_t3_emit_ready(v34_rx_state_t *s)
                    being neutral now that a restore re-primes: restores fire
                    several times a second, so the mixed-format window is no
                    longer a one-off at the start of a call. */
-                for (scan = 0;  scan < V34_V90_T3_RAW_SIZE;  scan++)
+                for (scan = 0;  scan < V34_V90_T3_FX_SIZE;  scan++)
                 {
-                    int idx = (s->v90_t3_raw_count - 1 - scan) & V34_V90_T3_RAW_MASK;
+                    int64_t index = s->v90_t3_raw_count - 1 - scan;
+                    int idx = index & V34_V90_T3_FX_MASK;
+                    complexf_t v = v90_t3_raw_get(s, index);
 
                     s->v90_t3_raw_fx[idx].re =
-                        v34_fx_from_float(s->v90_t3_raw[idx].re, s->v90_t3_fx_rshift);
+                        v34_fx_from_float(v.re, s->v90_t3_fx_rshift);
                     s->v90_t3_raw_fx[idx].im =
-                        v34_fx_from_float(s->v90_t3_raw[idx].im, s->v90_t3_fx_rshift);
+                        v34_fx_from_float(v.im, s->v90_t3_fx_rshift);
                 }
                 /*endfor*/
 
@@ -14565,11 +14597,8 @@ static void v90_t3_emit_ready(v34_rx_state_t *s)
             }
             /*endif*/
             v34_fx_lms_taps(s->v90_t3_fse_fx, s->v90_t3_fse_acc, V90_T3_FSE_N(s));
-            v34_fx_ring_window(xr, s->v90_t3_raw_fx,
-                               s->v90_t3_next_symbol - pre, frac_q16,
-                               s->v90_t3_raw_count, V34_V90_T3_RAW_SIZE,
-                               V34_V90_T3_RAW_MASK, V90_T3_FSE_N(s),
-                               s->v90_t3_fse_conjugate);
+            v90_t3_fx_window(s, xr, s->v90_t3_next_symbol - pre, frac_q16,
+                             V90_T3_FSE_N(s), s->v90_t3_fse_conjugate);
             zf = v34_fx_fse(s->v90_t3_fse_fx, xr, V90_T3_FSE_N(s));
             y.re = v34_fx_to_float(zf.re, s->v90_t3_fx_rshift);
             y.im = v34_fx_to_float(zf.im, s->v90_t3_fx_rshift);
@@ -14980,11 +15009,8 @@ static void v90_t3_emit_ready(v34_rx_state_t *s)
                     v34_fx_complex_t xr[V34_V90_T3_FSE_TAPS_MAX];
                     int32_t frac_q16 = (int32_t) (frac*65536.0f);
 
-                    v34_fx_ring_window(xr, s->v90_t3_raw_fx,
-                                       s->v90_t3_next_symbol - pre, frac_q16,
-                                       s->v90_t3_raw_count, V34_V90_T3_RAW_SIZE,
-                                       V34_V90_T3_RAW_MASK, V90_T3_FSE_N(s),
-                                       s->v90_t3_fse_conjugate);
+                    v90_t3_fx_window(s, xr, s->v90_t3_next_symbol - pre, frac_q16,
+                             V90_T3_FSE_N(s), s->v90_t3_fse_conjugate);
                     v34_fx_lms_update(s->v90_t3_fse_acc, xr, V90_T3_FSE_N(s),
                                       v34_fx_from_float(e_re, s->v90_t3_fx_rshift),
                                       v34_fx_from_float(e_im, s->v90_t3_fx_rshift),
@@ -17943,7 +17969,7 @@ static void v90_t3_put_sample(v34_rx_state_t *s, complexf_t value)
        symbol, so converting here rather than per tap is what makes a
        fixed-point FSE cheaper than the float one on an FPU-less part. */
     {
-        v34_fx_complex_t *q = &s->v90_t3_raw_fx[s->v90_t3_raw_count & V34_V90_T3_RAW_MASK];
+        v34_fx_complex_t *q = &s->v90_t3_raw_fx[s->v90_t3_raw_count & V34_V90_T3_FX_MASK];
 
         int rs = s->v90_t3_fx_rshift ? s->v90_t3_fx_rshift : V34_FX_RING_SHIFT;
 

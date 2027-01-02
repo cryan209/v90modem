@@ -17,6 +17,11 @@
 
 #include <math.h>
 #include <string.h>
+#if defined(EMBEDDED_SHARED_LS_SCRATCH)
+#include "embedded/scratch.h"
+_Static_assert(2*V92_PF_MAX_W*V92_PF_MAX_W <= EMBEDDED_LS_DOUBLES, "prefilter scratch too small");
+_Static_assert(V92_PF_CH*V92_PF_CH <= EMBEDDED_LS_DOUBLES, "channel scratch too small");
+#endif
 
 /* Cholesky solve of the symmetric positive definite n x n system a x = b
  * (a destroyed); false if a is not positive definite. */
@@ -79,14 +84,18 @@ static double step_at(const double *levels, double r)
 bool v92_pf_fit_channel(v92_pf_channel_t *ch, const double *r, const double *t,
                         int n, const double *levels)
 {
+#if defined(EMBEDDED_SHARED_LS_SCRATCH)
+    double *a = embedded_ls_scratch;
+#else
     static double a[V92_PF_CH*V92_PF_CH];
+#endif
     double v[V92_PF_CH];
     double e2 = 0.0, q2 = 0.0, trace = 0.0;
 
     if (!ch || !r || !t || n < 4*V92_PF_CH)
         return false;
     memset(ch, 0, sizeof(*ch));
-    memset(a, 0, sizeof(a));
+    memset(a, 0, V92_PF_CH*V92_PF_CH*sizeof(double));
     memset(v, 0, sizeof(v));
     for (int k = 0; k < n; k++) {
         /* row: t[k + CH - 1 - j] is the symbol V92_PF_CH_PRE - j after
@@ -136,8 +145,13 @@ bool v92_pf_design(v92_pf_design_t *out, const v92_pf_channel_t *ch,
                    int lw, int lb)
 {
     enum { KMAX = V92_PF_CH + V92_PF_MAX_W - 1 };
+#if defined(EMBEDDED_SHARED_LS_SCRATCH)
+    double *base = embedded_ls_scratch;
+    double *a = base + V92_PF_MAX_W*V92_PF_MAX_W;
+#else
     static double base[V92_PF_MAX_W*V92_PF_MAX_W];
     static double a[V92_PF_MAX_W*V92_PF_MAX_W];
+#endif
     double hd[V92_PF_MAX_W], w[V92_PF_MAX_W];
     double best_j = -1.0;
     const int nk = V92_PF_CH + lw - 1;

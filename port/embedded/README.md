@@ -55,3 +55,61 @@ Do not shorten the V.34 receive history globally: slow physical peers can
 depend on its long observation window. Role-specific state, memory
 lifetime reuse and a constrained receiver profile need separate
 qualification before attempting original-DS support.
+
+## Compact memory profile (experimental)
+
+Build with `--compact-fx-cache --compact-scratch --heap-mib 6`.
+Normal builds retain the full integer mirror and separate V.92 scratch
+matrices. The constrained profile does NOT shorten the full 131,072-sample
+floating-point B1 observation history.
+
+* V.90 9.4.2.4–.5: a 1,024-complex-sample integer cache replaces the
+  131,072-complex-sample fixed-point mirror; older windows are reconstructed
+  with the identical BFP rounding and Q16 interpolator. This saves 1,040,384
+  bytes per V.34 receiver and cuts re-prime conversions by 128x. It does not
+  remove/insert DS0 samples or alter the original running receive filter.
+* V.92 6.4.2/9.6.1: eight separate temporary least-squares matrices can
+  share a 256 KiB workspace because these routines execute sequentially
+  without callbacks on this single-threaded target. Persistent channel
+  estimates, trained taps and normal equations remain independent.
+  Never enable this scratch profile for concurrent/reentrant execution.
+* The 6 MiB reserved newlib heap is independent of the two optimizations.
+  Lower reservations have not been qualified for every mode or physical peer.
+
+Reproduce cache and scratch equivalence tests using a host C compiler:
+
+```sh
+cc -O2 -Iport port/embedded/test_fx_cache.c -lm -o /tmp/fx-cache-test
+/tmp/fx-cache-test
+cc -O2 -I. -Iport port/embedded/test_ls_scratch.c v92_prefilter.c \
+  -lm -o /tmp/pf-reference
+cc -O2 -I. -Iport -DEMBEDDED_SHARED_LS_SCRATCH \
+  port/embedded/test_ls_scratch.c v92_prefilter.c port/embedded/scratch.c \
+  -lm -o /tmp/pf-compact
+/tmp/pf-reference >/tmp/pf-reference.log
+/tmp/pf-compact >/tmp/pf-compact.log
+diff /tmp/pf-reference.log /tmp/pf-compact.log
+```
+
+The test checks 98,304 exact integer windows including late history,
+wraparound, cache boundaries, negative fractional positions, invalid
+samples and varying BFP scales. Eight independent prefilter designs and
+the existing V.92 refit guard emitted identical coefficients/diagnostics.
+The compact DSi endpoint passed the same ARM946 mailbox smoke test.
+The paired-call test now prints SHA-256 of both complete PCM streams
+as well as checking both DTE payloads, rates and LAPM.
+
+Measured ARM946 results with GCC 14.2.1/newlib 4.5/QEMU 10.0.13:
+
+| Profile | Linked DSi bytes incl. reserved heap | V.90 peak heap | V.92 peak heap |
+|---|---:|---:|---:|
+| Full | 15,516,204 | 7,122,768 | 3,948,368 |
+| Compact cache + scratch + 6 MiB | 13,022,908 | 5,040,832 | 2,919,104 |
+
+V.90 estimated live footprint (linked excluding reserved heap plus used
+heap) dropped from 14,250,364 to 11,772,284 bytes before stack/padding.
+Both profiles negotiated V.90 56,000/31,200 and V.92 56,000/48,000
+with 8 KiB exact each direction per mode. The two complete PCM streams
+per call had identical SHA-256 across profiles: 123,520 codewords per
+direction in V.90 and 105,520 in V.92. No physical peer or real-time
+hardware timing is claimed. Original DS 4 MiB remains out of reach.

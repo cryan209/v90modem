@@ -84,6 +84,15 @@
    Rebuild ALL SpanDSP and repository objects after changing this geometry:
    a partial rebuild uses stale private-structure offsets. */
 #define V34_V90_T3_RAW_SIZE                 131072
+/* A short fixed-point cache still retains the complete floating-point
+   observation history; old reads are converted on demand. */
+#ifndef V34_V90_T3_FX_SIZE
+#define V34_V90_T3_FX_SIZE V34_V90_T3_RAW_SIZE
+#endif
+#if V34_V90_T3_FX_SIZE < 64 || V34_V90_T3_FX_SIZE > V34_V90_T3_RAW_SIZE || (V34_V90_T3_FX_SIZE & (V34_V90_T3_FX_SIZE - 1))
+#error Invalid V.90 fixed-point cache size
+#endif
+#define V34_V90_T3_FX_MASK (V34_V90_T3_FX_SIZE - 1)
 /*! Samples in the window the DIL-mode S watch slides (20 ms). */
 #define V34_V90_DIL_S_WINDOW                160
 
@@ -2187,7 +2196,7 @@ typedef struct
        FSE and its NLMS can run entirely in integer arithmetic.  Only present
        in a fixed-point build; see port/v34_fixed.h for the formats and the
        measurements behind them. */
-    v34_fx_complex_t v90_t3_raw_fx[V34_V90_T3_RAW_SIZE];
+    v34_fx_complex_t v90_t3_raw_fx[V34_V90_T3_FX_SIZE];
     v34_fx_complex_t v90_t3_fse_fx[V34_V90_T3_FSE_TAPS_MAX];
     v34_fx_acc_t v90_t3_fse_acc[V34_V90_T3_FSE_TAPS_MAX];
     int v90_t3_fx_primed;

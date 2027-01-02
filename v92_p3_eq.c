@@ -115,6 +115,14 @@ static int reference_next(uint32_t *reg)
 }
 
 #define LS_MAX (V92_P3_EQ_MAX_TAPS + V92_P3_EQ_MAX_FB)
+#if defined(EMBEDDED_SHARED_LS_SCRATCH)
+#include "embedded/scratch.h"
+_Static_assert(LS_MAX*(LS_MAX+1) <= EMBEDDED_LS_DOUBLES, "LS scratch too small");
+#define LS_WORK(name) double (*name)[LS_MAX+1] = (double (*)[LS_MAX+1])embedded_ls_scratch
+#else
+#define LS_WORK(name) static double name[LS_MAX][LS_MAX+1]
+#endif
+#define LS_MATRIX_BYTES (LS_MAX*(LS_MAX+1)*sizeof(double))
 
 /* Solve (A'A + lambda I) w = A'r by Gaussian elimination.  Row k of A is
  * the ntaps-long window of z starting at k followed by the nfb reference
@@ -177,11 +185,11 @@ static void accumulate(double m[LS_MAX][LS_MAX + 1], int dim,
 static bool least_squares(const double *z, const int8_t *ref, int rows,
                           int n, int nfb, double fb_scale, double *w)
 {
-    static double m[LS_MAX][LS_MAX + 1];
+    LS_WORK(m);
     const int dim = n + nfb;
     double a[LS_MAX];
 
-    memset(m, 0, sizeof(m));
+    memset(m, 0, LS_MATRIX_BYTES);
     for (int k = 0; k < rows; k++) {
         for (int i = 0; i < n; i++)
             a[i] = z[k + i];
@@ -233,7 +241,7 @@ static double joint_residual(const v92_p3_eq_t *eq, const double *w)
  * solution (the last one tried if none qualifies). */
 static bool solve_fb_limited(v92_p3_eq_t *eq, double *w)
 {
-    static double m[LS_MAX][LS_MAX + 1];
+    LS_WORK(m);
     const int n = eq->cfg.ntaps;
     const int nfb = eq->cfg.nfb;
     const int dim = n + nfb;
@@ -246,7 +254,7 @@ static bool solve_fb_limited(v92_p3_eq_t *eq, double *w)
     for (int step = 0; step <= 16; step++) {
         double ridge = step ? diag*ldexp(1.0, step - 9) : 0.0;
 
-        memcpy(m, eq->joint_m, sizeof(m));
+        memcpy(m, eq->joint_m, LS_MATRIX_BYTES);
         for (int j = 0; j < nfb; j++)
             m[n + j][n + j] += ridge;
         if (!solve_normal(m, dim, w))
@@ -417,7 +425,7 @@ static void refit_finish(v92_p3_eq_t *eq)
     eq->retime_hold = false;   /* the taps are solved for the instant */
     const int accepted_before = eq->refits;
 
-    static double mff[LS_MAX][LS_MAX + 1];
+    LS_WORK(mff);
     double wff[LS_MAX];
     bool ff_ok;
 
@@ -808,7 +816,7 @@ double v92_p3_eq_train_on_reference(v92_p3_eq_t *eq, const double *ref, int nref
                                     int skip, double min_corr,
                                     int *at, double *corr)
 {
-    static double m[LS_MAX][LS_MAX + 1];
+    LS_WORK(m);
     double w[LS_MAX];
     const int n = eq ? eq->cfg.ntaps : 0;
     const int stride = n + 1;
@@ -863,7 +871,7 @@ double v92_p3_eq_train_on_reference(v92_p3_eq_t *eq, const double *ref, int nref
             double atd[LS_MAX];
             int dropped = 0;
 
-            memset(m, 0, sizeof(m));
+            memset(m, 0, LS_MATRIX_BYTES);
             dd = 0.0;
             fit = 0.0;
             kept = 0;
@@ -969,7 +977,7 @@ bool v92_p3_eq_use_ff(v92_p3_eq_t *eq)
 
 bool v92_p3_eq_solve_for_feedback(v92_p3_eq_t *eq, const double *feedback, int nfb)
 {
-    static double m[LS_MAX][LS_MAX + 1];
+    LS_WORK(m);
     double w[LS_MAX];
     const int n = eq ? eq->cfg.ntaps : 0;
 
