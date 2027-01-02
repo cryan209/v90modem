@@ -10,6 +10,7 @@ from unicorn.arm_const import UC_ARM_REG_PC, UC_CPU_ARM_946
 
 p=argparse.ArgumentParser()
 p.add_argument('elf',type=Path)
+p.add_argument('--mode',type=int,choices=(32,34,90,92),default=90)
 a=p.parse_args()
 image=a.elf.read_bytes()
 assert image[:6]==b'\x7fELF\x01\x01'
@@ -47,7 +48,9 @@ def request(cmd,n=0):
     write_word(3,cmd);write_word(6,n);write_word(1,seq)
     pc=run_until(2,seq,pc)
     return struct.unpack('<i',u.mem_read(M+28,4))[0]
-write_word(4,90);write_word(5,1)
+write_word(4,33);write_word(5,1)
+assert request(1)==-1 # Unsupported mode must not initialize the engine.
+write_word(4,a.mode)
 assert request(1)==0
 assert request(6)==0
 samples=[]
@@ -59,4 +62,5 @@ for _ in range(200):
 assert len(set(samples))>1,'no generated audio'
 assert request(2,321)==-1
 assert request(5)==0
-print('PASS: ARM946 TWL ELF boot, init, 200 PCM blocks, rejected invalid length, close')
+name='V.32bis' if a.mode==32 else f'V.{a.mode}'
+print(f'PASS: ARM946 TWL ELF boot, {name} init, 200 PCM blocks, rejected invalid mode/length, close')

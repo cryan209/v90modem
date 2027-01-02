@@ -24,6 +24,7 @@ p.add_argument('--compact-fx-cache',action='store_true',help='Keep full float hi
 p.add_argument('--compact-scratch',action='store_true',help='Reuse single-threaded V.92 least-squares temporary matrices')
 p.add_argument('--compact-b1-capture',action='store_true',help='Deduplicate V.92 B1u whole-sample capture windows')
 p.add_argument('--compact-cp-filter',action='store_true',help='Stream V.90 CP direct mixer/FIR rather than storing two full mixer arrays')
+p.add_argument('--compact-engine',action='store_true',help='Share mutually exclusive line echo state and borrow inline CP capture')
 p.add_argument('--heap-mib',type=int,choices=range(1,9),default=8,help='Size of reserved newlib heap (MiB)')
 a=p.parse_args()
 D=a.output.resolve(); G=D/'gen'; O=D/'obj'
@@ -89,6 +90,8 @@ if a.compact_b1_capture:
     flags+=['-DEMBEDDED_COMPACT_B1_CAPTURE']
 if a.compact_cp_filter:
     flags+=['-DEMBEDDED_COMPACT_CP_FILTER']
+if a.compact_engine:
+    flags+=['-DEMBEDDED_COMPACT_ENGINE']
 def compile(src):
     obj=O/(str(src.relative_to(R)).replace('/','_')+'.o')
     opts=['-O2'] if src.parent!=S or src.name=='v34rx.c' else ['-O0']

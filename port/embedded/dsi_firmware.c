@@ -24,7 +24,7 @@ void dsi_main(void){
         if(seq==M.done)continue;
         unsigned cmd=M.command,n=M.length;
         int result=-1;M.rx_bytes=0;
-        if(cmd==DSI_INIT&&!initialized&&(M.mode==90||M.mode==92)&&M.calling<=1){
+        if(cmd==DSI_INIT&&!initialized&&(M.mode==32||M.mode==34||M.mode==90||M.mode==92)&&M.calling<=1){
             result=embedded_init((int)M.mode,(int)M.calling);initialized=result==0;
         }else if(initialized){
             if(cmd==DSI_PCM&&n&&n<=320){

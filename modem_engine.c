@@ -1728,6 +1728,9 @@ static v32bis_state_t *g_v32bis  = NULL;
 /* V.32bis 6.1/6.2 supplies the same echo-only first-TRN interval as
    V.34's Phase 3. The library's 256-sample near-end canceller cannot span
    the ~240 ms network/hybrid return on the RasFinder SIP bearer. */
+#if defined(EMBEDDED_COMPACT_ENGINE) && !defined(MODEM_SINGLE_THREAD_PTHREAD_H)
+#error "Compact engine storage requires the non-reentrant embedded port"
+#endif
 static v34_line_ec_t g_v32bis_lec;
 
 /* V.90 state (Phase 3/4 TX and data mode) */
@@ -5143,7 +5146,15 @@ static bool g_v34_use_echo_can = false;
 /* Plain V.34 line echo canceller (v34_line_ec.c): fitted once on the call
    modem's own Phase 3, when V.34 11.3.1.2.4 has the far end silent, and held
    through Phase 4 and data mode. */
+/* Each engine has one active modulation. V.32bis RX/TX are guarded
+ * by ME_MOD_V32BIS, and both training entry points reset their canceller
+ * (V.32bis 6.1/6.2, V.34 11.3.1.2.4). Reuse only in the non-reentrant
+ * embedded build; retain independent desktop storage. */
+#ifdef EMBEDDED_COMPACT_ENGINE
+#define g_lec g_v32bis_lec
+#else
 static v34_line_ec_t g_lec;
+#endif
 static bool g_lec_armed = false;
 
 static bool me_line_ec_enabled(void)
@@ -10203,7 +10214,10 @@ static void v90_live_cp_bit(void *user_data, int bit)
 static void v90_cp_live_process_request(void)
 {
     {
-        int16_t *snapshot;
+        const int16_t *snapshot;
+#ifndef EMBEDDED_COMPACT_ENGINE
+        int16_t *owned_snapshot;
+#endif
         int sample_count;
         int phase4_hint;
         int expected_compatibility;
@@ -10233,12 +10247,20 @@ static void v90_cp_live_process_request(void)
             post_cpt_attempt = ++g_v90_cp_live_post_cpt_attempts;
         rx_baseline = g_v90_cp_live_rx_baseline;
         generation = g_v90_cp_live_generation;
-        snapshot = malloc((size_t)sample_count * sizeof(*snapshot));
-        if (snapshot) {
-            memcpy(snapshot,
+#ifdef EMBEDDED_COMPACT_ENGINE
+        /* V.90 9.4.1.1: the strict search reads the complete immutable
+         * capture between media callbacks on this single-thread port.
+         * No concurrent append/reset or worker exists. */
+        snapshot = g_v90_cp_live_samples;
+#else
+        owned_snapshot = malloc((size_t)sample_count * sizeof(*snapshot));
+        if (owned_snapshot) {
+            memcpy(owned_snapshot,
                    g_v90_cp_live_samples,
                    (size_t)sample_count * sizeof(*snapshot));
         }
+        snapshot = owned_snapshot;
+#endif
         g_v90_cp_live_pending = false;
         g_v90_cp_live_running = true;
         pthread_mutex_unlock(&g_v90_cp_live_mtx);
@@ -10453,7 +10475,9 @@ static void v90_cp_live_process_request(void)
                         semantic_delta);
             }
         }
-        free(snapshot);
+#ifndef EMBEDDED_COMPACT_ENGINE
+        free(owned_snapshot);
+#endif
 
         pthread_mutex_lock(&g_v90_cp_live_mtx);
         g_v90_cp_live_running = false;

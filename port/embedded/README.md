@@ -172,3 +172,42 @@ Repeated both modulations with 160-codeword (20 ms) blocks: full rates,
 LAPM, 8 KiB per direction byte-perfect again. This adds block-latency
 coverage but not a physical bearer or direct comparison of 20 ms PCM
 against the 10 ms waveform.
+
+### Shared engine state and inline CP capture
+
+Add `--compact-engine` to all four compact flags above. The compiler
+rejects this option unless the embedded single-thread pthread shim is in
+use. V.32bis (6.1/6.2) and V.34 (11.3.1.2.4), V.90, x2 and K56flex
+line echo cancellation use the same storage only in this profile: the
+engine selects one active modulation, and each training entry point
+resets the state. This saves one 287,192-byte canceller. Desktop builds
+retain both instances. The synchronous strict V.90 CP search (9.4.1.1)
+can also borrow the immutable capture between media callbacks instead of
+allocating/copying the entire prefix. No training samples or CP timing
+hypotheses are discarded. Desktop asynchronous workers still take their
+own snapshots.
+
+The combined profile's DSi ELF occupies 12,062,284 bytes including the
+6 MiB heap. Measured peak V.90 heap: 5,038,912; estimated live footprint
+before stack/padding: 10,809,740 bytes (24.1% below the original full
+profile). V.92 peak heap: 2,908,992. The saved memory is predominantly
+the static echo instance; the removed CP snapshot allocation does not
+translate directly to a smaller allocator high-water mark. Four CRC-valid
+CPt batch recoveries were observed in the V.90 call.
+
+The paired-call harness now accepts V.32bis and V.34 in addition to
+V.90/V.92, verifies actual LAPM payloads and negotiated rates, and
+checks that the legacy calls did not negotiate PCM. V.32bis at 14,400
+and V.34 at 33,600 each transferred 2,048 seeded random bytes in each
+direction; V.90 and V.92 retained their full rates and each transferred
+8,192 bytes in each direction. The TWL mailbox initializer now accepts
+all four modes (32 means V.32bis). Each passed a separate ARM946
+boot/init/200-PCM-block/close smoke test, including rejection of invalid
+mode 33 and oversized PCM requests. The paired calls use the pipe
+transport, not the mailbox, and do not establish physical real-time speed.
+
+Fresh matched baseline/candidate tests retained both complete PCM stream
+SHA-256 hashes and sample counts **in all four modes**, not just data.
+The baseline and compact V.90 answerer both recovered four CRC-valid CPt
+frames through the strict batch path. In total the four candidate calls
+transferred 40,960 bytes exactly (both directions combined).

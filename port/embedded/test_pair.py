@@ -5,7 +5,7 @@ import argparse, hashlib, pathlib, random, struct, subprocess, os, sys
 p=argparse.ArgumentParser()
 p.add_argument('qemu');p.add_argument('peer')
 p.add_argument('--cpu',default='arm946')
-p.add_argument('--mode',type=int,choices=(90,92),default=90)
+p.add_argument('--mode',type=int,choices=(32,34,90,92),default=90)
 p.add_argument('--samples',type=int,choices=(80,160),default=80)
 p.add_argument('--bytes',type=int,default=2048)
 a=p.parse_args()
@@ -53,9 +53,15 @@ try:
   if i%(8000//a.samples)==0:print('seconds',i*a.samples/8000,stats,'bytes',list(map(len,rx)),flush=True)
   if all(sent[k]==a.bytes and len(rx[1-k])>=a.bytes for k in range(2)):
    assert all(rx[1-k]==source[k] for k in range(2)), 'wrong payload'
-   assert all(s[0] and s[4] and s[5] for s in stats), 'not a negotiated PCM/LAPM call'
-   assert stats[0][0]==(48000 if a.mode==92 else 31200),stats
-   assert stats[1][0]==56000,stats
+   assert all(s[0] and s[4] for s in stats), 'not a negotiated LAPM call'
+   if a.mode in (90,92):
+    assert all(s[5] for s in stats), 'not a negotiated PCM call'
+    assert stats[0][0]==(48000 if a.mode==92 else 31200),stats
+    assert stats[1][0]==56000,stats
+   else:
+    # V.32bis and V.34 are non-PCM modes; verify expected rate and payload.
+    assert all(not s[5] for s in stats), 'unexpected PCM call'
+    assert all(s[0]==(14400 if a.mode==32 else 33600) for s in stats),stats
    print('PASS',stats,'bytes each direction',a.bytes,'samples',(i+1)*a.samples,
          'PCM SHA256',[h.hexdigest() for h in pcm_hash],flush=True);break
  else:raise RuntimeError('call or payload timed out')
