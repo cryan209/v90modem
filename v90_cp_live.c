@@ -1,5 +1,8 @@
 /* Strict live V.90 Table-14 CP receiver over a buffered PCM waveform. */
 
+#if defined(EMBEDDED_COMPACT_CP_FILTER)
+#include "port/v90_cp_filter.h"
+#endif
 #include "v90_cp_live.h"
 
 #include "p3_demod.h"
@@ -745,8 +748,10 @@ static bool v90_cp_live_direct_recover(const int16_t *samples,
     int sample_count;
     int max_symbols;
     float taps[2 * V90_CP_DIRECT_RRC_HALF + 1];
+#if !defined(EMBEDDED_COMPACT_CP_FILTER)
     float *mixed_re = NULL;
     float *mixed_im = NULL;
+#endif
     float *filtered_re = NULL;
     float *filtered_im = NULL;
     float *decision_errors = NULL;
@@ -769,8 +774,10 @@ static bool v90_cp_live_direct_recover(const int16_t *samples,
     if (max_symbols < V90_CP_LIVE_MIN_BITS / 2 + 2)
         return false;
 
+#if !defined(EMBEDDED_COMPACT_CP_FILTER)
     mixed_re = calloc((size_t)sample_count, sizeof(*mixed_re));
     mixed_im = calloc((size_t)sample_count, sizeof(*mixed_im));
+#endif
     filtered_re = calloc((size_t)sample_count, sizeof(*filtered_re));
     filtered_im = calloc((size_t)sample_count, sizeof(*filtered_im));
     decision_errors = malloc((size_t)max_symbols
@@ -778,7 +785,10 @@ static bool v90_cp_live_direct_recover(const int16_t *samples,
     quadrants = malloc((size_t)max_symbols);
     bits = malloc((size_t)(2 * max_symbols));
     bit_samples = malloc((size_t)(2 * max_symbols) * sizeof(*bit_samples));
-    if (!mixed_re || !mixed_im || !filtered_re || !filtered_im
+    if (!filtered_re || !filtered_im
+#if !defined(EMBEDDED_COMPACT_CP_FILTER)
+        || !mixed_re || !mixed_im
+#endif
         || !decision_errors
         || !quadrants || !bits || !bit_samples) {
         goto done;
@@ -811,6 +821,12 @@ static bool v90_cp_live_direct_recover(const int16_t *samples,
         float step_re = (float)cos(step);
         float step_im = (float)-sin(step);
 
+#if defined(EMBEDDED_COMPACT_CP_FILTER)
+        v90_cp_filter_stream(samples + segment_start, sample_count, taps,
+                             half, osc_re, osc_im, step_re, step_im,
+                             filtered_re, filtered_im);
+    }
+#else
         for (int i = 0; i < sample_count; i++) {
             float sample = samples[segment_start + i];
             float next_re;
@@ -842,6 +858,7 @@ static bool v90_cp_live_direct_recover(const int16_t *samples,
         filtered_re[i] = re;
         filtered_im[i] = im;
     }
+#endif
 
     for (int timing = 0; timing < V90_CP_LIVE_TIMINGS; timing++) {
         float position = half
@@ -1000,8 +1017,10 @@ done:
     free(decision_errors);
     free(filtered_im);
     free(filtered_re);
+#if !defined(EMBEDDED_COMPACT_CP_FILTER)
     free(mixed_im);
     free(mixed_re);
+#endif
     return found;
 }
 

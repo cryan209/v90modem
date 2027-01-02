@@ -201,6 +201,14 @@ typedef struct {
      * feed-forward input window then the output, (ntaps + 1) doubles, in an
      * engine-owned buffer. */
     double *cap;
+    /* Optional compact whole-sample capture: raw samples by absolute
+     * position, plus exact output and validity of each recorded row. */
+    double *cap_samples;
+    double *cap_outputs;
+    uint64_t *cap_valid;
+    int *cap_offsets;
+    int64_t cap_first;
+    bool cap_discontinuous;
     int cap_capacity;              /* symbols */
     int cap_count;
     int64_t cap_delay;             /* the windows' whole-sample timing */
@@ -306,6 +314,15 @@ double v92_p3_eq_fb_gain(const v92_p3_eq_t *eq);
  * interpolator at a fractional offset cannot reproduce a signal with energy
  * near Nyquist.  The outputs are the live ones, at the live timing. */
 void v92_p3_eq_set_capture(v92_p3_eq_t *eq, double *buf, int capacity);
+/* Same capture with deduplicated raw samples. samples must have room for
+ * capacity+ntaps-1 doubles; outputs, validity and offsets for capacity
+ * entries each. The fixed whole-sample window advances at most one sample
+ * per symbol (it can repeat during the seed). A discontinuity beyond the
+ * allocated span rejects the reference solve but keeps original outputs.
+ * A reset with set_capture(eq,NULL,0) releases either format. */
+void v92_p3_eq_set_compact_capture(v92_p3_eq_t *eq, double *samples,
+                                  double *outputs, uint64_t *valid,
+                                  int *offsets, int capacity);
 
 /* Go on at the capture's timing, for taps solved on its windows: whole input
  * samples and no learned frequency, so the interpolator returns the input

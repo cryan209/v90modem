@@ -506,6 +506,73 @@ static int64_t capture_index(const v92_p3_eq_t *eq)
     return eq->start - eq->cfg.ntaps/2 + eq->zcount - 1 + eq->cap_delay;
 }
 
+/* V.92 9.6.1 / 8.7.1: the B1u reference solve captures complete
+ * whole-sample windows. Their overlapping input positions are identical,
+ * even when fractional timing changes; store the samples just once.
+ * Validity belongs to the row, not the index: a sample that has not arrived
+ * (or has expired) at capture time is zero in THAT row, even if another
+ * row recorded its real value. Preserve that distinction for exact replay. */
+static bool capture_active(const v92_p3_eq_t *eq)
+{
+    return eq->cap || eq->cap_outputs;
+}
+
+static void capture_append(v92_p3_eq_t *eq, double y)
+{
+    const int n = eq->cfg.ntaps;
+    int k = eq->cap_count;
+    int64_t first = capture_index(eq) - (n - 1);
+
+    if (eq->cap) {
+        double *row = eq->cap + (size_t)k*(size_t)(n + 1);
+        for (int j = 0; j < n; j++)
+            row[j] = v92_p3_eq_sample(eq, first + j);
+        row[n] = y;
+    } else {
+        uint64_t mask = 0;
+        eq->cap_outputs[k] = y;
+        if (!k)
+            eq->cap_first = first;
+        int64_t offset = first - eq->cap_first;
+        if (offset < 0 || offset >= eq->cap_capacity) {
+            eq->cap_discontinuous = true;
+            eq->cap_offsets[k] = 0;
+        } else {
+            eq->cap_offsets[k] = (int)offset;
+            for (int j = 0; j < n; j++) {
+                int64_t index = first + j;
+                if (index >= 0 && index < eq->written &&
+                    index > eq->written - V92_P3_EQ_HISTORY) {
+                    eq->cap_samples[offset + j] = v92_p3_eq_sample(eq, index);
+                    mask |= UINT64_C(1) << j;
+                }
+            }
+        }
+        eq->cap_valid[k] = mask;
+    }
+    eq->cap_count++;
+}
+
+static double capture_output(const v92_p3_eq_t *eq, int k)
+{
+    const int n = eq->cfg.ntaps;
+    return eq->cap ? eq->cap[(size_t)k*(size_t)(n + 1) + n]
+                   : eq->cap_outputs[k];
+}
+
+static const double *capture_window(const v92_p3_eq_t *eq, int k,
+                                    double *scratch)
+{
+    const int n = eq->cfg.ntaps;
+    if (eq->cap)
+        return eq->cap + (size_t)k*(size_t)(n + 1);
+    uint64_t mask = eq->cap_valid[k];
+    const double *in = eq->cap_samples + eq->cap_offsets[k];
+    for (int j = 0; j < n; j++)
+        scratch[j] = (mask & (UINT64_C(1) << j)) ? in[j] : 0.0;
+    return scratch;
+}
+
 bool v92_p3_eq_step(v92_p3_eq_t *eq)
 {
     const int n = eq->cfg.ntaps;
@@ -579,14 +646,8 @@ bool v92_p3_eq_step(v92_p3_eq_t *eq)
     } else
         d = y >= 0.0 ? 1 : -1;
     record(eq, y, (int)(d >= 0.0 ? 1 : -1), ref);
-    if (eq->cap && eq->cap_count < eq->cap_capacity) {
-        double *row = eq->cap + (size_t)eq->cap_count*(size_t)(n + 1);
-
-        for (int j = 0; j < n; j++)
-            row[j] = v92_p3_eq_sample(eq, capture_index(eq) - (n - 1) + j);
-        row[n] = y;
-        eq->cap_count++;
-    }
+    if (capture_active(eq) && eq->cap_count < eq->cap_capacity)
+        capture_append(eq, y);
     if (eq->refit_left > 0 && !eq->refit_aided) {
         const int dim = n + eq->cfg.nfb;
         double a[LS_MAX];
@@ -726,9 +787,30 @@ void v92_p3_eq_set_capture(v92_p3_eq_t *eq, double *buf, int capacity)
     if (!eq)
         return;
     eq->cap = (buf && capacity > 0) ? buf : NULL;
+    eq->cap_samples = eq->cap_outputs = NULL;
+    eq->cap_valid = NULL;
+    eq->cap_offsets = NULL;
+    eq->cap_first = 0;
+    eq->cap_discontinuous = false;
     eq->cap_capacity = eq->cap ? capacity : 0;
     eq->cap_count = 0;
     eq->cap_delay = (int64_t)floor(eq->tau + 0.5);
+}
+
+void v92_p3_eq_set_compact_capture(v92_p3_eq_t *eq, double *samples,
+                                  double *outputs, uint64_t *valid,
+                                  int *offsets, int capacity)
+{
+    if (!eq)
+        return;
+    v92_p3_eq_set_capture(eq, NULL, 0);
+    if (!samples || !outputs || !valid || !offsets || capacity <= 0)
+        return;
+    eq->cap_samples = samples;
+    eq->cap_outputs = outputs;
+    eq->cap_valid = valid;
+    eq->cap_offsets = offsets;
+    eq->cap_capacity = capacity;
 }
 
 void v92_p3_eq_retime(v92_p3_eq_t *eq, double tau, int n)
@@ -760,13 +842,12 @@ void v92_p3_eq_use_capture_timing(v92_p3_eq_t *eq)
 
 int v92_p3_eq_captured_outputs(const v92_p3_eq_t *eq, double *out, int max)
 {
-    const int n = eq ? eq->cfg.ntaps : 0;
     int w = 0;
 
-    if (!eq || !eq->cap || !out)
+    if (!eq || !capture_active(eq) || !out)
         return 0;
     for (; w < eq->cap_count && w < max; w++)
-        out[w] = eq->cap[(size_t)w*(size_t)(n + 1) + (size_t)n];
+        out[w] = capture_output(eq, w);
     return w;
 }
 
@@ -819,14 +900,14 @@ double v92_p3_eq_train_on_reference(v92_p3_eq_t *eq, const double *ref, int nref
     LS_WORK(m);
     double w[LS_MAX];
     const int n = eq ? eq->cfg.ntaps : 0;
-    const int stride = n + 1;
+    double row[V92_P3_EQ_MAX_TAPS];
     double rr = 0.0, best = -2.0, fit = 0.0, dd = 0.0;
     int best_at = -1;
 
     if (at) *at = -1;
     if (corr) *corr = 0.0;
     if (eq) eq->ref_outliers = 0;
-    if (!eq || !eq->cap || !ref || nref <= skip + n || eq->cap_count < nref)
+    if (!eq || !capture_active(eq) || eq->cap_discontinuous || !ref || nref <= skip + n || eq->cap_count < nref)
         return -1.0;
     for (int j = 0; j < nref; j++)
         rr += ref[j]*ref[j];
@@ -834,7 +915,7 @@ double v92_p3_eq_train_on_reference(v92_p3_eq_t *eq, const double *ref, int nref
         double xy = 0.0, yy = 0.0;
 
         for (int j = 0; j < nref; j++) {
-            double y = eq->cap[(size_t)(lag + j)*(size_t)stride + (size_t)n];
+            double y = capture_output(eq, lag + j);
 
             xy += y*ref[j];
             yy += y*y;
@@ -878,7 +959,7 @@ double v92_p3_eq_train_on_reference(v92_p3_eq_t *eq, const double *ref, int nref
             for (int j = skip; j < nref; j++) {
                 if (!keep[j])
                     continue;
-                accumulate(m, n, eq->cap + (size_t)(best_at + j)*(size_t)stride, ref[j]);
+                accumulate(m, n, capture_window(eq, best_at + j, row), ref[j]);
                 dd += ref[j]*ref[j];
                 kept++;
             }
@@ -892,7 +973,7 @@ double v92_p3_eq_train_on_reference(v92_p3_eq_t *eq, const double *ref, int nref
                 fit += w[i]*atd[i];
             double limit = OUTLIER_SIGMAS*sqrt(fmax(dd - fit, 0.0)/kept);
             for (int j = skip; j < nref; j++) {
-                const double *u = eq->cap + (size_t)(best_at + j)*(size_t)stride;
+                const double *u = capture_window(eq, best_at + j, row);
                 double y = 0.0;
 
                 if (!keep[j])
@@ -908,7 +989,7 @@ double v92_p3_eq_train_on_reference(v92_p3_eq_t *eq, const double *ref, int nref
             if (!dropped || (nref - skip) - (kept - dropped) > (nref - skip)/16)
                 break;
             for (int j = skip; j < nref; j++) {
-                const double *u = eq->cap + (size_t)(best_at + j)*(size_t)stride;
+                const double *u = capture_window(eq, best_at + j, row);
                 double y = 0.0;
 
                 if (!keep[j])
@@ -950,10 +1031,11 @@ int v92_p3_eq_replay_capture(const v92_p3_eq_t *eq, int from, double *out, int m
     const int n = eq ? eq->cfg.ntaps : 0;
     int w = 0;
 
-    if (!eq || !eq->cap || !out || from < 0)
+    if (!eq || !capture_active(eq) || eq->cap_discontinuous || !out || from < 0)
         return 0;
+    double row[V92_P3_EQ_MAX_TAPS];
     for (int i = from; i < eq->cap_count && w < max; i++) {
-        const double *u = eq->cap + (size_t)i*(size_t)(n + 1);
+        const double *u = capture_window(eq, i, row);
         double y = 0.0;
 
         for (int j = 0; j < n; j++)

@@ -2106,7 +2106,14 @@ static double         g_v92_data_levels[V92_P3_EQ_MAX_LEVELS];
 #define V92_B1U_TRAIN_SYMBOLS (48*V92_UPSTREAM_INTERVALS)
 #define V92_B1U_TRAIN_CAPTURE 1400
 static double         g_v92_b1u_ref[V92_B1U_TRAIN_SYMBOLS];
+#if defined(EMBEDDED_COMPACT_B1_CAPTURE)
+static double         g_v92_b1u_samples[V92_B1U_TRAIN_CAPTURE + V92_P3_EQ_MAX_TAPS - 1];
+static double         g_v92_b1u_outputs[V92_B1U_TRAIN_CAPTURE];
+static uint64_t       g_v92_b1u_valid[V92_B1U_TRAIN_CAPTURE];
+static int            g_v92_b1u_offsets[V92_B1U_TRAIN_CAPTURE];
+#else
 static double         g_v92_b1u_capture[V92_B1U_TRAIN_CAPTURE*(V92_P3_EQ_MAX_TAPS + 1)];
+#endif
 static bool           g_v92_b1u_train_pending = false;
 /* The CPd as sent, precoder coefficients included (V.92 6.4.2).  The
  * receiver's copy in g_v92_upstream_rx.cpd has them stripped: after the
@@ -10840,8 +10847,15 @@ static void me_v92_data_slicer_locked(void)
         if (ok)
             ME_LOG("[ME] V.92 B1u training: TRN2u timing %.3f samples, captured on whole samples\n",
                    g_v92_p3_rx.eq[g_v92_p3_rx.eq_law].tau);
+#if defined(EMBEDDED_COMPACT_B1_CAPTURE)
+        v92_p3_eq_set_compact_capture(&g_v92_p3_rx.eq[g_v92_p3_rx.eq_law],
+                                      ok ? g_v92_b1u_samples : NULL,
+                                      g_v92_b1u_outputs, g_v92_b1u_valid,
+                                      g_v92_b1u_offsets, V92_B1U_TRAIN_CAPTURE);
+#else
         v92_p3_eq_set_capture(&g_v92_p3_rx.eq[g_v92_p3_rx.eq_law],
                               ok ? g_v92_b1u_capture : NULL, V92_B1U_TRAIN_CAPTURE);
+#endif
     }
     /* Aided rows carry no feedback inputs: with the feedback kept, the
      * decision-directed refit (which has them) re-solves instead. */

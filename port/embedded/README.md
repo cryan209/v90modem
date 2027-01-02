@@ -113,3 +113,62 @@ with 8 KiB exact each direction per mode. The two complete PCM streams
 per call had identical SHA-256 across profiles: 123,520 codewords per
 direction in V.90 and 105,520 in V.92. No physical peer or real-time
 hardware timing is claimed. Original DS 4 MiB remains out of reach.
+
+### Compact training captures
+
+Add `--compact-b1-capture --compact-cp-filter` to the compact build.
+
+* V.92 (8.7.1, 9.6.1): B1u's whole-sample equaliser windows overlap.
+  Keep each indexed input value once, plus each row's exact output, start
+  offset and 64-bit validity mask. The mask is per row so future/expired
+  samples remain zero at the moment of capture, even when another row
+  retained the value. The standard engine still uses its original full-row
+  layout. The compact capture needs 39,696 bytes instead of 716,800
+  (677,104 bytes of arrays saved); no double-to-float quantisation.
+  An unexpected discontinuity outside the allocated span rejects the
+  reference solve while preserving the old outputs for the existing B1u
+  fallback; normal capture advances one sample per symbol, or repeats
+  during the seed. No shorter capture or training timeout is imposed.
+* V.90 (9.4.1.1): direct CP recovery mixes and matches the received PCM
+  in one pass using a mirrored 55-complex-sample ring. Both output arrays
+  remain available to the complete timing search. This removes two full
+  float mixer arrays (320,000 bytes for a normal five-second search),
+  trading them for 880 bytes of temporary stack. NCO update/normalisation
+  and FIR accumulation order are unchanged. The fallback receiver and
+  full CP search history are untouched.
+
+Tests:
+
+```sh
+cc -O2 -I. -Iport port/embedded/test_b1_capture.c v92_p3_eq.c \
+  -lm -o /tmp/b1-capture-test
+/tmp/b1-capture-test
+cc -O2 -ffp-contract=off -Iport port/embedded/test_cp_filter.c \
+  -lm -o /tmp/cp-filter-test
+/tmp/cp-filter-test
+```
+
+28,000 B1u rows (20 captures) replayed every tap bit-exactly against
+the full row layout; 18 successful reference fits matched all coefficients
+and residuals. Covered repeated seed windows, future/expired samples, large
+history indices and the discontinuous-span fallback. The existing
+`v92_refit_guard_test` also remained unchanged. The CP filter test
+compares 544,188 complex samples bit-for-bit across 96 cases,
+including the 1,024-sample NCO normalisation boundaries.
+
+The four compact flags together (6 MiB heap) produced a linked DSi
+image footprint of 12,349,620 bytes including the reserved heap.
+Measured V.90 peak heap 5,042,376 bytes, V.92 peak 2,908,360 bytes.
+V.90 live-footprint estimate before stack/padding: 11,100,540 bytes
+(about 22% below the original 14,250,364). The direct filter removes
+temporary allocations but newlib arena high-water is essentially
+unchanged; the measured additional savings are primarily static capture
+storage. Both 10 ms paired calls retain identical full-call PCM SHA-256
+and exact 8 KiB each way at 56,000/31,200 and 56,000/48,000 with LAPM.
+The compact TWL ELF passed the 200-block ARM946 mailbox smoke again.
+Still not a physical DS/DSi real-time or bootable cartridge result.
+
+Repeated both modulations with 160-codeword (20 ms) blocks: full rates,
+LAPM, 8 KiB per direction byte-perfect again. This adds block-latency
+coverage but not a physical bearer or direct comparison of 20 ms PCM
+against the 10 ms waveform.
