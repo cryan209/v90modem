@@ -66,10 +66,14 @@ typedef struct {
     float im;                     /* Baseband Q component */
     float magnitude;              /* |symbol| */
     float phase;                  /* Phase angle (radians) */
+#ifdef EMBEDDED_COMPACT_P3_RESULT
+    uint8_t quadrant, dibit, bit0, bit1; /* ranges 0..3,0..3,0..1,0..1 */
+#else
     int   quadrant;               /* Absolute received quadrant (0-3) */
     int   dibit;                  /* Differential dibit (0-3) */
     int   bit0;                   /* First descrambled bit */
     int   bit1;                   /* Second descrambled bit */
+#endif
 } p3_symbol_t;
 
 /* Demodulator state */
@@ -220,6 +224,9 @@ typedef struct {
     p3_segment_t *segments;
     int           segment_count;
     int           segment_capacity;
+#ifdef EMBEDDED_COMPACT_P3_RESULT
+    int           segment_limit;
+#endif
 
     /* Overall quality */
     float carrier_freq_estimate;

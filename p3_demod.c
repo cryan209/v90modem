@@ -327,7 +327,30 @@ p3_result_t *p3_result_alloc(int max_symbols, int max_segments)
         }
         r->segment_capacity = max_segments;
     }
+#ifdef EMBEDDED_COMPACT_P3_RESULT
+    r->segment_limit=max_segments;
+#endif
     return r;
+}
+
+/* The RRC loop emits at most one half-baud result per input sample
+ * and alternates half-baud positions for full symbols. The legacy
+ * loop emits at most one per input sample. The old desktop estimate
+ * of 2*n+100 was not an actual receiver requirement. V.34 11.3.1:
+ * this only changes result storage, not the timing sweep. */
+static p3_result_t *p3_alloc_trial(int n,bool half_baud)
+{
+    int old_symbols=(int)((float)n*2.0f)+100;
+    int limit=old_symbols/4+16;
+#ifdef EMBEDDED_COMPACT_P3_RESULT
+    int symbols=(half_baud || getenv("P3_LEGACY_FRONTEND"))?n:(n+1)/2;
+    p3_result_t *r=p3_result_alloc(symbols+2,limit<32?limit:32);
+    if(r)r->segment_limit=limit;
+    return r;
+#else
+    (void)half_baud;
+    return p3_result_alloc(old_symbols,limit);
+#endif
 }
 
 void p3_result_free(p3_result_t *r)
@@ -1723,15 +1746,27 @@ static bool is_silence(const p3_symbol_t *syms, int start, int len,
 }
 
 /* Add a segment to the result */
-static void add_segment(p3_result_t *result, p3_signal_type_t type,
+static bool add_segment(p3_result_t *result, p3_signal_type_t type,
                         int start_sym, int length,
                         const p3_symbol_t *syms)
 {
     p3_segment_t *seg;
     float mag_sum = 0.0f;
 
-    if (!result || result->segment_count >= result->segment_capacity)
-        return;
+    if (!result)
+        return false;
+#ifdef EMBEDDED_COMPACT_P3_RESULT
+    if (result->segment_count>=result->segment_capacity &&
+        result->segment_capacity<result->segment_limit) {
+        int capacity=result->segment_capacity*2;
+        if (capacity<1)capacity=1;
+        if (capacity>result->segment_limit)capacity=result->segment_limit;
+        p3_segment_t *segments=realloc(result->segments,(size_t)capacity*sizeof(*segments));
+        if (!segments)return false;
+        result->segments=segments;result->segment_capacity=capacity;
+    }
+#endif
+    if (result->segment_count>=result->segment_capacity)return false;
 
     seg = &result->segments[result->segment_count++];
     memset(seg, 0, sizeof(*seg));
@@ -1745,6 +1780,7 @@ static void add_segment(p3_result_t *result, p3_signal_type_t type,
     for (int i = 0; i < length; i++)
         mag_sum += syms[start_sym + i].magnitude;
     seg->avg_magnitude = (length > 0) ? mag_sum / (float)length : 0.0f;
+    return true;
 }
 
 int p3_segment_symbols(p3_result_t *result)
@@ -1792,7 +1828,7 @@ int p3_segment_symbols(p3_result_t *result)
              * individual sample was below threshold, skip at least 1 symbol. */
             if (end <= pos)
                 end = pos + 1;
-            add_segment(result, P3_SIGNAL_SILENCE, pos, end - pos, syms);
+            if (!add_segment(result, P3_SIGNAL_SILENCE, pos, end - pos, syms)) return -1;
             pos = end;
             continue;
         }
@@ -1820,9 +1856,9 @@ int p3_segment_symbols(p3_result_t *result)
             }
             {
                 p3_segment_t *seg;
-                add_segment(result,
+                if (!add_segment(result,
                             ru_positive ? P3_SIGNAL_RU : P3_SIGNAL_UR,
-                            pos, seg_len, syms);
+                            pos, seg_len, syms)) return -1;
                 seg = &result->segments[result->segment_count - 1];
                 seg->ru_positive_first = ru_positive;
                 seg->confidence = 0.9f;
@@ -1848,9 +1884,9 @@ int p3_segment_symbols(p3_result_t *result)
                     break;
                 seg_len += 6;
             }
-            add_segment(result,
+            if (!add_segment(result,
                         s_complement ? P3_SIGNAL_S_BAR : P3_SIGNAL_S,
-                        pos, seg_len, syms);
+                        pos, seg_len, syms)) return -1;
             result->segments[result->segment_count - 1].confidence = 0.85f;
             pos += seg_len;
             continue;
@@ -1861,7 +1897,7 @@ int p3_segment_symbols(p3_result_t *result)
             && is_pp_pattern(syms, pos, remaining, &pp_phase, &pp_match_len, &pp_conf)) {
             p3_segment_t *seg;
 
-            add_segment(result, P3_SIGNAL_PP, pos, pp_match_len, syms);
+            if (!add_segment(result, P3_SIGNAL_PP, pos, pp_match_len, syms)) return -1;
             seg = &result->segments[result->segment_count - 1];
             seg->pp_phase = pp_phase;
             seg->pp_blocks = pp_match_len / P3_PP_PERIOD_SYMBOLS;
@@ -1901,7 +1937,7 @@ int p3_segment_symbols(p3_result_t *result)
                                                           transform,
                                                           &descr_bits);
                 float conf;
-                add_segment(result, P3_SIGNAL_TRN, pos, seg_len, syms);
+                if (!add_segment(result, P3_SIGNAL_TRN, pos, seg_len, syms)) return -1;
                 result->segments[result->segment_count - 1].trn_errors = error_bits;
                 result->segments[result->segment_count - 1].trn_recurrence_checks = checks;
                 result->segments[result->segment_count - 1].trn_recurrence_match_pct =
@@ -1986,7 +2022,7 @@ int p3_segment_symbols(p3_result_t *result)
                 }
                 {
                     p3_segment_t *seg;
-                    add_segment(result, P3_SIGNAL_J, pos, seg_len, syms);
+                    if (!add_segment(result, P3_SIGNAL_J, pos, seg_len, syms)) return -1;
                     seg = &result->segments[result->segment_count - 1];
                     seg->j_trn16 = j_trn16;
                     seg->j_hypothesis = j_hyp;
@@ -2017,14 +2053,14 @@ int p3_segment_symbols(p3_result_t *result)
                                 j_table_transform);
                             {
                                 p3_segment_t *jp;
-                                add_segment(result, P3_SIGNAL_J_PRIME,
-                                            pos + seg_len, 8, syms);
+                                if (!add_segment(result, P3_SIGNAL_J_PRIME,
+                                            pos + seg_len, 8, syms)) return -1;
                                 jp = &result->segments[result->segment_count - 1];
                                 jp->j_table_phase = 0;
                                 jp->j_table_transform = j_table_transform;
                                 jp->jprime_match_pct = jprime_pct;
                                 jp->confidence = (float) jprime_pct / 100.0f;
-                                seg->jprime_match_pct = jprime_pct;
+                                result->segments[result->segment_count-2].jprime_match_pct = jprime_pct;
                             }
                         }
                     } else {
@@ -2049,15 +2085,15 @@ int p3_segment_symbols(p3_result_t *result)
                                                       &jprime_phase,
                                                       &jprime_pct)) {
                             p3_segment_t *jp;
-                            add_segment(result, P3_SIGNAL_J_PRIME,
-                                        pos + seg_len + jprime_offset, 8, syms);
+                            if (!add_segment(result, P3_SIGNAL_J_PRIME,
+                                        pos + seg_len + jprime_offset, 8, syms)) return -1;
                             jp = &result->segments[result->segment_count - 1];
                             jp->j_table_phase = jprime_phase;
                             jp->j_table_transform = j_table_transform;
                             jp->jprime_match_pct = jprime_pct;
                             jp->confidence = (float) jprime_pct / 100.0f;
                             have_jprime = true;
-                            seg->jprime_match_pct = jprime_pct;
+                            result->segments[result->segment_count-2].jprime_match_pct = jprime_pct;
                         }
                     }
                 }
@@ -2068,7 +2104,7 @@ int p3_segment_symbols(p3_result_t *result)
 
         /* Unknown: advance by a small window */
         seg_len = (remaining < 6) ? remaining : 6;
-        add_segment(result, P3_SIGNAL_UNKNOWN, pos, seg_len, syms);
+        if (!add_segment(result, P3_SIGNAL_UNKNOWN, pos, seg_len, syms)) return -1;
         pos += seg_len;
     }
 
@@ -2786,13 +2822,8 @@ static p3_result_t *p3_demod_run_internal(const int16_t *samples,
     float best_score = -FLT_MAX;
     int best_timing_score = INT_MIN;
     int trials;
-    int est_symbols;
-
     if (!samples || sample_count <= 0)
         return NULL;
-
-    /* Estimate max symbols: samples / (samples_per_symbol) + margin */
-    est_symbols = (int)((float)sample_count * 2.0f) + 100;
 
     /* Reduce trials on long inputs to avoid excessive runtime, but never
      * drop to a single trial: this demodulator has no closed-loop symbol
@@ -2819,7 +2850,7 @@ static p3_result_t *p3_demod_run_internal(const int16_t *samples,
         float s;
         int timing_score = INT_MIN;
 
-        result = p3_result_alloc(est_symbols, est_symbols / 4 + 16);
+        result = p3_alloc_trial(sample_count,emit_half_baud);
         if (!result)
             continue;
 
@@ -2830,8 +2861,10 @@ static p3_result_t *p3_demod_run_internal(const int16_t *samples,
         demod.baud_phase = ((float) t / (float) trials) * demod.samples_per_symbol;
         demod.rrc_step = (t * P3_RRC_PHASES) / trials;
         p3_demod_process(&demod, samples, sample_count, sample_offset, result);
-        if (!emit_half_baud)
-            p3_segment_symbols(result);
+        if (!emit_half_baud && p3_segment_symbols(result)<0) {
+            p3_result_free(result);
+            continue;
+        }
 
         result->carrier_freq_estimate = demod.carrier_hz + demod.pll_freq_err;
         result->baud_rate_estimate = demod.baud_rate;
@@ -2963,18 +2996,15 @@ p3_result_t *p3_demod_run_pp_trained(const int16_t *samples,
     {
         p3_demod_t demod;
         p3_result_t *result;
-        int est_symbols;
         float best_score = -FLT_MAX;
         p3_result_t *best_result = NULL;
         int trials;
-
-        est_symbols = (int)((float)sample_count * 2.0f) + 100;
 
         /* Use 4 timing trials to find the best phase, same as the default. */
         trials = (sample_count > 16000) ? 2 : 4;
 
         for (int t = 0; t < trials; t++) {
-            result = p3_result_alloc(est_symbols, est_symbols / 4 + 16);
+            result = p3_alloc_trial(sample_count,false);
             if (!result)
                 continue;
 
@@ -2990,7 +3020,10 @@ p3_result_t *p3_demod_run_pp_trained(const int16_t *samples,
 
             p3_demod_process(&demod, samples, sample_count,
                              sample_offset, result);
-            p3_segment_symbols(result);
+            if (p3_segment_symbols(result)<0) {
+                p3_result_free(result);
+                continue;
+            }
 
             result->carrier_freq_estimate = demod.carrier_hz + demod.pll_freq_err;
             result->baud_rate_estimate = demod.baud_rate;

@@ -1,6 +1,6 @@
 /* Strict live V.90 Table-14 CP receiver over a buffered PCM waveform. */
 
-#if defined(EMBEDDED_COMPACT_CP_FILTER)
+#if defined(EMBEDDED_COMPACT_CP_FILTER) || defined(EMBEDDED_STREAM_CP_TIMING)
 #include "port/v90_cp_filter.h"
 #endif
 #include "v90_cp_live.h"
@@ -727,6 +727,176 @@ static float v90_cp_direct_rrc(float t)
          / denominator;
 }
 
+#ifdef EMBEDDED_STREAM_CP_TIMING
+/* V.90 9.4.1.1 / 8.5.2: evaluate all original timing hypotheses in
+ * one streaming pass. A symbol is just two quadrant bits. Expand one
+ * hypothesis at a time for the unchanged CRC/repair/vote decoders.
+ * For valid hypotheses only, a second streaming pass recomputes the
+ * exact phase-error ranking over the selected frame. No float waveform,
+ * per-symbol float error or per-bit sample-index arrays are retained. */
+typedef struct {
+    float position, previous_re, previous_im;
+    bool have_previous;
+    int symbols, next_index;
+    uint8_t *packed;
+    bool valid;
+    int first_symbol, last_symbol, error_count;
+    double error_sum;
+    int repair_cost;
+    vpcm_cp_diag_t candidate;
+    v90_cp_live_meta_t meta;
+} cp_stream_timing_t;
+typedef struct {
+    cp_stream_timing_t t[V90_CP_LIVE_TIMINGS];
+    float previous_re, previous_im, sps, delta;
+    int n, half, max_symbols;
+    bool have_previous, score_pass;
+} cp_stream_search_t;
+
+static void cp_stream_feed(void *opaque, int i, float re, float im)
+{
+    cp_stream_search_t *s = opaque;
+    if (s->have_previous) {
+        const int index = i-1;
+        for (int timing=0; timing<V90_CP_LIVE_TIMINGS; ++timing) {
+            cp_stream_timing_t *t=&s->t[timing];
+            if (s->score_pass && !t->valid)
+                continue;
+            if (t->next_index!=index || t->position+1.0f >= s->n-s->half)
+                continue;
+            float fraction=t->position-index;
+            float zre=s->previous_re+fraction*(re-s->previous_re);
+            float zim=s->previous_im+fraction*(im-s->previous_im);
+            if (t->have_previous && t->symbols<s->max_symbols) {
+                float angle=atan2f(zim*t->previous_re-zre*t->previous_im,
+                                   zre*t->previous_re+zim*t->previous_im);
+                int quadrant=(int)floorf((angle-s->delta)
+                              /(float)(M_PI/2.0)+0.5f)&3;
+                if (!s->score_pass) {
+                    t->packed[t->symbols/4] |= (uint8_t)(quadrant << (2*(t->symbols&3)));
+                } else if (t->symbols>t->first_symbol && t->symbols<=t->last_symbol) {
+                    float ideal=quadrant*(float)(M_PI/2.0);
+                    float error=fabsf(remainderf(angle-s->delta-ideal,(float)(2.0*M_PI)));
+                    t->error_sum+=error;
+                    t->error_count++;
+                }
+                t->symbols++;
+            }
+            t->previous_re=zre;t->previous_im=zim;t->have_previous=true;
+            t->position+=s->sps;
+            t->next_index=(int)floorf(t->position);
+        }
+    }
+    s->previous_re=re;s->previous_im=im;s->have_previous=true;
+}
+static void cp_stream_reset(cp_stream_search_t *s,bool score)
+{
+    s->score_pass=score;s->have_previous=false;
+    for (int i=0;i<V90_CP_LIVE_TIMINGS;i++){
+        cp_stream_timing_t *t=&s->t[i];
+        t->position=s->half+i*s->sps/V90_CP_LIVE_TIMINGS;
+        t->next_index=(int)floorf(t->position);
+        t->have_previous=false;t->previous_re=t->previous_im=0;
+        t->symbols=0;t->error_count=0;t->error_sum=0;
+    }
+}
+/* Match the original repeatedly incremented float position, including
+ * its narrowing at every increment; bit zero is the second symbol. */
+static int cp_stream_sample(int start,int timing,float sps,int half,int bit)
+{
+    float pos=half+timing*sps/V90_CP_LIVE_TIMINGS;
+    for(int i=0;i<=bit/2;i++)pos+=sps;
+    return start+(int)(pos+0.5f);
+}
+static bool v90_cp_live_stream_recover(const int16_t *samples,int start,int end,
+    float carrier_hz,float sps,int compat,bool alaw,vpcm_cp_diag_t *out,
+    v90_cp_live_meta_t *meta,int carrier_sel,int origin)
+{
+    const int half=V90_CP_DIRECT_RRC_HALF;
+    static const uint8_t map[4]={0,3,2,1};
+    int n=end-start;
+    if(!samples || !out || sps<=1.0f || start<0 || n<=4*half)return false;
+    int max_symbols=(int)((n-2*half-2)/sps)+1;
+    if(max_symbols<V90_CP_LIVE_MIN_BITS/2+2)return false;
+    cp_stream_search_t search={0};
+    search.n=n;search.half=half;search.sps=sps;search.max_symbols=max_symbols;
+    int carrier_step=getenv("ME_V90_CP_DIRECT_CARRIER_STEP")
+                   ? atoi(getenv("ME_V90_CP_DIRECT_CARRIER_STEP")):0;
+    search.delta=carrier_step*(float)(M_PI/2048.0);
+    size_t stride=((size_t)max_symbols+3)/4;
+    uint8_t *packed=calloc(V90_CP_LIVE_TIMINGS,stride);
+    uint8_t *quadrants=malloc((size_t)max_symbols), *bits=malloc(2u*(size_t)max_symbols);
+    bool found=false, any=false;
+    if(!packed || !quadrants || !bits)goto done;
+    for(int i=0;i<V90_CP_LIVE_TIMINGS;i++)search.t[i].packed=packed+i*stride;
+    float taps[2*V90_CP_DIRECT_RRC_HALF+1],norm=0.0f;
+    for(int k=-half;k<=half;k++){
+        float value=v90_cp_direct_rrc(k/sps);
+        taps[k+half]=value;norm+=value*value;
+    }
+    norm=sqrtf(norm);
+    if(norm>0.0f)for(int k=0;k<=2*half;k++)taps[k]/=norm;
+    double phase=2.0*M_PI*carrier_hz*(start+origin)/V90_CP_LIVE_SAMPLE_RATE;
+    double step=2.0*M_PI*carrier_hz/V90_CP_LIVE_SAMPLE_RATE;
+    float ore=(float)cos(phase),oim=(float)-sin(phase);
+    float sre=(float)cos(step),sim=(float)-sin(step);
+    cp_stream_reset(&search,false);
+    v90_cp_filter_visit(samples+start,n,taps,half,ore,oim,sre,sim,cp_stream_feed,&search);
+    for(int timing=0;timing<V90_CP_LIVE_TIMINGS;timing++){
+        cp_stream_timing_t *t=&search.t[timing];
+        uint32_t scrambler=0;
+        int bit_count=2*t->symbols;
+        for(int i=0;i<t->symbols;i++){
+            int q=(t->packed[i/4]>>(2*(i&3)))&3;
+            quadrants[i]=(uint8_t)q;
+            bits[2*i]=(uint8_t)v90_cp_live_descramble(&scrambler,map[q]&1);
+            bits[2*i+1]=(uint8_t)v90_cp_live_descramble(&scrambler,map[q]>>1);
+        }
+        int offset=-1,frames=0,agreement=100,map_index=8,order=0,repair=0;
+        bool voted=false;
+        if(!v90_cp_live_decode_bits(bits,bit_count,compat,alaw,&t->candidate,&offset))
+            voted=v90_cp_live_decode_repeated(bits,bit_count,compat,alaw,&t->candidate,
+                                               &offset,&frames,&agreement);
+        if(!t->candidate.valid && compat==0){
+            int sync=0;
+            if(v90_cp_live_decode_first_cpt(quadrants,t->symbols,compat,alaw,
+                &t->candidate,&offset,&map_index,&order,&repair,&sync))agreement=100;
+        }
+        if(!t->candidate.valid)continue;
+        t->valid=any=true;t->repair_cost=repair;
+        int last=offset+t->candidate.nbits-1;
+        int e=v90_cp_live_adjacent_e(bits,bit_count,last,&t->candidate);
+        t->first_symbol=offset/2;t->last_symbol=last/2;
+        t->meta=(v90_cp_live_meta_t){
+            .frame_sample=cp_stream_sample(start,timing,sps,half,offset),
+            .last_sample=cp_stream_sample(start,timing,sps,half,last),
+            .e_sample=e<0?-1:cp_stream_sample(start,timing,sps,half,e),
+            .carrier_sel=carrier_sel,.timing_index=timing,.carrier_step=carrier_step,
+            .map_index=map_index,.bit_order=order,.voted_frames=voted?frames:0,
+            .agreement_pct=agreement};
+    }
+    if(any){
+        cp_stream_reset(&search,true);
+        v90_cp_filter_visit(samples+start,n,taps,half,ore,oim,sre,sim,cp_stream_feed,&search);
+        double best_quality=DBL_MAX;
+        v90_cp_live_meta_t best_meta={0};
+        for(int i=0;i<V90_CP_LIVE_TIMINGS;i++){
+            cp_stream_timing_t *t=&search.t[i];
+            if(!t->valid)continue;
+            double quality=10.0*t->repair_cost+(t->error_count?t->error_sum/t->error_count:0);
+            if(v90_cp_live_direct_candidate_better(found,&t->candidate,out,quality,best_quality,
+                    t->meta.e_sample>=0,found && best_meta.e_sample>=0)){
+                *out=t->candidate;best_meta=t->meta;best_quality=quality;found=true;
+            }
+        }
+        if(found && meta)*meta=best_meta;
+    }
+done:
+    free(packed);free(quadrants);free(bits);
+    return found;
+}
+#endif
+
 static bool v90_cp_live_direct_recover(const int16_t *samples,
                                        int segment_start,
                                        int segment_end,
@@ -736,7 +906,7 @@ static bool v90_cp_live_direct_recover(const int16_t *samples,
                                        bool expected_alaw,
                                        vpcm_cp_diag_t *out,
                                        v90_cp_live_meta_t *meta,
-                                       int carrier_sel)
+                                       int carrier_sel,int origin)
 {
     static const uint8_t quadrant_map[4] = {0, 3, 2, 1};
     const int half = V90_CP_DIRECT_RRC_HALF;
@@ -813,7 +983,7 @@ static bool v90_cp_live_direct_recover(const int16_t *samples,
 
     {
         double phase = 2.0 * M_PI * carrier_hz
-                     * segment_start / V90_CP_LIVE_SAMPLE_RATE;
+                     * (segment_start + origin) / V90_CP_LIVE_SAMPLE_RATE;
         double step = 2.0 * M_PI * carrier_hz
                     / V90_CP_LIVE_SAMPLE_RATE;
         float osc_re = (float)cos(phase);
@@ -1222,14 +1392,15 @@ done:
     return found;
 }
 
-bool v90_cp_live_recover(const int16_t *samples,
+bool v90_cp_live_recover_window(const int16_t *samples,
                          int sample_count,
                          int phase4_hint_sample,
                          int baud_code,
                          int expected_compatibility,
                          bool expected_alaw,
                          vpcm_cp_diag_t *out,
-                         v90_cp_live_meta_t *meta)
+                         v90_cp_live_meta_t *meta,
+                         int sample_origin)
 {
     int capture_start;
     int search_start;
@@ -1370,7 +1541,11 @@ bool v90_cp_live_recover(const int16_t *samples,
                     continue;
                 carrier_hz = carrier == P3_CARRIER_HIGH
                            ? bp.carrier_high_hz : bp.carrier_low_hz;
+#ifdef EMBEDDED_STREAM_CP_TIMING
+                if (v90_cp_live_stream_recover(samples,
+#else
                 if (v90_cp_live_direct_recover(samples,
+#endif
                                                search_start,
                                                search_end,
                                                carrier_hz,
@@ -1380,7 +1555,7 @@ bool v90_cp_live_recover(const int16_t *samples,
                                                expected_alaw,
                                                out,
                                                meta,
-                                               carrier)) {
+                                               carrier,sample_origin)) {
                     if (getenv("ME_V90_CP_DIAG")) {
                         fprintf(stderr,
                                 "v90 CP direct matched-filter hit carrier=%.0f timing=%d frame=%d\n",
@@ -1399,6 +1574,9 @@ bool v90_cp_live_recover(const int16_t *samples,
      * slower adaptive hypothesis sweep and monopolize that worker while the
      * peer times out.  The adaptive path remains opt-in for offline analysis
      * and unusual channels. */
+#ifdef EMBEDDED_ROLLING_CP_CAPTURE
+    return false; /* The adaptive fallback needs the full historical prefix. */
+#endif
     if (!getenv("ME_V90_CP_ENABLE_ADAPTIVE_FALLBACK"))
         return false;
 
@@ -1479,4 +1657,12 @@ bool v90_cp_live_recover(const int16_t *samples,
         }
     }
     return false;
+}
+
+bool v90_cp_live_recover(const int16_t *samples,int sample_count,int phase4_hint_sample,
+                         int baud_code,int expected_compatibility,bool expected_alaw,
+                         vpcm_cp_diag_t *out,v90_cp_live_meta_t *meta)
+{
+    return v90_cp_live_recover_window(samples,sample_count,phase4_hint_sample,
+        baud_code,expected_compatibility,expected_alaw,out,meta,0);
 }

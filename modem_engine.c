@@ -2266,7 +2266,17 @@ static uint64_t       g_phase_start_ms = 0;
  * path; this worker snapshots the unfiltered upstream PCM and runs the same
  * CRC-selected front end that recovered the hardware capture offline.  It
  * never runs on the PJSIP media callback. */
+#ifdef EMBEDDED_ROLLING_CP_CAPTURE
+#if !defined(EMBEDDED_COMPACT_ENGINE)
+#error "Rolling capture requires synchronous embedded CP processing"
+#endif
+/* The strict direct search examines at most 5 seconds. Keep a sixth
+   second as amortized slide slack, not a permanently growing prefix.
+   This constrained profile cannot replay the old adaptive history. */
+#define V90_CP_LIVE_MAX_SAMPLES (6 * 8000)
+#else
 #define V90_CP_LIVE_MAX_SAMPLES (40 * 8000)
+#endif
 /* V.90 §9.4.1.1 requires CPt reception while Ri is being sent.  The
  * synchronous SpanDSP path is primary; this independent strict fallback
  * starts at 100 ms and retries every 40 ms so a short, single CPt is examined
@@ -2289,6 +2299,9 @@ static bool            g_v90_cp_live_pending = false;
 static bool            g_v90_cp_live_running = false;
 static int16_t         g_v90_cp_live_samples[V90_CP_LIVE_MAX_SAMPLES];
 static int             g_v90_cp_live_sample_count = 0;
+#ifdef EMBEDDED_ROLLING_CP_CAPTURE
+static int             g_v90_cp_live_base = 0;
+#endif
 /* Protected by g_v90_cp_live_mtx; §9.6 receives CP while ME_DATA is retained. */
 static bool            g_v90_cp_live_reneg = false;
 static int             g_v90_cp_live_phase4_hint = -1;
@@ -7724,6 +7737,9 @@ static void v90_cp_live_capture_reset_locked(void)
     pthread_mutex_lock(&g_v90_cp_live_mtx);
     g_v90_cp_live_generation++;
     g_v90_cp_live_sample_count = 0;
+#ifdef EMBEDDED_ROLLING_CP_CAPTURE
+    g_v90_cp_live_base = 0;
+#endif
     g_v90_cp_live_reneg = false;
     g_v90_cp_live_phase4_hint = -1;
     g_v90_cp_live_next_request = -1;
@@ -7751,6 +7767,30 @@ static void v90_cp_live_capture_append(const int16_t *samples, int count,
         pthread_mutex_unlock(&g_v90_cp_live_mtx);
         return;
     }
+#ifdef EMBEDDED_ROLLING_CP_CAPTURE
+    /* Keep scheduling, retry and classifier indices monotonic. The
+       buffer itself covers [base, sample_count). Slide at most once per
+       second in normal media blocks, retaining at least five seconds. */
+    if (count >= V90_CP_LIVE_MAX_SAMPLES) {
+        int skip=count-V90_CP_LIVE_MAX_SAMPLES;
+        samples+=skip;count-=skip;
+        g_v90_cp_live_sample_count+=skip;
+        g_v90_cp_live_base=g_v90_cp_live_sample_count;
+    }
+    int retained=g_v90_cp_live_sample_count-g_v90_cp_live_base;
+    available=V90_CP_LIVE_MAX_SAMPLES-retained;
+    if (count>available) {
+        int discard=count-available;
+        if (discard<8000)discard=8000;
+        if (discard>retained)discard=retained;
+        memmove(g_v90_cp_live_samples,g_v90_cp_live_samples+discard,
+                (size_t)(retained-discard)*sizeof(*samples));
+        g_v90_cp_live_base+=discard;
+        retained-=discard;
+    }
+    memcpy(g_v90_cp_live_samples+retained,samples,(size_t)count*sizeof(*samples));
+    g_v90_cp_live_sample_count+=count;
+#else
     available = V90_CP_LIVE_MAX_SAMPLES - g_v90_cp_live_sample_count;
     if (count > available)
         count = available;
@@ -7760,6 +7800,7 @@ static void v90_cp_live_capture_append(const int16_t *samples, int count,
                (size_t)count * sizeof(*samples));
         g_v90_cp_live_sample_count += count;
     }
+#endif
     if (!g_v90_cp_live_shutdown
         && g_v90_cp_live_phase4_hint >= 0
         && g_v90_cp_live_next_request >= 0
@@ -10243,6 +10284,7 @@ static void v90_cp_live_process_request(void)
         int16_t *owned_snapshot;
 #endif
         int sample_count;
+        int sample_origin=0;
         int phase4_hint;
         int expected_compatibility;
         int baud_code;
@@ -10266,6 +10308,16 @@ static void v90_cp_live_process_request(void)
             g_v90_cp_live_expected_compatibility;
         baud_code = g_v90_cp_live_baud_code;
         cpt_accept_sample = g_v90_cp_live_cpt_accept_sample;
+#ifdef EMBEDDED_ROLLING_CP_CAPTURE
+        sample_origin=g_v90_cp_live_base;
+        sample_count-=sample_origin;
+        phase4_hint-=sample_origin;
+        if (phase4_hint<0)phase4_hint=0;
+        if (cpt_accept_sample>=0) {
+            cpt_accept_sample-=sample_origin;
+            if(cpt_accept_sample<0)cpt_accept_sample=0;
+        }
+#endif
         post_cpt_attempt = 0;
         if (expected_compatibility)
             post_cpt_attempt = ++g_v90_cp_live_post_cpt_attempts;
@@ -10292,14 +10344,14 @@ static void v90_cp_live_process_request(void)
         memset(&diag, 0, sizeof(diag));
         memset(&meta, 0, sizeof(meta));
         found = snapshot
-             && v90_cp_live_recover(snapshot,
+             && v90_cp_live_recover_window(snapshot,
                                     sample_count,
                                     phase4_hint,
                                     baud_code,
                                     expected_compatibility,
                                     g_law == ME_LAW_ALAW,
                                     &diag,
-                                    &meta);
+                                    &meta,sample_origin);
         if (found) {
             pthread_mutex_lock(&g_state_mtx);
             pthread_mutex_lock(&g_v90_cp_live_mtx);
@@ -10313,7 +10365,7 @@ static void v90_cp_live_process_request(void)
                         diag.frame.v90_compatibility ? "CP" : "CPt",
                         diag.frame.acknowledge ? "'" : "",
                         diag.nbits,
-                        meta.frame_sample,
+                        meta.frame_sample+sample_origin,
                         meta.carrier_sel ? "high" : "low",
                         meta.timing_index,
                         meta.carrier_step,
@@ -10369,7 +10421,7 @@ static void v90_cp_live_process_request(void)
                      * used to qualify the independent SpanDSP bit tap. */
                     ME_LOG("[ME] V.90 strict batch E at sample %d after "
                            "CRC-valid CP; conditioning for validated B1\n",
-                           meta.e_sample);
+                           meta.e_sample+sample_origin);
                     trace_phase("V90 strict batch E");
                     if (g_v34_upstream_data_armed
                         && !g_v34_upstream_data_started && g_v34
@@ -10406,14 +10458,14 @@ static void v90_cp_live_process_request(void)
 
             memset(&repeated_cpt_diag, 0, sizeof(repeated_cpt_diag));
             memset(&repeated_cpt_meta, 0, sizeof(repeated_cpt_meta));
-            repeated_cpt = v90_cp_live_recover(snapshot,
+            repeated_cpt = v90_cp_live_recover_window(snapshot,
                                                 sample_count,
                                                 phase4_hint,
                                                 baud_code,
                                                 0,
                                                 g_law == ME_LAW_ALAW,
                                                 &repeated_cpt_diag,
-                                                &repeated_cpt_meta);
+                                                &repeated_cpt_meta,sample_origin);
             if (repeated_cpt)
                 repeated_cpt_sample = repeated_cpt_meta.frame_sample;
 

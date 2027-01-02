@@ -48,4 +48,11 @@ bool v90_cp_live_recover(const int16_t *samples,
                          vpcm_cp_diag_t *out,
                          v90_cp_live_meta_t *meta);
 
+/* A bounded window starts at sample_origin in the original capture.
+ * The hint and returned metadata use local window coordinates; origin
+ * preserves the direct mixer's carrier phase from the full capture. */
+bool v90_cp_live_recover_window(const int16_t *samples,int sample_count,
+    int phase4_hint_sample,int baud_code,int expected_compatibility,
+    bool expected_alaw,vpcm_cp_diag_t *out,v90_cp_live_meta_t *meta,
+    int sample_origin);
 #endif /* V90_CP_LIVE_H */

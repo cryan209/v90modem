@@ -233,3 +233,31 @@ the two receiver paths, packs the ANSpcm reverse lookup without dropping
 candidates, and reduces only the outgoing FIFO. The large incoming
 decompression reserve is unchanged. See [the memory audit](../../docs/embedded_memory_audit.md)
 for the per-mode evidence and the proposed 500 KiB mutable-state budget.
+
+### Bounded CP / Phase-3 acquisition experiments
+
+Add `--stream-cp-timing --compact-p3-result` to stream the direct
+CP timing hypotheses and bound Phase-3 result allocation without
+reducing their sample history. The separate `--rolling-cp-capture`
+option additionally discards old received samples; use only for the
+explicit constrained profile, not physical-interoperability default.
+The experimental build uses `--history-samples 16384 --heap-mib 2`.
+See [the memory audit](../../docs/embedded_memory_audit.md).
+
+Regression commands from a repo root (replace build path):
+
+```sh
+cc -O2 -ffp-contract=off -ffunction-sections -fdata-sections -DHAVE_CONFIG_H \
+  -I. -I/path/to/build/gen -Ispandsp-master/src -Iport \
+  port/embedded/test_cp_stream_timing.c vpcm_cp.c spandsp-master/src/crc.c \
+  -Wl,--gc-sections -lm -o /tmp/cp-stream-test
+/tmp/cp-stream-test
+cc -O2 -ffp-contract=off -ffunction-sections -fdata-sections -I. \
+  port/embedded/test_p3_memory.c -Wl,--gc-sections -lm -o /tmp/p3-dense
+cc -O2 -ffp-contract=off -ffunction-sections -fdata-sections -I. \
+  -DEMBEDDED_COMPACT_P3_RESULT port/embedded/test_p3_memory.c \
+  -Wl,--gc-sections -lm -o /tmp/p3-compact
+/tmp/p3-dense >/tmp/p3-dense.txt
+/tmp/p3-compact >/tmp/p3-compact.txt
+diff /tmp/p3-dense.txt /tmp/p3-compact.txt
+```

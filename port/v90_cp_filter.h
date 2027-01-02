@@ -8,9 +8,10 @@
  * mixer through a mirrored ring; no change to the accumulation order.
  * The caller zeroes the untouched first/last half samples, as with calloc.
  * The batch timing search may still access all filtered samples. */
-static __inline__ void v90_cp_filter_stream(const int16_t *input,int n,
+typedef void (*v90_cp_filter_feed_t)(void *,int,float,float);
+static __inline__ void v90_cp_filter_visit(const int16_t *input,int n,
     const float *taps,int half,float osc_re,float osc_im,
-    float step_re,float step_im,float *filtered_re,float *filtered_im)
+    float step_re,float step_im,v90_cp_filter_feed_t feed,void *ctx)
 {
     const int length=2*half+1;
     float mixed_re[2*length],mixed_im[2*length];
@@ -37,9 +38,22 @@ static __inline__ void v90_cp_filter_stream(const int16_t *input,int n,
                 sum_re+=taps[tap]*mixed_re[pos+tap];
                 sum_im+=taps[tap]*mixed_im[pos+tap];
             }
-            filtered_re[i-half]=sum_re;
-            filtered_im[i-half]=sum_im;
+            feed(ctx,i-half,sum_re,sum_im);
         }
     }
+}
+typedef struct { float *re,*im; } v90_cp_filter_arrays_t;
+static __inline__ void v90_cp_filter_store(void *ctx,int i,float re,float im)
+{
+    v90_cp_filter_arrays_t *a=ctx;
+    a->re[i]=re;a->im[i]=im;
+}
+static __inline__ void v90_cp_filter_stream(const int16_t *input,int n,
+    const float *taps,int half,float osc_re,float osc_im,
+    float step_re,float step_im,float *filtered_re,float *filtered_im)
+{
+    v90_cp_filter_arrays_t a={filtered_re,filtered_im};
+    v90_cp_filter_visit(input,n,taps,half,osc_re,osc_im,step_re,step_im,
+                        v90_cp_filter_store,&a);
 }
 #endif

@@ -221,3 +221,89 @@ four modes byte-identically. No actual DS/DSi real-time timing result.
 Two additional full-history V.90/V.92 calls each transferred 16,384
 bytes in both directions (65,536 exact DTE bytes total), exceeding the
 8 KiB TX FIFO and exercising partial writes and repeated wraparound.
+
+## Streaming acquisition and bounded Phase-3 result storage
+
+The high-water trace exposed an even larger transient source:
+`p3_demod_run_internal()` and the PP-trained pass reserved
+`2 * sample_count + 100` symbols and a quarter as many segments for
+**each timing trial**, then sometimes kept three results simultaneously.
+For the 6,400-sample Ja window this meant 12,900 x 36 B symbols
+and 3,241 x 96 B segments, over 775 KB per result before allocator
+overhead. The RRC loops actually emit at most one half-baud sample
+per input sample, and exactly alternate full-symbol strobes. They
+cannot emit more than 3,200 full symbols for that window.
+
+Changes (explicit embedded flags, normal data/physical peer defaults
+remain unchanged):
+
+* `--compact-p3-result`: compact four small integer decision fields
+  to bytes (36 -> 24 bytes per symbol, all float values intact), cap
+  full-symbol storage at ceil(n/2)+2 for the RRC front end; half-baud
+  or legacy mode uses n+2. Grow segment storage from 32 records on
+  demand to the previous segment limit. At the normal Ja window
+  length the result's initial array allocation is now 79,920 bytes
+  (3,202*24 + 32*96). Retain all observed symbols and segments;
+  allocation failure rejects the trial, not a fabricated match.
+* `--stream-cp-timing`: the CP RRC/mixer emits through a short mirrored
+  FIR ring. All 16 timing candidates consume the stream immediately
+  and retain only packed 2-bit quadrants, costing at most
+  16*ceil(max_symbols/4) bytes. One candidate is expanded at a time
+  for the unchanged strict CRC, reset, repeated vote and repair tests.
+  A second stream pass ranks only valid candidates by exactly the
+  previous float phase error; reconstruct the original float strobe
+  timestamps rather than allocating two int sample indices per
+  symbol. This trades some additional filter computation on valid
+  frames for much less transient RAM, not a claimed speedup.
+* `--rolling-cp-capture`: replace the 40-second/640,000-byte CP
+  array with a rolling six-second/96,000-byte array (544,000 static
+  bytes saved); slide a second at a time and retain the latest five
+  seconds, preserving absolute scheduling and oscillator phase.
+  The ordinary direct search examines a maximum five-second window.
+  Early carrier/Phase-3 history can nevertheless expire; the
+  long-history adaptive fallback is disabled in this **explicit
+  constrained profile**. It is not equivalent to the full
+  physical-interoperability profile, especially unusually early
+  CPt or late E/slow peers.
+
+### Equivalence tests
+
+`port/embedded/test_cp_stream_timing.c` compares the original
+batch and new streaming decoders on the checked-in **physical
+Courier CP/E capture**, shifted and perturbed across two carrier
+hypotheses and three absolute capture origins: 96/96 CRC-valid
+results, decoded bits and timing metadata identical, including
+adjacent E. Both reject the zero-signal control. The existing
+`test_cp_filter.c` remains bit-exact over 544,188 complex samples.
+
+`port/embedded/test_p3_memory.c` compares old/new symbol and segment
+records for twelve 6,400-sample demodulation cases (random input,
+intermittent silence and a tone; 3000/3200 baud, both carriers),
+plus a deliberately fragmented sequence forcing segment capacity
+growth. Complete output matches (33,378 lines); no signal discarded.
+Tests can be built with a host compiler using the embedded build's
+`gen` headers where SpanDSP is needed; see the commands in
+`port/embedded/README.md`.
+
+In the 16,384-sample experimental history profile, the standalone
+stream CP and stream+rolling profiles each passed four independently
+negotiated ARM946 calls with exact DTE and PCM (40,960 DTE bytes
+per profile). This preserves real training and LAPM for these
+emulated peers, not proof of physical interoperability or real-time
+execution. The much smaller Ja-result allocation is the main
+additional peak-heap improvement; the original high-water was
+dominated by Phase-3 batches, not the direct CP filter alone.
+
+With all three acquisition options enabled and the **short-history**
+profile, the linked ELF is 6,297,012 bytes including a 2 MiB heap
+reservation. Code/read-only: 1,969,220 B; static writable excluding
+heap: 2,230,640 B; measured V.90 arena high-water: **1,108,952 B**
+(previous short-history run: 1,989,808 B). Estimated mutable working
+RAM **3,339,592 B**, total **5,308,812 B** before stack/padding;
+the full 500 KiB goal is not yet reached. V.92 maximum heap
+941,016 B. Again all four modes transferred 40,960 B total, both
+complete PCM streams identical to the previous baseline; four
+strict CRC-valid CPt hits in the V.90 call, and four independent
+TWL mailbox boot/200-block/close checks passed. The next structural
+target is the still-resident mode-specific state (2.23 MB static
+writable before allocating any call context).

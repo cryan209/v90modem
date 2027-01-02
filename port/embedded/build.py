@@ -31,8 +31,13 @@ p.add_argument('--history-samples',type=int,choices=(16384,32768,65536,131072),d
 p.add_argument('--shared-rrc',action='store_true',help='One exact set of V.34 RRC coefficients shared by the primary RX and Phase 3 demodulator')
 p.add_argument('--tx-ring-bytes',type=int,choices=(4096,8192,16384,65536),default=65536,help='Bounded DTE transmit queue; keep full receive reserve for worst-case decompression')
 p.add_argument('--compact-anspcm',action='store_true',help='Sparse exact ANSpcm candidate buckets instead of a padded dense index')
+p.add_argument('--stream-cp-timing',action='store_true',help='Stream CP carrier/16 timing trials with packed quadrant histories and exact candidate-score replay')
+p.add_argument('--rolling-cp-capture',action='store_true',help='Retain a rolling six-second CP capture (experimental direct-only profile)')
+p.add_argument('--compact-p3-result',action='store_true',help='Tight proven demod symbol capacity and grow segment storage only when used')
 p.add_argument('--heap-mib',type=int,choices=range(1,9),default=8,help='Size of reserved newlib heap (MiB)')
 a=p.parse_args()
+if a.rolling_cp_capture and not (a.compact_engine and a.stream_cp_timing):
+    p.error('--rolling-cp-capture requires --compact-engine and --stream-cp-timing')
 if a.history_samples!=131072 and not a.lazy_rx_history:
     p.error('--history-samples requires --lazy-rx-history for a constrained receiver profile')
 D=a.output.resolve(); G=D/'gen'; O=D/'obj'
@@ -132,6 +137,12 @@ if a.tx_ring_bytes!=65536:
     flags+=['-DEMBEDDED_TX_RING_BYTES='+str(a.tx_ring_bytes)]
 if a.compact_anspcm:
     flags+=['-DEMBEDDED_COMPACT_ANSPCM']
+if a.stream_cp_timing:
+    flags+=['-DEMBEDDED_STREAM_CP_TIMING']
+if a.rolling_cp_capture:
+    flags+=['-DEMBEDDED_ROLLING_CP_CAPTURE']
+if a.compact_p3_result:
+    flags+=['-DEMBEDDED_COMPACT_P3_RESULT']
 def compile(src):
     obj=O/(str(src.relative_to(R)).replace('/','_')+'.o')
     opts=['-O2'] if src.parent!=S or src.name=='v34rx.c' else ['-O0']
