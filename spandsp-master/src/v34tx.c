@@ -14361,6 +14361,16 @@ SPAN_DECLARE(v34_state_t *) v34_init(v34_state_t *s,
 
 SPAN_DECLARE(int) v34_release(v34_state_t *s)
 {
+#ifdef EMBEDDED_LAZY_RX_HISTORY
+    if (s)
+    {
+        span_free(s->rx.v90_t3_raw);
+        span_free(s->rx.v90_t3_matched);
+        s->rx.v90_t3_raw = NULL;
+        s->rx.v90_t3_matched = NULL;
+        s->rx.v90_t3_raw_count = 0;
+    }
+#endif
     return 0;
 }
 /*- End of function --------------------------------------------------------*/
@@ -14392,6 +14402,9 @@ SPAN_DECLARE(int) v34_free(v34_state_t *s)
         s->rx.v90_t3_cma_bg_tx = NULL;
     }
     /*endif*/
+#ifdef EMBEDDED_LAZY_RX_HISTORY
+    v34_release(s);
+#endif
     span_free(s);
     return 0;
 }

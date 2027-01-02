@@ -34,6 +34,7 @@ Where to start:
 | [carrier_loss.md](carrier_loss.md) | S10 carrier-loss hold in data mode |
 | [multi_line.md](multi_line.md) | `--lines N` multi-line server |
 | [performance.md](performance.md) | Compact callback latency summaries, baseline procedure and optimisation priorities |
+| [embedded_memory_audit.md](embedded_memory_audit.md) | ARM9 RAM footprint, waste inventory, duplicate DSP tables and constrained profile |
 | [labs.md](labs.md) | The interactive pages: Modem Lab, V.90 DIL Lab, live monitor, call export; `make labs` |
 | [gui_mode.md](gui_mode.md) | `--gui`, `--gui-web`, `--gui-loopback` |
 | [browser_modem_demo.md](browser_modem_demo.md) | Browser modem demo |

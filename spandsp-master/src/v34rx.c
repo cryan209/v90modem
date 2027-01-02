@@ -13659,7 +13659,13 @@ static complexf_t v90_t3_matched_get(const v34_rx_state_t *s, int64_t index)
 
     if (index >= 0 && index < s->v90_t3_raw_count
         && index >= s->v90_t3_raw_count - V34_V90_T3_RAW_SIZE)
+    {
+#ifdef EMBEDDED_LAZY_RX_HISTORY
+        if (!s->v90_t3_matched)
+            return z;
+#endif
         z = s->v90_t3_matched[index & V34_V90_T3_RAW_MASK];
+    }
     return z;
 }
 #if defined(V34RX_OPTIMIZE_REGIONS)
@@ -20541,6 +20547,31 @@ static int hdx_recovery_tone(v34_state_t *s, const int16_t amp[], int len)
     return 0;
 }
 
+#ifdef EMBEDDED_LAZY_RX_HISTORY
+/* V.34 11.4 / V.90 9.4.1: retain the complete observation window,
+   but do not reserve it inside TX-only template/probe states. Allocation
+   is at a primary-receiver boundary, not on the sample hot path. */
+static bool v34_rx_history_ensure(v34_rx_state_t *rx, bool matched)
+{
+    const size_t bytes = V34_V90_T3_RAW_SIZE*sizeof(complexf_t);
+    if (!rx->v90_t3_raw)
+    {
+        rx->v90_t3_raw = span_alloc(bytes);
+        if (!rx->v90_t3_raw)
+            return false;
+        memset(rx->v90_t3_raw, 0, bytes);
+    }
+    if (matched && !rx->v90_t3_matched)
+    {
+        rx->v90_t3_matched = span_alloc(bytes);
+        if (!rx->v90_t3_matched)
+            return false;
+        memset(rx->v90_t3_matched, 0, bytes);
+    }
+    return true;
+}
+#endif
+
 SPAN_DECLARE(int) v34_rx(v34_state_t *s, const int16_t amp[], int len)
 {
     int leny;
@@ -20560,6 +20591,20 @@ SPAN_DECLARE(int) v34_rx(v34_state_t *s, const int16_t amp[], int len)
             lenx = len - leny;
             break;
         case V34_MODULATION_V34:
+#ifdef EMBEDDED_LAZY_RX_HISTORY
+            if (!v34_rx_history_ensure(&s->rx, false))
+            {
+                s->rx.received_event = V34_EVENT_TRAINING_FAILED;
+                V34_RX_LOG(&s->logging, SPAN_LOG_WARNING,
+                           "Rx - unable to allocate full primary history\n");
+                if (!s->rx.training_failed_reported)
+                {
+                    report_status_change(&s->rx, SIG_STATUS_TRAINING_FAILED);
+                    s->rx.training_failed_reported = true;
+                }
+                return len - leny;
+            }
+#endif
             lenx = primary_channel_rx(&s->rx, &amp[leny], len - leny);
             break;
         case V34_MODULATION_CC:
@@ -22909,6 +22954,10 @@ static int v90_t3_fse_taps_for(int baud_rate)
 static bool v90_t3_start(v34_rx_state_t *rx)
 {
     rx->v90_t3_active = false;
+#ifdef EMBEDDED_LAZY_RX_HISTORY
+    if (!v34_rx_history_ensure(rx, true))
+        return false;
+#endif
     /* V.90 6.2: 3000 and 3200 are required of the digital modem, 3429 is
        optional (INFO0d bit 40).  V.34 Table 1 gives 3429 as 2400*10/7. */
     switch (rx->baud_rate)
@@ -22990,8 +23039,8 @@ static bool v90_t3_start(v34_rx_state_t *rx)
     memset(rx->v90_t3_hilbert, 0, sizeof(rx->v90_t3_hilbert));
     memset(rx->v90_t3_input, 0, sizeof(rx->v90_t3_input));
     memset(rx->v90_t3_rrc, 0, sizeof(rx->v90_t3_rrc));
-    memset(rx->v90_t3_raw, 0, sizeof(rx->v90_t3_raw));
-    memset(rx->v90_t3_matched, 0, sizeof(rx->v90_t3_matched));
+    memset(rx->v90_t3_raw, 0, V34_V90_T3_RAW_SIZE*sizeof(complexf_t));
+    memset(rx->v90_t3_matched, 0, V34_V90_T3_RAW_SIZE*sizeof(complexf_t));
     memset(rx->v90_t3_fse, 0, sizeof(rx->v90_t3_fse));
     v90_t3_make_rrc(rx);
     if (!v34_build_expected_b1(rx))

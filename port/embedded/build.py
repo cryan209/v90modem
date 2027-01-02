@@ -25,8 +25,13 @@ p.add_argument('--compact-scratch',action='store_true',help='Reuse single-thread
 p.add_argument('--compact-b1-capture',action='store_true',help='Deduplicate V.92 B1u whole-sample capture windows')
 p.add_argument('--compact-cp-filter',action='store_true',help='Stream V.90 CP direct mixer/FIR rather than storing two full mixer arrays')
 p.add_argument('--compact-engine',action='store_true',help='Share mutually exclusive line echo state and borrow inline CP capture')
+p.add_argument('--lazy-rx-history',action='store_true',help='Allocate full-length V.34 receive history only on active primary receivers')
+p.add_argument('--size-opt',action='store_true',help='Optimize non-receiver core code for size; retain -O2 for the V.34 RX hot path')
+p.add_argument('--history-samples',type=int,choices=(16384,32768,65536,131072),default=131072,help='Experimental constrained observation ring; shorter than 131072 may lose late-B1 interoperability')
 p.add_argument('--heap-mib',type=int,choices=range(1,9),default=8,help='Size of reserved newlib heap (MiB)')
 a=p.parse_args()
+if a.history_samples!=131072 and not a.lazy_rx_history:
+    p.error('--history-samples requires --lazy-rx-history for a constrained receiver profile')
 D=a.output.resolve(); G=D/'gen'; O=D/'obj'
 if (S/'config.h').exists() or (S/'spandsp.h').exists():
     sys.exit('Use a fresh checkout without a configured native SpanDSP tree.')
@@ -92,9 +97,14 @@ if a.compact_cp_filter:
     flags+=['-DEMBEDDED_COMPACT_CP_FILTER']
 if a.compact_engine:
     flags+=['-DEMBEDDED_COMPACT_ENGINE']
+if a.lazy_rx_history:
+    flags+=['-DEMBEDDED_LAZY_RX_HISTORY']
+if a.history_samples!=131072:
+    flags+=['-DV34_V90_T3_RAW_SIZE='+str(a.history_samples)]
 def compile(src):
     obj=O/(str(src.relative_to(R)).replace('/','_')+'.o')
     opts=['-O2'] if src.parent!=S or src.name=='v34rx.c' else ['-O0']
+    if a.size_opt and src.name!='v34rx.c':opts=['-Os']
     if src.name=='v34rx.c':opts+=['-DV34RX_WHOLE_FILE_OPTIMIZE']
     cp=subprocess.run([*cc,*flags,*opts,'-c',str(src),'-o',str(obj)],capture_output=True,text=True)
     if cp.returncode:raise RuntimeError(str(src)+'\n'+cp.stderr)

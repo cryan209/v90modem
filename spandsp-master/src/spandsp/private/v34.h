@@ -83,7 +83,12 @@
 
    Rebuild ALL SpanDSP and repository objects after changing this geometry:
    a partial rebuild uses stale private-structure offsets. */
+#ifndef V34_V90_T3_RAW_SIZE
 #define V34_V90_T3_RAW_SIZE                 131072
+#endif
+#if V34_V90_T3_RAW_SIZE < 16384 || V34_V90_T3_RAW_SIZE > 131072 || (V34_V90_T3_RAW_SIZE & (V34_V90_T3_RAW_SIZE - 1))
+#error Invalid V.90 observation history size
+#endif
 /* A short fixed-point cache still retains the complete floating-point
    observation history; old reads are converted on demand. */
 #ifndef V34_V90_T3_FX_SIZE
@@ -2207,8 +2212,15 @@ typedef struct
     int32_t v90_t3_rrc_coeff_fx[V34_V90_T3_RRC_TAPS];
     v34_fx_complex_t v90_t3_rrc_fx[V34_V90_T3_RRC_TAPS];
 #endif
+#ifdef EMBEDDED_LAZY_RX_HISTORY
+    /* Full-length rings, owned only by receivers that actually ingest
+       primary-channel samples. TX B1 models never need these histories. */
+    complexf_t *v90_t3_raw;
+    complexf_t *v90_t3_matched;
+#else
     complexf_t v90_t3_raw[V34_V90_T3_RAW_SIZE];
     complexf_t v90_t3_matched[V34_V90_T3_RAW_SIZE];
+#endif
     int64_t v90_t3_raw_count;
     complexf_t v90_t3_fse[V34_V90_T3_FSE_TAPS_MAX];
     /* Taps in use this call (V34_V90_T3_FSE_TAPS_MAX above). */

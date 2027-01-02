@@ -211,3 +211,16 @@ SHA-256 hashes and sample counts **in all four modes**, not just data.
 The baseline and compact V.90 answerer both recovered four CRC-valid CPt
 frames through the strict batch path. In total the four candidate calls
 transferred 40,960 bytes exactly (both directions combined).
+
+### Receiver allocation and size-aware profile
+
+See [the ARM9 memory audit](../../docs/embedded_memory_audit.md) for
+the full allocation breakdown, exact ARM946 results and remaining
+inefficiencies, including duplicate coefficient tables. Add
+`--lazy-rx-history --size-opt --heap-mib 4` to the five compact flags.
+The full 131,072-sample receive windows are allocated only by receivers
+that actually use them; TX-only models reserve neither ring. Normal
+builds retain the original layout and compiler flags. The experimental
+`--history-samples 32768 --heap-mib 3` profile reduces history retention
+and may fail on peers with late E/B1 detection; it is not a general
+interoperability replacement.
