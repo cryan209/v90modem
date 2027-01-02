@@ -813,7 +813,7 @@ wide NLMS divisions, trellis and LAPM still need separate profiling.
 ## ARM926: exact shared-denominator NLMS (2027-01-02)
 
 The decision-directed T/3 update (V.90 §9.4.2.5, implemented in
-`v34_t3_emit_ready()` as a normalized LMS filter) divides both gradient
+`v90_t3_emit_ready()` as a normalized LMS filter) divides both gradient
 components of every tap by the SAME positive energy. On ARMv5, switch
 from 42/82 software signed divisions per 21/41-tap update to one
 unsigned division and exact quotient recovery. Define
@@ -866,3 +866,86 @@ call site without changing published bits: 20,264 updates in the Apple
 capture, 9,306 in Diva and 184,053 in rate28800-r2. This confirms the
 replays exercise the adaptive code, not merely acquisition or frozen
 taps. No protocol behavior, hardware, or line timing changed.
+
+
+## Whole-engine ARM926: 10 ms G.711 blocks (2027-01-02)
+
+Cross-built the complete headless engine again, using Bootlin
+`armv5-eabi--glibc--stable-2024.05-1` (GCC 13.3, ARMv5TEJ soft float),
+static IJG JPEG 9f and libtiff 4.7.0, and QEMU user-mode 10.0.13
+`-cpu arm926`. Both modem processes execute the actual ARM binary.
+The Linux native driver exchanges exactly 80 DS0 codewords per callback,
+rather than its normal 160. This is a scratch build of
+`engine_pair_test.c` with `#define FRAME 160` changed to 80: the
+25-frame payload-start delay consequently becomes 250 ms. No impairment
+or post-transfer AT commands were used. Use distinct scratch PTY/log
+paths per invocation, especially when running in separate PID namespaces.
+
+Build procedure is the earlier fixed-point headless recipe, with
+`LIBS=-ljpeg` added to SpanDSP configure (static libtiff depends on it),
+`ac_cv_fixed_point_machine_arm_buildroot_linux_gnueabi=no`, and
+`--host=arm-buildroot-linux-gnueabi`. Build the library at -O0 except
+`v34rx.lo` at -O2, with `-ffp-contract=off`. Compile the application
+at -O2. With the full current engine at e5b548f7, replace only
+`spandsp-master/src/v34rx.c` for the baseline with the file from
+1793000a and compile that object with `-DV34_FX_RECIP_DIV=0`. Relink
+the static library and peer; do not reuse a stale peer. The candidate
+uses current v34rx.c and the ARMv5 reciprocal default. A third,
+experimental build also compiles the current `v34rx_data.lo` at -O2
+(no source edits; all other library objects remain -O0 except v34rx).
+All peers logged the fixed-point datapath and ARM EABI5 static linkage.
+
+For each build, use the native driver and the QEMU wrapper described
+above; the long runs use 8192 independent binary bytes each way and
+two seconds of DATA hold:
+
+```sh
+ENGINE_PAIR_KEEP_LOGS=1 ENGINE_PEER_QUIET=1 ME_V90_DATA_LEAN=1 \
+./engine_pair_test --both-env ME_MODE=v90 \
+  --both-env ME_V90_UPSTREAM_3429=0 --call-env ME_V90_ROLE=analogue \
+  --both-at ATS2=255 --expect V90 --payload-random-bytes 8192 \
+  --payload-exact --seconds 60 --hold-seconds 2
+```
+
+All five independently logged long runs passed 8192 bytes each
+direction at 31,200 up / 56,000 down, with no loss of DATA during
+the hold. A further 2048-byte-per-direction smoke call also passed.
+Total qualified payload 84 KiB. CONNECT occurred at 13.02 s (caller)
+and 13.05 s (answerer) in each long run; actual payload goodput was
+28.49–28.62 kbit/s up and 51.2 kbit/s down. Both modem engines
+consumed and transmitted equal sample counts. This qualifies the
+10 ms clean digital loop, not a deployed ATA or an analogue line.
+
+Digital answer-side receive wall-time per 10 ms media block, in ms
+(the preexisting `[PERF]` histogram supplies approximate percentile
+upper bounds; mean and maximum are measured):
+
+| Variant | Data callbacks | Training mean | Training max | Data mean | Data p95 upper | Data p99 upper | Data max |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Baseline, regular diagnostics | 501 | 9.09 | 1574.35 | 32.86 | 49.15 | 65.54 | 818.84 |
+| Current, regular diagnostics | 501 | 10.14 | 1802.30 | 35.53 | 49.15 | 65.54 | 885.55 |
+| Baseline, lean | 502 | 8.68 | 1451.09 | 33.20 | 49.15 | 57.34 | 803.27 |
+| Current, lean | 501 | 8.83 | 1521.55 | 31.99 | 40.96 | 57.34 | 790.83 |
+| Current, lean + experimental data O2 | 502 | 8.37 | 1416.54 | 31.26 | 40.96 | 57.34 | 771.84 |
+
+The two regular-diagnostic runs were on different CPU affinities;
+the lean runs were sequential on the same two host CPUs. The regular
+comparison does not establish a win; the lean mean improves by 3.6%,
+and the extra -O2 experiment by a further 2.3%, too small to establish
+a reliable speedup given host scheduling variance. All answer RX DATA
+callbacks exceeded their 10 ms audio duration under this particular QEMU
+host; answer TX averaged 0.32–0.36 ms. The current lean caller RX DATA
+mean was 2.03 ms and its p99 upper bound 3.58 ms. The answer RX spikes,
+rather than transmission, are the outstanding constraint.
+
+These are host emulation wall times, **not ARM926 cycles**, silicon CPU
+load, or a physical deadline qualification. In particular they include
+soft-float emulation, worker scheduling and logging. The kernel
+instruction-count wins are independently verified, but the full engine
+has other hot paths and batch acquisition work. The `v34rx_data.lo`
+optimization reduced executable text by 12,352 bytes, but has only
+this clean V.90 qualification: do not change the global build default
+until replay, V.34/V.92 and impairment matrices pass. Next isolate the
+maximal RX callback by stage and subroutine, including training and
+B1 acquisition, then measure on actual ARM926 hardware. No physical
+ATA firmware or configuration was changed.
