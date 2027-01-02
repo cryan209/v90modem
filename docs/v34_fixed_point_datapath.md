@@ -756,3 +756,56 @@ translate these timings into a physical ARM926 CPU utilization figure.
 Native arm64 macOS also built all three headless targets; the portable
 modulus regression checksum matched, and a 2,048-byte-each-way V.92
 closed loop passed at 48,000/56,000 with LAPM.
+
+## ARM9/ARM7: batched fractional T/3 equalizer input (2027-01-02)
+
+The V.90 §9.4.2.5 fixed receive equalizer used the general, bounds-checked
+fractional ring accessor once per tap (and again for a qualified NLMS
+update). The taps read consecutive samples at one fractional phase.
+Normalize that phase once and validate the retained window and physical
+ring bounds once. In the common contiguous case reuse the adjacent
+sample from the preceding linear interpolation; use the original
+scalar accessor at the ring/history edges. The exact Q formats,
+interpolation floor, conjugation, zero-fill and timing are unchanged.
+
+`python3 port/arm926_fse_window_bench.py` executes the old and new kernels
+on Unicorn ARM926 (Clang 23.1.7, ARM mode, -O3). Set
+`ARM_CPU=arm7tdmi` for ARMv4T code on Unicorn's TI925T model. Each
+target passed 2,376 windows against an independent Python integer
+oracle, including negative and multi-sample phase offsets, conjugation,
+wrap, initial zero-fill, stale and future samples, and absolute counts
+beyond 32 bits. Representative contiguous windows:
+
+| Target | Taps | Old slots | New slots | Reduction |
+|---|---:|---:|---:|---:|
+| ARM926 | 21 | 1526.9 | 339.7 | 77.7% |
+| ARM926 | 41 | 2964.8 | 583.6 | 80.3% |
+| ARMv4T | 21 | 1324.4 | 340.7 | 74.3% |
+| ARMv4T | 41 | 2570.6 | 584.6 | 77.3% |
+
+These are instruction slots per **window**, not whole-symbol DSP cycles
+or physical CPU utilization. At 3200 symbols/s the ARM926 21-tap
+contiguous window saves about 3.8 million instruction slots/s for
+filtering alone, with additional savings when the NLMS update runs.
+Edge windows are slower than the contiguous path, but the mean edge
+cost for 21/41 taps also fell on both targets. The single-tap control is
+not an improvement (the real equalizer uses 21 or 41 taps). No precision
+reduction, sample buffering or modem timing change is involved.
+
+Native fixed-versus-fixed receiver replay compiled the current
+v34rx.c before and after this change, with the same fixed-point support
+archive and replay entry point, -O2 and -ffp-contract=off. Four original
+recordings produced identical published bit streams:
+
+| Fixture | Rate | Forced handover | Identical bits |
+|---|---:|---:|---:|
+| apple-direct-v90-b1/late-e-rx.ulaw | 9600 | 6.2 s | 60,696 |
+| diva-v90d-reneg-b1/reneg-rx.ulaw | 31200 | 4.6 s | 90,402 |
+| goal-matrix-115515Z/rate28800-r2 | 28800 | 22.5 s | 1,863,288 |
+| goal-matrix-115515Z/rate26400-r2 | 26400 | 86.5 s | 2,939,574 |
+
+Total 4,953,960 bits. Both short captures acquire and do not lose
+carrier. The long recordings acquire and retain their baseline
+carrier-loss outcome, so bit equality does not mean all payload was
+correct. No real ATA or modem was changed; the full echo canceller,
+wide NLMS divisions, trellis and LAPM still need separate profiling.

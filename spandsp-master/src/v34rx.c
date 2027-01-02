@@ -14565,19 +14565,11 @@ static void v90_t3_emit_ready(v34_rx_state_t *s)
             }
             /*endif*/
             v34_fx_lms_taps(s->v90_t3_fse_fx, s->v90_t3_fse_acc, V90_T3_FSE_N(s));
-            for (int tap = 0;  tap < V90_T3_FSE_N(s);  tap++)
-            {
-                xr[tap] = v34_fx_ring_get_frac(s->v90_t3_raw_fx,
-                                               s->v90_t3_next_symbol - pre + tap,
-                                               frac_q16,
-                                               s->v90_t3_raw_count,
-                                               V34_V90_T3_RAW_SIZE,
-                                               V34_V90_T3_RAW_MASK);
-                if (s->v90_t3_fse_conjugate)
-                    xr[tap].im = -xr[tap].im;
-                /*endif*/
-            }
-            /*endfor*/
+            v34_fx_ring_window(xr, s->v90_t3_raw_fx,
+                               s->v90_t3_next_symbol - pre, frac_q16,
+                               s->v90_t3_raw_count, V34_V90_T3_RAW_SIZE,
+                               V34_V90_T3_RAW_MASK, V90_T3_FSE_N(s),
+                               s->v90_t3_fse_conjugate);
             zf = v34_fx_fse(s->v90_t3_fse_fx, xr, V90_T3_FSE_N(s));
             y.re = v34_fx_to_float(zf.re, s->v90_t3_fx_rshift);
             y.im = v34_fx_to_float(zf.im, s->v90_t3_fx_rshift);
@@ -14988,19 +14980,11 @@ static void v90_t3_emit_ready(v34_rx_state_t *s)
                     v34_fx_complex_t xr[V34_V90_T3_FSE_TAPS_MAX];
                     int32_t frac_q16 = (int32_t) (frac*65536.0f);
 
-                    for (int tap = 0;  tap < V90_T3_FSE_N(s);  tap++)
-                    {
-                        xr[tap] = v34_fx_ring_get_frac(s->v90_t3_raw_fx,
-                                                       s->v90_t3_next_symbol - pre + tap,
-                                                       frac_q16,
-                                                       s->v90_t3_raw_count,
-                                                       V34_V90_T3_RAW_SIZE,
-                                                       V34_V90_T3_RAW_MASK);
-                        if (s->v90_t3_fse_conjugate)
-                            xr[tap].im = -xr[tap].im;
-                        /*endif*/
-                    }
-                    /*endfor*/
+                    v34_fx_ring_window(xr, s->v90_t3_raw_fx,
+                                       s->v90_t3_next_symbol - pre, frac_q16,
+                                       s->v90_t3_raw_count, V34_V90_T3_RAW_SIZE,
+                                       V34_V90_T3_RAW_MASK, V90_T3_FSE_N(s),
+                                       s->v90_t3_fse_conjugate);
                     v34_fx_lms_update(s->v90_t3_fse_acc, xr, V90_T3_FSE_N(s),
                                       v34_fx_from_float(e_re, s->v90_t3_fx_rshift),
                                       v34_fx_from_float(e_im, s->v90_t3_fx_rshift),

@@ -476,6 +476,71 @@ static __inline__ v34_fx_complex_t v34_fx_ring_get_frac(const v34_fx_complex_t *
 }
 
 
+/* Gather consecutive T/3 samples for the FSE or NLMS. The common case
+ * is a fully retained, contiguous window. Normalize the phase and check
+ * the 64-bit absolute bounds once, then reuse the adjacent sample from
+ * the previous interpolation. The scalar path preserves the old
+ * zero-fill and wrapping semantics near the ends of the ring.
+ */
+static __inline__ void v34_fx_ring_window(v34_fx_complex_t *out,
+                                         const v34_fx_complex_t *ring,
+                                         int64_t index, int32_t frac_q16,
+                                         int64_t count, int64_t size,
+                                         int64_t mask, int n, int conjugate)
+{
+    int32_t f = frac_q16 % 65536;
+    int32_t whole = frac_q16 / 65536;
+    int k;
+    int64_t start, pos;
+    int interp;
+
+    if (n <= 0)
+        return;
+    if (f < 0)
+    {
+        --whole;
+        f += 65536;
+    }
+    start = index + whole;
+    pos = start & mask;
+    interp = f > 6;
+    if (start >= 0 && start >= count - size &&
+        start <= count - n - interp && pos <= size - n - interp)
+    {
+        const v34_fx_complex_t *p = ring + pos;
+        if (interp)
+        {
+            v34_fx_complex_t a = *p++;
+            for (k = 0; k < n; k++)
+            {
+                v34_fx_complex_t b = *p++;
+                out[k].re = a.re + (int32_t) (((int64_t) f*(b.re - a.re)) >> 16);
+                out[k].im = a.im + (int32_t) (((int64_t) f*(b.im - a.im)) >> 16);
+                if (conjugate)
+                    out[k].im = -out[k].im;
+                a = b;
+            }
+        }
+        else
+        {
+            for (k = 0; k < n; k++)
+            {
+                out[k] = *p++;
+                if (conjugate)
+                    out[k].im = -out[k].im;
+            }
+        }
+        return;
+    }
+    for (k = 0; k < n; k++)
+    {
+        out[k] = v34_fx_ring_get_frac(ring, index + k, frac_q16, count, size, mask);
+        if (conjugate)
+            out[k].im = -out[k].im;
+    }
+}
+
+
 /* ---- Front end: NCO and the receive RRC --------------------------------
  *
  * v90_t3_put_sample() is the per-INPUT-sample work, and it is the largest
