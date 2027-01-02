@@ -28,6 +28,9 @@ p.add_argument('--compact-engine',action='store_true',help='Share mutually exclu
 p.add_argument('--lazy-rx-history',action='store_true',help='Allocate full-length V.34 receive history only on active primary receivers')
 p.add_argument('--size-opt',action='store_true',help='Optimize non-receiver core code for size; retain -O2 for the V.34 RX hot path')
 p.add_argument('--history-samples',type=int,choices=(16384,32768,65536,131072),default=131072,help='Experimental constrained observation ring; shorter than 131072 may lose late-B1 interoperability')
+p.add_argument('--shared-rrc',action='store_true',help='One exact set of V.34 RRC coefficients shared by the primary RX and Phase 3 demodulator')
+p.add_argument('--tx-ring-bytes',type=int,choices=(4096,8192,16384,65536),default=65536,help='Bounded DTE transmit queue; keep full receive reserve for worst-case decompression')
+p.add_argument('--compact-anspcm',action='store_true',help='Sparse exact ANSpcm candidate buckets instead of a padded dense index')
 p.add_argument('--heap-mib',type=int,choices=range(1,9),default=8,help='Size of reserved newlib heap (MiB)')
 a=p.parse_args()
 if a.history_samples!=131072 and not a.lazy_rx_history:
@@ -101,6 +104,34 @@ if a.lazy_rx_history:
     flags+=['-DEMBEDDED_LAZY_RX_HISTORY']
 if a.history_samples!=131072:
     flags+=['-DV34_V90_T3_RAW_SIZE='+str(a.history_samples)]
+if a.shared_rrc:
+    # The headers are the authoritative generated 192x27 coefficients. Make
+    # one external definition and declarations WITHOUT re-rounding any values.
+    # V.34 Table 1 and 11.3.1: both receiver paths use the same pulse shapes.
+    stems=[f'{baud}_{carrier}_carrier' for baud in (2400,2743,2800,3000,3200)
+           for carrier in ('low','high')]+['3429']
+    pattern=re.compile(r'(static const (?:int16_t|float) rx_pulseshaper_\w+\[RX_PULSESHAPER_\w+_COEFF_SETS\]\[27\]) =')
+    defs=[];decls=[]
+    for stem in stems:
+        original=(S/f'v34_rx_{stem}_rrc.h').read_text()
+        # Keep preprocessor choices, scale/gain macros and size declarations.
+        # The values only appear in the definition translation unit.
+        if len(pattern.findall(original))!=4:
+            sys.exit(f'Unexpected RRC declaration format: {stem}')
+        defs.append(pattern.sub(lambda m:m[1].removeprefix('static ')+' =',original))
+        decl=pattern.sub(lambda m:'extern '+m[1].removeprefix('static ')+';',original)
+        decl,n=re.subn(r'(?ms)^\{\n.*?^\};\n?','',decl)
+        if n!=2:
+            sys.exit(f'Unexpected RRC initializer format: {stem}')
+        decls.append(decl)
+    (G/'embedded_rrc_definitions.h').write_text('\n'.join(defs))
+    (G/'embedded_rrc_declarations.h').write_text('\n'.join(decls))
+    flags+=['-DEMBEDDED_SHARED_RRC']
+    sources.append(P/'shared_rrc.c')
+if a.tx_ring_bytes!=65536:
+    flags+=['-DEMBEDDED_TX_RING_BYTES='+str(a.tx_ring_bytes)]
+if a.compact_anspcm:
+    flags+=['-DEMBEDDED_COMPACT_ANSPCM']
 def compile(src):
     obj=O/(str(src.relative_to(R)).replace('/','_')+'.o')
     opts=['-O2'] if src.parent!=S or src.name=='v34rx.c' else ['-O0']

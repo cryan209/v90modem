@@ -63,8 +63,33 @@ typedef struct {
     bool lsb_toggled;  /* true if this entry came from byte ^ 1 */
 } anspcm_ref_entry_t;
 
+#ifdef EMBEDDED_COMPACT_ANSPCM
+/* V.92 8.3.1 Tables 6-10: exact same candidate order and per-byte
+ * 96-entry cap, but store only populated entries. At most 2 laws * 4
+ * levels * 301 phases * (exact + robbed) entries; each fits 13 bits. */
+enum { ANSPCM_REF_TOTAL = 4*V92_ANSPCM_NUM_LEVELS*V92_ANSPCM_PERIOD };
+_Static_assert(V92_ANSPCM_PERIOD <= 512 && V92_ANSPCM_NUM_LEVELS <= 4
+               && ANSPCM_REF_TOTAL <= UINT16_MAX && MAX_REFS_PER_BYTE <= 255,
+               "ANSpcm compact index geometry");
+static uint16_t byte_refs[ANSPCM_REF_TOTAL];
+static uint16_t byte_ref_offset[257];
+static uint8_t byte_ref_count[256];
+#else
 static anspcm_ref_entry_t byte_refs[256][MAX_REFS_PER_BYTE];
 static int                byte_ref_count[256];
+#endif
+
+static anspcm_ref_entry_t anspcm_ref_get(uint8_t cw, int i)
+{
+#ifdef EMBEDDED_COMPACT_ANSPCM
+    uint16_t packed = byte_refs[byte_ref_offset[cw] + i];
+    return (anspcm_ref_entry_t){ .law=(packed >> 11) & 1,
+        .level=(packed >> 9) & 3, .phase=packed & 511,
+        .lsb_toggled=(packed >> 12) & 1 };
+#else
+    return byte_refs[cw][i];
+#endif
+}
 
 static void anspcm_build_ref(void)
 {
@@ -92,6 +117,12 @@ static void anspcm_build_ref(void)
                 uint8_t cw = v91_linear_to_codeword((v91_law_t)law, (int16_t)pcm);
                 ref_table[law][lv][k] = cw;
 
+#ifdef EMBEDDED_COMPACT_ANSPCM
+                if (byte_ref_count[cw] < MAX_REFS_PER_BYTE)
+                    byte_ref_count[cw]++;
+                if (byte_ref_count[cw ^ 1] < MAX_REFS_PER_BYTE)
+                    byte_ref_count[cw ^ 1]++;
+#else
                 /* Insert into inverted index for exact match */
                 int ci = byte_ref_count[cw];
                 if (ci < MAX_REFS_PER_BYTE) {
@@ -112,10 +143,30 @@ static void anspcm_build_ref(void)
                     byte_refs[cw_rob][ci2].lsb_toggled = true;
                     byte_ref_count[cw_rob]++;
                 }
+#endif
             }
         }
     }
 
+#ifdef EMBEDDED_COMPACT_ANSPCM
+    /* Prefix sums, then the identical insertion sequence. The same cap
+       applies even to unusually common codewords. No change to scoring
+       or tie breaking. */
+    byte_ref_offset[0] = 0;
+    for (int cw = 0; cw < 256; cw++)
+        byte_ref_offset[cw+1] = byte_ref_offset[cw] + byte_ref_count[cw];
+    memset(byte_ref_count, 0, sizeof(byte_ref_count));
+    for (int lv = 0; lv < V92_ANSPCM_NUM_LEVELS; lv++)
+        for (int k = 0; k < V92_ANSPCM_PERIOD; k++)
+            for (int law = 0; law < 2; law++)
+                for (int toggled = 0; toggled < 2; toggled++)
+                {
+                    uint8_t cw = ref_table[law][lv][k] ^ toggled;
+                    if (byte_ref_count[cw] < MAX_REFS_PER_BYTE)
+                        byte_refs[byte_ref_offset[cw] + byte_ref_count[cw]++] =
+                            k | (lv << 9) | (law << 11) | (toggled << 12);
+                }
+#endif
     ref_ready = true;
 }
 
@@ -296,10 +347,10 @@ bool v92_anspcm_table_decode(const uint8_t   *codewords,
             continue;
 
         for (int ri = 0; ri < n_refs; ri++) {
-            const anspcm_ref_entry_t *e = &byte_refs[first_byte][ri];
-            int law   = e->law;
-            int level = e->level;
-            int pp    = e->phase;    /* period_phase: 0-300 */
+            anspcm_ref_entry_t e = anspcm_ref_get(first_byte, ri);
+            int law   = e.law;
+            int level = e.level;
+            int pp    = e.phase;    /* period_phase: 0-300 */
 
             /*
              * If the first byte matched via the robbed-bit index entry

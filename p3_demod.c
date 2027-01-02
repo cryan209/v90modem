@@ -16,6 +16,9 @@
 
 /* Use SpanDSP's generated, validated 192-phase V.34 receive filters. Keep
  * the explicit path: same-named files at the repository root are stubs. */
+#ifdef EMBEDDED_SHARED_RRC
+#include "embedded_rrc_declarations.h"
+#else
 #include "spandsp-master/src/v34_rx_2400_low_carrier_rrc.h"
 #include "spandsp-master/src/v34_rx_2400_high_carrier_rrc.h"
 #include "spandsp-master/src/v34_rx_2743_low_carrier_rrc.h"
@@ -27,6 +30,7 @@
 #include "spandsp-master/src/v34_rx_3200_low_carrier_rrc.h"
 #include "spandsp-master/src/v34_rx_3200_high_carrier_rrc.h"
 #include "spandsp-master/src/v34_rx_3429_rrc.h"
+#endif
 
 #ifndef M_PI
 #define M_PI 3.14159265358979323846

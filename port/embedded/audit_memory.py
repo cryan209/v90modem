@@ -38,11 +38,17 @@ for line in subprocess.check_output(
     symbols.append((int(addr, 16), int(size, 16), typ, name))
 size = subprocess.check_output([a.tool_prefix+"size", str(a.elf)], text=True)
 print(size.rstrip())
-linked = sum(map(int, size.splitlines()[-1].split()[:3]))
+text_bytes, data_bytes, bss_bytes = map(int, size.splitlines()[-1].split()[:3])
+linked = text_bytes+data_bytes+bss_bytes
 heaps = [n for _, n, typ, name in symbols if name == "heap" and typ in "bB"]
 if len(heaps) == 1:
+    writable = data_bytes+bss_bytes-heaps[0]
     print("Reserved heap:", heaps[0], "nonheap linked bytes:", linked-heaps[0])
+    print("Static writable bytes excluding heap:", writable,
+          "code/read-only bytes:", text_bytes)
     if a.heap_high is not None:
+        print("Estimated working RAM (writable + arena high-water, before stack):",
+              writable+a.heap_high)
         print("Estimated live footprint before stack/padding:", linked-heaps[0]+a.heap_high)
 print("\nLargest writable symbols (bytes):")
 for addr, n, typ, name in sorted(symbols, key=lambda x: -x[1]):

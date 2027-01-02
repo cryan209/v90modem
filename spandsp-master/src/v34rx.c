@@ -407,6 +407,9 @@ static int phase3_rx_dump_count = 0;
 #include "v22bis_rx_1200_rrc.h"
 #include "v22bis_rx_2400_rrc.h"
 
+#ifdef EMBEDDED_SHARED_RRC
+#include "embedded_rrc_declarations.h"
+#else
 #include "v34_rx_2400_low_carrier_rrc.h"
 #include "v34_rx_2400_high_carrier_rrc.h"
 #include "v34_rx_2743_low_carrier_rrc.h"
@@ -418,6 +421,7 @@ static int phase3_rx_dump_count = 0;
 #include "v34_rx_3200_low_carrier_rrc.h"
 #include "v34_rx_3200_high_carrier_rrc.h"
 #include "v34_rx_3429_rrc.h"
+#endif
 
 #include "v34_local.h"
 #include "v34_tables.h"

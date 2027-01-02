@@ -224,3 +224,12 @@ builds retain the original layout and compiler flags. The experimental
 `--history-samples 32768 --heap-mib 3` profile reduces history retention
 and may fail on peers with late E/B1 detection; it is not a general
 interoperability replacement.
+
+### Table sharing and bounded DTE queue
+
+Add `--shared-rrc --compact-anspcm --tx-ring-bytes 8192` to the
+full-history memory profile. This shares the exact RRC constants between
+the two receiver paths, packs the ANSpcm reverse lookup without dropping
+candidates, and reduces only the outgoing FIFO. The large incoming
+decompression reserve is unchanged. See [the memory audit](../../docs/embedded_memory_audit.md)
+for the per-mode evidence and the proposed 500 KiB mutable-state budget.

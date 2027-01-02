@@ -274,12 +274,27 @@ static inline uint8_t pcm_idle(void)
  * as well as a DTE that is merely slow. */
 #define DATA_RING_SIZE 65536
 
+#ifdef EMBEDDED_TX_RING_BYTES
+#if EMBEDDED_TX_RING_BYTES < 4096 || EMBEDDED_TX_RING_BYTES > DATA_RING_SIZE || (EMBEDDED_TX_RING_BYTES & (EMBEDDED_TX_RING_BYTES - 1))
+#error Invalid embedded TX ring size
+#endif
+#endif
 typedef struct {
-    uint8_t  buf[DATA_RING_SIZE];
+#ifdef EMBEDDED_TX_RING_BYTES
+    uint8_t *buf;
+    unsigned mask;
+#else
+    uint8_t buf[DATA_RING_SIZE];
+#endif
     volatile int head;
     volatile int tail;
     pthread_mutex_t mtx;
 } data_ring_t;
+#ifdef EMBEDDED_TX_RING_BYTES
+#define DRING_MASK(r) ((r)->mask)
+#else
+#define DRING_MASK(r) (DATA_RING_SIZE-1u)
+#endif
 
 static void dring_init(data_ring_t *r) {
     r->head = r->tail = 0;
@@ -290,7 +305,7 @@ static int dring_write(data_ring_t *r, const uint8_t *d, int len) {
     pthread_mutex_lock(&r->mtx);
     int n = 0;
     for (int i = 0; i < len; i++) {
-        int next = (r->head + 1) % DATA_RING_SIZE;
+        int next = (r->head + 1u) & DRING_MASK(r);
         if (next == r->tail) break;
         r->buf[r->head] = d[i];
         r->head = next;
@@ -305,7 +320,7 @@ static int dring_peek(data_ring_t *r, uint8_t *buf, int max) {
     int n = 0, pos = r->tail;
     while (n < max && pos != r->head) {
         buf[n++] = r->buf[pos];
-        pos = (pos + 1) % DATA_RING_SIZE;
+        pos = (pos + 1u) & DRING_MASK(r);
     }
     pthread_mutex_unlock(&r->mtx);
     return n;
@@ -313,13 +328,13 @@ static int dring_peek(data_ring_t *r, uint8_t *buf, int max) {
 
 static void dring_consume(data_ring_t *r, int n) {
     pthread_mutex_lock(&r->mtx);
-    r->tail = (r->tail + n) % DATA_RING_SIZE;
+    r->tail = (r->tail + (unsigned)n) & DRING_MASK(r);
     pthread_mutex_unlock(&r->mtx);
 }
 
 static int dring_used(data_ring_t *r) {
     pthread_mutex_lock(&r->mtx);
-    int used = (r->head - r->tail + DATA_RING_SIZE) % DATA_RING_SIZE;
+    int used = (unsigned)(r->head - r->tail) & DRING_MASK(r);
     pthread_mutex_unlock(&r->mtx);
     return used;
 }
@@ -335,7 +350,7 @@ static int dring_read(data_ring_t *r, uint8_t *buf, int max) {
     int n = 0;
     while (n < max && r->tail != r->head) {
         buf[n++] = r->buf[r->tail];
-        r->tail  = (r->tail + 1) % DATA_RING_SIZE;
+        r->tail  = (r->tail + 1u) & DRING_MASK(r);
     }
     pthread_mutex_unlock(&r->mtx);
     return n;
@@ -345,8 +360,17 @@ static int dring_read(data_ring_t *r, uint8_t *buf, int max) {
 /* V.22bis get_bit / put_bit callbacks for SpanDSP                    */
 /* ------------------------------------------------------------------ */
 
+#ifdef EMBEDDED_TX_RING_BYTES
+/* V.42 §7.2.3: TX may exert local DTE backpressure. RX still needs a
+ * complete decompressed frame reserve, so leave the receive ring intact. */
+static uint8_t tx_ring_storage[EMBEDDED_TX_RING_BYTES];
+static uint8_t rx_ring_storage[DATA_RING_SIZE];
+static data_ring_t downstream_ring = {.buf=tx_ring_storage,.mask=EMBEDDED_TX_RING_BYTES-1u};
+static data_ring_t upstream_ring = {.buf=rx_ring_storage,.mask=DATA_RING_SIZE-1u};
+#else
 static data_ring_t downstream_ring; /* data → modem → SIP (downstream TX) */
 static data_ring_t upstream_ring;   /* SIP → modem → data (upstream RX) */
+#endif
 static data_stack_t g_data_stack;
 static dsvd_voice_t g_voice;    /* DSVD beside it */
 static dsvd_audio_t *g_voice_audio;
@@ -26304,9 +26328,9 @@ static int me_tx_g711_impl(uint8_t *codewords, int count)
 int me_put_space(void)
 {
     pthread_mutex_lock(&downstream_ring.mtx);
-    int used = (downstream_ring.head - downstream_ring.tail + DATA_RING_SIZE) % DATA_RING_SIZE;
+    int used = (unsigned)(downstream_ring.head - downstream_ring.tail) & DRING_MASK(&downstream_ring);
     pthread_mutex_unlock(&downstream_ring.mtx);
-    return DATA_RING_SIZE - 1 - used;
+    return DRING_MASK(&downstream_ring) - used;
 }
 
 int me_put_data(const uint8_t *buf, int len)

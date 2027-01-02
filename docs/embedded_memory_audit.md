@@ -125,3 +125,99 @@ V.90 calls recovered four CRC-valid CPt frames. The two size-optimized
 profiles additionally passed four independent TWL ELF boot/init/200
 PCM blocks/close tests each. Full-history and shorter-history results
 are valid for these emulated peers, not physical hardware or CPU speed.
+
+## Toward a 500 KiB working-RAM target
+
+500 KiB (512,000 bytes) is a design target for **mutable modem working
+state**, distinct from code and immutable coefficient tables. It is
+not yet a supported build limit. On a DSP with separate program ROM
+the coefficient tables do not have to compete with the receive/DTE
+state; on DS ARM9 the ELF text/rodata also occupies main RAM.
+
+### Exact table and queue reductions
+
+The `--shared-rrc` build generates one definition and external
+declarations from the eleven authoritative SpanDSP receive RRC headers.
+Both V.34 primary RX and the Phase 3 demodulator reference the same 22
+arrays. The generated coefficients are not transformed or regenerated;
+all 456,192 bytes in each original copy matched the single shared set
+in the final ELF. The audit script now finds only 23,300 bytes of other
+duplicate read-only objects >=64 B, down from 479,492.
+
+The V.92 ANSpcm inverse index (8.3.1) used 24,576 padded slots for
+4,816 real candidates. `--compact-anspcm` replaces that with 4,816
+packed uint16 entries, 257 uint16 offsets and 256 byte counts:
+10,402 bytes instead of 148,480 including counts (138,078 bytes saved).
+The exact insertion order and 96-entry-per-byte cap are preserved.
+An exhaustive dense-versus-sparse test compares every bucket/candidate
+and the actual decoder result for all eight law/level combinations,
+with and without robbed bits and a phase reversal; the results are
+identical, and both reject a non-ANSpcm input.
+
+The `--tx-ring-bytes 8192` option reduces the outgoing DTE FIFO from
+64 KiB to 8 KiB (57,344 bytes of payload capacity saved) using the
+existing partial-write/backpressure contract. The **receive** FIFO
+remains 64 KiB. One already-accepted 128-octet V.42bis frame can expand
+to roughly 28 KB, so trimming RX the same way without fixing
+decompression flow control would risk discarding valid data.
+
+Reproduce the index equivalence test (generate SpanDSP headers by
+building the embedded target first; substitute its `gen` directory):
+
+```sh
+cc -O2 -ffunction-sections -fdata-sections -DHAVE_CONFIG_H -I. \
+  -I/path/to/build/gen -Ispandsp-master/src \
+  port/embedded/test_anspcm_index.c v91.c -Wl,--gc-sections -lm -o /tmp/anspcm-dense
+cc -O2 -ffunction-sections -fdata-sections -DHAVE_CONFIG_H -I. \
+  -I/path/to/build/gen -Ispandsp-master/src -DEMBEDDED_COMPACT_ANSPCM \
+  port/embedded/test_anspcm_index.c v91.c -Wl,--gc-sections -lm -o /tmp/anspcm-compact
+/tmp/anspcm-dense >/tmp/anspcm-dense.txt
+/tmp/anspcm-compact >/tmp/anspcm-compact.txt
+diff /tmp/anspcm-dense.txt /tmp/anspcm-compact.txt
+```
+
+### Proposed mutable-memory budget (not a measured result)
+
+| Component, for one selected modem mode and role | Target |
+|---|---:|
+| Live DSP (TX/RX, timing, carrier, mapper, adaptive equalizers) | 96 KiB |
+| Streaming acquisition / bounded sample and symbol windows | 64 KiB |
+| Phase-specific fitting/solver workspace | 64 KiB |
+| Echo cancellation and delay lines | 64 KiB |
+| Data-link, compression and DTE queues | 96 KiB |
+| Protocol state, peripherals, stack and allocator margin | 116 KiB |
+| **Total** | **500 KiB** |
+
+The key obstacle is the current batch acquisition architecture. The
+V.90 CP capture alone reserves 640,000 bytes and the full T/3 histories
+reserve 2 MiB. Even eliminating every duplicate table does not solve
+that. Priorities are (1) select one modulation and role, exclude
+unrelated live state and share phase scratch; (2) replace the full
+capture with incremental carrier/clock and CP/B1 detection and keep
+only short bounded windows; (3) convert the receive filters and
+equalizers to compact fixed-point kernels; (4) redesign compression
+and echo storage for the actual bearer, preserving interoperability.
+Qualification must include a late-E/B1 physical-peer replay, noise,
+clock offsets, both laws, retrain, and exact duplex payloads. Native
+paired calls alone cannot establish that a small receive window works.
+
+### Measured after sharing/index/queue changes
+
+| Profile | Code/read-only | Static writable, excluding heap | Peak V.90 heap arena | Estimated working RAM | Estimated total |
+|---|---:|---:|---:|---:|---:|
+| Full 131,072-sample history; 4 MiB heap reserved | 1,973,612 | 2,774,640 | 2,944,440 | 5,719,080 | 7,692,692 |
+| Experimental 16,384-sample history; 3 MiB heap reserved | 1,973,612 | 2,774,640 | 1,859,000 | 4,633,640 | 6,607,252 |
+
+The latter retains just 1.71 s of T/3 observations at 3200 baud, not
+the full 13.65 s delayed-detection recovery window. It remains a
+clean-loop constrained experiment, not the recommended default.
+
+Both profiles ran all four negotiated V.32bis/V.34/V.90/V.92 modes:
+40,960 DTE bytes exact per profile, all eight PCM stream hashes
+unchanged, four strict CRC-valid CPt recoveries in each V.90 run,
+and four separate 200-block TWL mailbox boot tests per profile.
+The previous table-sharing-plus-TX-queue-only build also passed all
+four modes byte-identically. No actual DS/DSi real-time timing result.
+Two additional full-history V.90/V.92 calls each transferred 16,384
+bytes in both directions (65,536 exact DTE bytes total), exceeding the
+8 KiB TX FIFO and exercising partial writes and repeated wraparound.
