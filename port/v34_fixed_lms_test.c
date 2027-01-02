@@ -111,5 +111,10 @@ int main(void)
     }
     printf("  tap[0] updates in last 1000 symbols: %d  %s\n", moved,
            moved == 0 ? "<-- STALLED" : "(adapting)");
+#ifdef V34_FX_LMS_DUMP_ACC
+    /* Optional exact final-state comparison between division kernels. */
+    for (k = 0; k < NTAP; k++)
+        printf("acc %lld %lld\n", (long long) acc[k].re, (long long) acc[k].im);
+#endif
     return 0;
 }

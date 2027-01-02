@@ -809,3 +809,60 @@ carrier. The long recordings acquire and retain their baseline
 carrier-loss outcome, so bit equality does not mean all payload was
 correct. No real ATA or modem was changed; the full echo canceller,
 wide NLMS divisions, trellis and LAPM still need separate profiling.
+
+## ARM926: exact shared-denominator NLMS (2027-01-02)
+
+The decision-directed T/3 update (V.90 §9.4.2.5, implemented in
+`v34_t3_emit_ready()` as a normalized LMS filter) divides both gradient
+components of every tap by the SAME positive energy. On ARMv5, switch
+from 42/82 software signed divisions per 21/41-tap update to one
+unsigned division and exact quotient recovery. Define
+`m = floor((2^64 - 1) / energy)`. The high half of the product
+`abs(numerator) * m` gives a quotient no more than one low; testing
+the residual against the denominator corrects it. Restore the sign
+to reproduce C's truncation toward zero, including INT64_MIN. Retain
+all wide Q1.46 tap accumulator precision and the existing multiply/
+shift order. The optimization is default on ARMv5 only;
+`-DV34_FX_RECIP_DIV=0` restores ordinary division, and 1 enables
+the same code for portable testing. ARMv4T/GBA not yet qualified
+with an ARMv4-specific division runtime.
+
+`port/arm926_lms_div_bench.py` compares the real compiled update against
+the old code and an independent Python integer oracle. It requires
+Clang, Unicorn 2, ARM bare-metal binutils and `ARM_LIBGCC` pointing
+to an ARM EABI libgcc archive (tested Debian armel GCC 12.2.0,
+`libgcc-12-dev-armel-cross_12.2.0-14cross1_all.deb`).
+It executes the actual EABI software division helpers, not a synthetic
+divide cost. Target ARM926EJ-S, ARM mode, Clang 23.1.7 -O3:
+
+| Taps | Independent updates | Old slots/update | New slots/update | Reduction |
+|---|---:|---:|---:|---:|
+| 21 | 240 | 13,716.6 | 3,515.0 | 74.4% |
+| 41 | 240 | 26,118.1 | 6,387.5 | 75.5% |
+
+All 480 updates (14,880 complex tap outputs) match exactly across
+ring shifts 6–26, signed gradients, and a broad range of energies.
+20,488 full-range signed quotient cases match Python, including
+power-of-two and near-limit denominators. In the narrower initial
+120-case-per-size Q14–24 matrix, the reductions were 77.9/79.1%;
+the broader numbers above are the headline. A 21-tap update saves
+about 10,202 instruction slots on this matrix, or up to 32.6M slots/s
+*if* adaptation runs every symbol at 3200 baud. Actual adaptation is
+gated by receiver quality and physical CPU timing is unmeasured.
+
+Native convergence test: compile `port/v34_fixed_lms_test.c` with
+`-O2 -ffp-contract=off -DV34_FX_LMS_DUMP_ACC` and set
+`V34_FX_RECIP_DIV` to 0 and 1 in separate builds. With
+`RSHIFT:AMPL` values 14:1000, 16:1000, 14:8000 and 20:100,
+each 200,000-symbol run produces the same output and all 42 final
+wide accumulator components. The default test has residual
+2.2564e-9 and 114.0 dB tap agreement against float.
+
+The four recordings in the previous section were rerun with the two
+division choices forced on native macOS, using the same current
+receive source and fixed-point support archive: all 4,953,960 published
+bits matched. Separate candidate builds instrumented the actual NLMS
+call site without changing published bits: 20,264 updates in the Apple
+capture, 9,306 in Diva and 184,053 in rate28800-r2. This confirms the
+replays exercise the adaptive code, not merely acquisition or frozen
+taps. No protocol behavior, hardware, or line timing changed.

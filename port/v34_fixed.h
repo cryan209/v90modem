@@ -366,6 +366,45 @@ static __inline__ void v34_fx_lms_taps(v34_fx_complex_t *taps,
     }
 }
 
+/* A shared denominator is used for every real and imaginary tap in
+ * each NLMS update. On ARMv5TE, soft 64-bit division is expensive.
+ * Compute one reciprocal, then obtain the EXACT truncating quotient
+ * with a high-half multiply and at most one remainder correction.
+ * No Q-format/precision change. For m=floor((2^64-1)/d), n*m/2^64
+ * is no greater than n/d and differs by less than one (n < 2^64).
+ * Thus the integer q is exact or one low, including powers of two.
+ */
+#ifndef V34_FX_RECIP_DIV
+#if defined(__arm__) && defined(__ARM_ARCH) && __ARM_ARCH == 5
+#define V34_FX_RECIP_DIV 1
+#else
+#define V34_FX_RECIP_DIV 0
+#endif
+#endif
+
+static __inline__ uint64_t v34_fx_mulhi_u64(uint64_t a, uint64_t b)
+{
+    uint32_t al = (uint32_t) a, ah = (uint32_t) (a >> 32);
+    uint32_t bl = (uint32_t) b, bh = (uint32_t) (b >> 32);
+    uint64_t lo = (uint64_t) al*bl;
+    uint64_t ml = (uint64_t) ah*bl, mr = (uint64_t) al*bh;
+    uint64_t mid = (lo >> 32) + (uint32_t) ml + (uint32_t) mr;
+    return (uint64_t) ah*bh + (ml >> 32) + (mr >> 32) + (mid >> 32);
+}
+
+/* d > 0; reciprocal is UINT64_MAX/d. Unsigned magnitude avoids negating
+ * INT64_MIN in signed arithmetic. q*d cannot overflow: q <= n/d. */
+static __inline__ int64_t v34_fx_div_recip(int64_t v, uint64_t d, uint64_t reciprocal)
+{
+    uint64_t n = v < 0 ? 0u - (uint64_t) v : (uint64_t) v;
+    uint64_t q = v34_fx_mulhi_u64(n, reciprocal);
+    if (n - q*d >= d)
+        ++q;
+    if (v < 0)
+        return q == (UINT64_C(1) << 63) ? INT64_MIN : -(int64_t) q;
+    return (int64_t) q;
+}
+
 /* One NLMS step.
  *
  * err is Q17.14 like the ring.  energy is sum(|x|^2) as a PLAIN int64 in
@@ -391,9 +430,13 @@ static __inline__ void v34_fx_lms_update(v34_fx_acc_t *acc,
 {
     int k;
 
-    if (energy <= 0)
+    if (energy <= 0 || n <= 0)
         return;
     /*endif*/
+#if V34_FX_RECIP_DIV
+    const uint64_t divisor = (uint64_t) energy;
+    const uint64_t recip = UINT64_MAX/divisor;
+#endif
     for (k = 0;  k < n;  k++)
     {
         /* err and ring are both at Q(rshift), so pr is Q(2*rshift) and
@@ -410,8 +453,13 @@ static __inline__ void v34_fx_lms_update(v34_fx_acc_t *acc,
         if (d < 0)
             d = 0;
         /*endif*/
+#if V34_FX_RECIP_DIV
+        acc[k].re += (v34_fx_div_recip((pr >> d)*INT64_C(65536), divisor, recip)*mu_q30) >> 28;
+        acc[k].im += (v34_fx_div_recip((pi >> d)*INT64_C(65536), divisor, recip)*mu_q30) >> 28;
+#else
         acc[k].re += ((((pr >> d) << 16)/energy)*mu_q30) >> 28;
         acc[k].im += ((((pi >> d) << 16)/energy)*mu_q30) >> 28;
+#endif
     }
     /*endfor*/
 }
