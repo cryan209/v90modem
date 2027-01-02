@@ -66,6 +66,8 @@ typedef struct
     double echo_rms;
     double residual_rms;  /* of (output - far end) after the move settles */
     int l1;             /* bulk delays before/after the move; 0 = L1/L2 */
+    bool defer_fit;
+    uint64_t pcm_hash;
     int l2;
 } run_t;
 
@@ -87,6 +89,8 @@ static void run(run_t *r)
 
     rng_state = 0x9e3779b97f4a7c15ULL;
     v34_line_ec_reset(&ec);
+    ec.defer_fit = r->defer_fit;
+    r->pcm_hash = UINT64_C(14695981039346656037);
     memset(tx_hist, 0, sizeof(tx_hist));
     memset(peer_mem, 0, sizeof(peer_mem));
     /* A decaying echo response at -27 dB against the transmit level. */
@@ -164,6 +168,11 @@ static void run(run_t *r)
             if (ec.shifts != before  &&  r->moved_after < 0  &&  r->move_at >= 0)
                 r->moved_after = b - TRAIN - r->move_at;
         }
+        for (int i = 0; i < BLOCK; ++i)
+        {
+            r->pcm_hash ^= (uint16_t)rx[i];
+            r->pcm_hash *= UINT64_C(1099511628211);
+        }
         /* Residual echo: what is left once the far end is taken away, over
            the last 2 s of the run. */
         if (b >= n_total - 2*FS)
@@ -181,6 +190,73 @@ static void run(run_t *r)
     r->lag_change = ec.lag - initial_lag;
     r->echo_rms = sqrt(echo_pow/(echo_n ? echo_n : 1));
     r->residual_rms = sqrt(res_pow/(res_n ? res_n : 1));
+    printf("    PCM hash %016llx\n", (unsigned long long)r->pcm_hash);
+    v34_line_ec_reset(&ec);
+#ifdef EMBEDDED_ADAPTIVE_WORKSPACE
+    if (ec.track_workspace || ec.fit_tx)
+        abort();
+#endif
+}
+
+/* A direct bearer with no echo still attempts the fit. It must leave
+   the received stream unchanged and release the deferred snapshot, even
+   when the previous window was aborted mid-search. */
+static int direct_abort_test(void)
+{
+    static v34_line_ec_t ec;
+    int16_t tx[BLOCK], rx[BLOCK];
+    char log[256];
+
+    v34_line_ec_reset(&ec);
+    ec.defer_fit = true;
+    ec.tail_trim = 1200;
+    ec.track = true;
+    for (int window = 0; window < 2; ++window)
+    {
+        for (int b = 0; b < 40; ++b)
+        {
+            for (int i = 0; i < BLOCK; ++i)
+            {
+                tx[i] = clip16(4000.0*gauss());
+                rx[i] = 0;
+            }
+            v34_line_ec_tx(&ec, tx, BLOCK);
+            v34_line_ec_rx(&ec, rx, BLOCK, true, log, sizeof(log));
+        }
+        memset(rx, 0, sizeof(rx));
+        v34_line_ec_tx(&ec, tx, BLOCK);
+        v34_line_ec_rx(&ec, rx, BLOCK, false, log, sizeof(log));
+        if (!ec.fit_pending)
+            return 1;
+#ifdef EMBEDDED_ADAPTIVE_WORKSPACE
+        if (!ec.fit_tx || ec.track_workspace)
+            return 1;
+#endif
+        if (!window)
+            v34_line_ec_abort_window(&ec);
+        else
+        {
+            for (int b = 0; b < 32; ++b)
+            {
+                int16_t expected[BLOCK];
+                for (int i = 0; i < BLOCK; ++i)
+                    expected[i] = rx[i] = clip16(3000.0*gauss());
+                v34_line_ec_tx(&ec, tx, BLOCK);
+                v34_line_ec_rx(&ec, rx, BLOCK, false, log, sizeof(log));
+                if (memcmp(expected, rx, sizeof(rx)) != 0)
+                    return 1;
+            }
+        }
+        if (ec.fit_pending || ec.fitted)
+            return 1;
+#ifdef EMBEDDED_ADAPTIVE_WORKSPACE
+        if (ec.fit_tx || ec.track_workspace)
+            return 1;
+#endif
+    }
+    v34_line_ec_reset(&ec);
+    printf("direct bearer: abort and deferred no-echo fit passed\n");
+    return 0;
 }
 
 int main(void)
@@ -249,6 +325,15 @@ int main(void)
         }
     }
 
+    {
+        run_t f = {.total = 10*FS, .move_at = 4*FS, .period = 0,
+                   .l1 = 1054, .l2 = 1454, .defer_fit = true};
+        printf("deferred fit, short bulk delay, echo moved +400:\n");
+        run(&f);
+        if (f.lag_change != 400 || f.moved_after < 0 || f.moved_after > 2*FS)
+            failures++;
+    }
+    failures += direct_abort_test();
     printf("%s\n", failures  ?  "v34_line_ec_test: FAILED"  :  "v34_line_ec_test: PASSED");
     return failures  ?  1  :  0;
 }

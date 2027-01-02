@@ -266,9 +266,14 @@ diff /tmp/p3-dense.txt /tmp/p3-compact.txt
 
 Add `--adaptive-workspace` to the constrained build to allocate the V.92
 digital training receiver, V.91 startup buffer, least-squares solves and
-optional V.92 diagnostics according to their actual lifetimes. Unlike a
+optional V.92 diagnostics and line echo solve/tracking buffers according
+to their actual lifetimes. Unlike a
 fixed mode build this keeps all the modem choices. It supersedes the
-fixed `--compact-scratch` arena.
+fixed `--compact-scratch` arena. The echo solver snapshots exact int16
+PCM instead of expanded doubles, packs the symmetric Cholesky matrix,
+and releases the snapshot at fit completion or abort. Delay tracking
+storage is allocated only while tracking a fitted echo. Full delay,
+training and movement ranges are retained.
 
 ```sh
 # Reuse each peer's allocator across modulation changes (2048 B per direction).
@@ -289,3 +294,13 @@ newlib test peer (the test's minimal startup does not initialise a
 Linux environment). It does not change the firmware ABI. See
 [embedded memory audit](../../docs/embedded_memory_audit.md) for sizes,
 limitations, and the remaining working set.
+
+Echo regression (compare the complete logs, including PCM hashes):
+```sh
+cc -O2 -ffp-contract=off v34_line_ec_test.c v34_line_ec.c -lm -o /tmp/lec-default
+cc -O2 -ffp-contract=off -DEMBEDDED_ADAPTIVE_WORKSPACE \
+  v34_line_ec_test.c v34_line_ec.c -lm -o /tmp/lec-adaptive
+/tmp/lec-default > /tmp/lec-default.log
+/tmp/lec-adaptive > /tmp/lec-adaptive.log
+diff -u /tmp/lec-default.log /tmp/lec-adaptive.log
+```

@@ -49,8 +49,33 @@
 #define RING_MASK (V34_LEC_RING - 1)
 #define TRAIN_RING (V34_LEC_TRAIN_MAX + V34_LEC_TAIL_MAX)
 
+#ifdef EMBEDDED_ADAPTIVE_WORKSPACE
+#define TRK_P(ec) ((ec)->track_workspace->p)
+#define TRK_PW(ec) ((ec)->track_workspace->pw)
+#define TRK_ACC(ec) ((ec)->track_workspace->acc)
+static void fit_release(v34_line_ec_t *ec)
+{
+    free(ec->fit_tx);
+    ec->fit_tx = NULL;
+}
+static void tracker_release(v34_line_ec_t *ec)
+{
+    free(ec->track_workspace);
+    ec->track_workspace = NULL;
+}
+#else
+#define TRK_P(ec) ((ec)->trk_p)
+#define TRK_PW(ec) ((ec)->trk_pw)
+#define TRK_ACC(ec) ((ec)->trk_acc)
+static void fit_release(v34_line_ec_t *ec) { (void)ec; }
+#endif
+
 void v34_line_ec_reset(v34_line_ec_t *ec)
 {
+#ifdef EMBEDDED_ADAPTIVE_WORKSPACE
+    fit_release(ec);
+    tracker_release(ec);
+#endif
     memset(ec, 0, sizeof(*ec));
 }
 
@@ -59,6 +84,7 @@ void v34_line_ec_abort_window(v34_line_ec_t *ec)
     ec->training = false;
     ec->train_total = 0;
     ec->fit_pending = false;
+    fit_release(ec);
 }
 
 void v34_line_ec_tx(v34_line_ec_t *ec, const int16_t *amp, int len)
@@ -82,25 +108,32 @@ static float tx_at(const v34_line_ec_t *ec, int64_t idx)
 
 /* Cholesky solve of the symmetric positive definite n x n system a x = b.
    a is overwritten.  Returns false if a is not positive definite. */
+#ifdef EMBEDDED_ADAPTIVE_WORKSPACE
+#define LEC_MATRIX_COUNT(n) ((n)*((n)+1)/2)
+#define LEC_LOWER(a,n,i,j) ((a)[(i)*((i)+1)/2+(j)])
+#else
+#define LEC_MATRIX_COUNT(n) ((n)*(n))
+#define LEC_LOWER(a,n,i,j) ((a)[(i)*(n)+(j)])
+#endif
 static bool chol_solve(double *a, const double *b, double *x, int n)
 {
     for (int j = 0;  j < n;  j++)
     {
-        double d = a[j*n + j];
+        double d = LEC_LOWER(a,n,j,j);
 
         for (int k = 0;  k < j;  k++)
-            d -= a[j*n + k]*a[j*n + k];
+            d -= LEC_LOWER(a,n,j,k)*LEC_LOWER(a,n,j,k);
         if (d <= 0.0)
             return false;
         d = sqrt(d);
-        a[j*n + j] = d;
+        LEC_LOWER(a,n,j,j) = d;
         for (int i = j + 1;  i < n;  i++)
         {
-            double s = a[i*n + j];
+            double s = LEC_LOWER(a,n,i,j);
 
             for (int k = 0;  k < j;  k++)
-                s -= a[i*n + k]*a[j*n + k];
-            a[i*n + j] = s/d;
+                s -= LEC_LOWER(a,n,i,k)*LEC_LOWER(a,n,j,k);
+            LEC_LOWER(a,n,i,j) = s/d;
         }
     }
     for (int i = 0;  i < n;  i++)
@@ -108,16 +141,16 @@ static bool chol_solve(double *a, const double *b, double *x, int n)
         double s = b[i];
 
         for (int k = 0;  k < i;  k++)
-            s -= a[i*n + k]*x[k];
-        x[i] = s/a[i*n + i];
+            s -= LEC_LOWER(a,n,i,k)*x[k];
+        x[i] = s/LEC_LOWER(a,n,i,i);
     }
     for (int i = n - 1;  i >= 0;  i--)
     {
         double s = x[i];
 
         for (int k = i + 1;  k < n;  k++)
-            s -= a[k*n + i]*x[k];
-        x[i] = s/a[i*n + i];
+            s -= LEC_LOWER(a,n,k,i)*x[k];
+        x[i] = s/LEC_LOWER(a,n,i,i);
     }
     return true;
 }
@@ -135,8 +168,16 @@ static void fit_begin(v34_line_ec_t *ec)
     const int64_t lin0 = (int64_t) ec->train_start - V34_LEC_MAX_LAG
                        - V34_LEC_TAPS - LAG_BLOCK;
 
+    int lin_len = LIN_LEN;
+#ifdef EMBEDDED_ADAPTIVE_WORKSPACE
+    fit_release(ec);
+    lin_len = V34_LEC_MAX_LAG + V34_LEC_TAPS + LAG_BLOCK + ec->train_len;
+    ec->fit_tx = malloc((size_t)lin_len * sizeof(*ec->fit_tx));
+    if (!ec->fit_tx)
+        return;
+#endif
     ec->fits++;
-    for (int i = 0; i < LIN_LEN; i++)
+    for (int i = 0; i < lin_len; i++)
         ec->fit_tx[i] = tx_at(ec, lin0 + i);
     ec->fit_best_corr = -1.0;
     ec->fit_best_lag = -1;
@@ -159,7 +200,7 @@ static bool fit_search(v34_line_ec_t *ec)
     {
         const int d0 = ec->fit_next_lag;
         double c[LAG_BLOCK] = {0.0};
-        const double *t = ec->fit_tx
+        const v34_lec_fit_sample_t *t = ec->fit_tx
                        + ((int64_t) ec->train_start + s0 - d0 - lin0);
 
         for (int n = 0; n < V34_LEC_SEARCH_LEN; n++)
@@ -185,8 +226,8 @@ static bool fit_search(v34_line_ec_t *ec)
 
 static void fit_finish(v34_line_ec_t *ec, char *log, size_t log_len)
 {
-    double r[V34_LEC_TAPS*V34_LEC_TAPS];
-    const double *lin = ec->fit_tx;
+    double r[LEC_MATRIX_COUNT(V34_LEC_TAPS)];
+    const v34_lec_fit_sample_t *lin = ec->fit_tx;
     double p[V34_LEC_TAPS];
     double x[V34_LEC_TAPS];
     double trace;
@@ -234,13 +275,17 @@ static void fit_finish(v34_line_ec_t *ec, char *log, size_t log_len)
     for (int n = first;  n < n_train;  n++)
     {
         const double y = ec->train_rx[n];
-        const double *xn = lin + boff + n;
+        const v34_lec_fit_sample_t *xn = lin + boff + n;
         const double x0 = xn[0];
 
         for (int k = 0;  k < V34_LEC_TAPS;  k++)
         {
             p[k] += y*xn[-k];
+#ifdef EMBEDDED_ADAPTIVE_WORKSPACE
+            LEC_LOWER(r,V34_LEC_TAPS,k,0) += x0*xn[-k];
+#else
             r[k] += x0*xn[-k];
+#endif
         }
     }
     /* ...and the rest by the exact shift recursion, O(L^2):
@@ -250,25 +295,32 @@ static void fit_finish(v34_line_ec_t *ec, char *log, size_t log_len)
        a stall of several frames. */
     for (int j = 0;  j < V34_LEC_TAPS - 1;  j++)
     {
-        const double *xa = lin + boff + first - 1;
-        const double *xb = lin + boff + n_train - 1;
+        const v34_lec_fit_sample_t *xa = lin + boff + first - 1;
+        const v34_lec_fit_sample_t *xb = lin + boff + n_train - 1;
         const double a = xa[-j];
         const double b = xb[-j];
 
         for (int k = j;  k < V34_LEC_TAPS - 1;  k++)
+#ifdef EMBEDDED_ADAPTIVE_WORKSPACE
+            LEC_LOWER(r,V34_LEC_TAPS,k+1,j+1) = LEC_LOWER(r,V34_LEC_TAPS,k,j)
+                                                + a*xa[-k] - b*xb[-k];
+#else
             r[(j + 1)*V34_LEC_TAPS + k + 1] = r[j*V34_LEC_TAPS + k]
                                             + a*xa[-k]
                                             - b*xb[-k];
+#endif
     }
     trace = 0.0;
     for (int j = 0;  j < V34_LEC_TAPS;  j++)
     {
+#ifndef EMBEDDED_ADAPTIVE_WORKSPACE
         for (int k = 0;  k < j;  k++)
             r[j*V34_LEC_TAPS + k] = r[k*V34_LEC_TAPS + j];
-        trace += r[j*V34_LEC_TAPS + j];
+#endif
+        trace += LEC_LOWER(r,V34_LEC_TAPS,j,j);
     }
     for (int j = 0;  j < V34_LEC_TAPS;  j++)
-        r[j*V34_LEC_TAPS + j] += 1e-6*trace/V34_LEC_TAPS + 1.0;
+        LEC_LOWER(r,V34_LEC_TAPS,j,j) += 1e-6*trace/V34_LEC_TAPS + 1.0;
     if (!chol_solve(r, p, x, V34_LEC_TAPS))
     {
         if (log)
@@ -277,7 +329,7 @@ static void fit_finish(v34_line_ec_t *ec, char *log, size_t log_len)
     }
     for (int n = first;  n < n_train;  n++)
     {
-        const double *xn = lin + boff + n;
+        const v34_lec_fit_sample_t *xn = lin + boff + n;
         double e = ec->train_rx[n];
 
         for (int k = 0;  k < V34_LEC_TAPS;  k++)
@@ -331,7 +383,7 @@ static void track_predict(v34_line_ec_t *ec, uint64_t from, uint64_t upto)
 
         ec->trk_next = (start > 1)  ?  (uint64_t) start  :  1;
         for (int i = 0;  i < V34_LEC_TRACK_LPC;  i++)
-            ec->trk_p[(ec->trk_next - 1 - (uint64_t) i) & TRK_MASK] = 0.0f;
+            TRK_P(ec)[(ec->trk_next - 1 - (uint64_t) i) & TRK_MASK] = 0.0f;
     }
     /* echo_at(m) needs transmitted samples up to m - lag + TAPS/2.  A
        prediction made before they exist would read zeros and be kept:
@@ -347,11 +399,11 @@ static void track_predict(v34_line_ec_t *ec, uint64_t from, uint64_t upto)
         const uint64_t m = ec->trk_next;
         float w;
 
-        ec->trk_p[m & TRK_MASK] = echo_at(ec, (int64_t) m);
+        TRK_P(ec)[m & TRK_MASK] = echo_at(ec, (int64_t) m);
         w = 0.0f;
         for (int j = 0;  j <= V34_LEC_TRACK_LPC;  j++)
-            w += ec->trk_lpc[j]*ec->trk_p[(m - (uint64_t) j) & TRK_MASK];
-        ec->trk_pw[m & TRK_MASK] = w;
+            w += ec->trk_lpc[j]*TRK_P(ec)[(m - (uint64_t) j) & TRK_MASK];
+        TRK_PW(ec)[m & TRK_MASK] = w;
     }
 }
 
@@ -365,7 +417,10 @@ static void track_reset(v34_line_ec_t *ec)
     ec->trk_filled = 0;
     ec->trk_dmin = -TRK_R;
     ec->trk_cand_age = -1;
-    memset(ec->trk_acc, 0, sizeof(ec->trk_acc));
+#ifdef EMBEDDED_ADAPTIVE_WORKSPACE
+    if (ec->track_workspace)
+#endif
+        memset(TRK_ACC(ec), 0, sizeof(TRK_ACC(ec)));
     memset(ec->trk_rac, 0, sizeof(ec->trk_rac));
 }
 
@@ -439,7 +494,7 @@ static int track_rx(v34_line_ec_t *ec, uint64_t n, float raw)
         y += ec->trk_lpc[j]*ec->trk_rx[j];
         ec->trk_rac[j] += (double) ec->trk_rx[0]*ec->trk_rx[j];
     }
-    acc = ec->trk_acc[ec->trk_sub];
+    acc = TRK_ACC(ec)[ec->trk_sub];
     {
         /* Lags whose predicted sample n - d is not yet predicted (an echo
            earlier than the transmission allows) are left out, here and in
@@ -451,7 +506,7 @@ static int track_rx(v34_line_ec_t *ec, uint64_t n, float raw)
         if (dmin > ec->trk_dmin)
             ec->trk_dmin = dmin;
         for (int d = dmin;  d <= TRK_R;  d++)
-            acc[d + TRK_R] += y*ec->trk_pw[(n - (uint64_t) (int64_t) d) & TRK_MASK];
+            acc[d + TRK_R] += y*TRK_PW(ec)[(n - (uint64_t) (int64_t) d) & TRK_MASK];
     }
     if (++ec->trk_pos < V34_LEC_TRACK_SUB)
         return 0;
@@ -464,7 +519,7 @@ static int track_rx(v34_line_ec_t *ec, uint64_t n, float raw)
         ec->trk_filled++;
     if (ec->trk_filled < V34_LEC_TRACK_NSUB)
     {
-        memset(ec->trk_acc[ec->trk_sub], 0, sizeof(ec->trk_acc[0]));
+        memset(TRK_ACC(ec)[ec->trk_sub], 0, sizeof(TRK_ACC(ec)[0]));
         return 0;
     }
     {
@@ -481,7 +536,7 @@ static int track_rx(v34_line_ec_t *ec, uint64_t n, float raw)
             }
 
             for (int s = 0;  s < V34_LEC_TRACK_NSUB;  s++)
-                v += ec->trk_acc[s][i];
+                v += TRK_ACC(ec)[s][i];
             sum[i] = v;
             if (fabsf(v) > best)
             {
@@ -506,7 +561,7 @@ static int track_rx(v34_line_ec_t *ec, uint64_t n, float raw)
         }
     }
     /* The oldest sub-window is the one accumulated next. */
-    memset(ec->trk_acc[ec->trk_sub], 0, sizeof(ec->trk_acc[0]));
+    memset(TRK_ACC(ec)[ec->trk_sub], 0, sizeof(TRK_ACC(ec)[0]));
     sigma = (floor_n > 0)  ?  sqrt(floor_sum/floor_n)  :  0.0;
     /* A periodic transmission (Phase 3's S, a retrain's TRN) correlates
        equally at every multiple of its period, and which alias wins is
@@ -553,6 +608,7 @@ bool v34_line_ec_rx(v34_line_ec_t *ec, int16_t *amp, int len, bool echo_only,
             ec->training = true;
             ec->train_total = 0;
             ec->fit_pending = false;
+            fit_release(ec);
         }
         /* Recorded before any cancellation below, so a retrain's refit sees
            the raw echo rather than what an older fit left of it. */
@@ -580,13 +636,37 @@ bool v34_line_ec_rx(v34_line_ec_t *ec, int16_t *amp, int len, bool echo_only,
         if (ec->train_len >= V34_LEC_TRAIN_MIN)
         {
             fit_begin(ec);
+#ifdef EMBEDDED_ADAPTIVE_WORKSPACE
+            if (!ec->fit_pending)
+            {
+                if (log && log_len)
+                    snprintf(log, log_len, "line echo canceller: fit workspace unavailable");
+                fitted_now = true; /* fit attempt failed; previous filter, if any, retained */
+            }
+#endif
         }
     }
     if (ec->fit_pending && fit_search(ec))
     {
         fit_finish(ec, log, log_len);
+        fit_release(ec);
         fitted_now = true;
     }
+#ifdef EMBEDDED_ADAPTIVE_WORKSPACE
+    /* Only a fitted, actively tracked echo needs the 71 KB correlation
+       buffers. A direct/no-echo bearer never acquires them. Retain the
+       current fit on allocation failure; tracking can retry next block. */
+    if (ec->fitted && ec->track && !ec->training)
+    {
+        if (!ec->track_workspace)
+            ec->track_workspace = calloc(1, sizeof(*ec->track_workspace));
+    }
+    else
+    {
+        tracker_release(ec);
+        ec->trk_armed = false;
+    }
+#endif
     if (ec->fitted)
     {
         const int half = V34_LEC_TAPS/2;
@@ -595,7 +675,11 @@ bool v34_line_ec_rx(v34_line_ec_t *ec, int16_t *amp, int len, bool echo_only,
         {
             /* Follow the echo if it has moved; never while a training window
                is open, which will refit it anyway. */
-            if (!ec->track  ||  ec->training)
+            if (!ec->track  ||  ec->training
+#ifdef EMBEDDED_ADAPTIVE_WORKSPACE
+                || !ec->track_workspace
+#endif
+               )
                 ec->trk_armed = false;
             else
             {

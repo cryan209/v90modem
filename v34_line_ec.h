@@ -34,6 +34,20 @@
 #define V34_LEC_TRACK_LPC   16
 #define V34_LEC_TRACK_RING  4096    /* > 2*RANGE + SUB; power of two */
 
+/* All these samples originate as signed 16-bit PCM; the correlation and
+   solve still use double precision.  The embedded solver need not retain
+   a permanently expanded double copy. */
+#ifdef EMBEDDED_ADAPTIVE_WORKSPACE
+typedef int16_t v34_lec_fit_sample_t;
+typedef struct {
+    float p[V34_LEC_TRACK_RING];
+    float pw[V34_LEC_TRACK_RING];
+    float acc[V34_LEC_TRACK_NSUB][2*V34_LEC_TRACK_RANGE + 1];
+} v34_lec_track_workspace_t;
+#else
+typedef double v34_lec_fit_sample_t;
+#endif
+
 typedef struct
 {
     int16_t tx[V34_LEC_RING];
@@ -71,7 +85,12 @@ typedef struct
     int fit_next_lag;
     int fit_best_lag;
     double fit_best_corr;
-    double fit_tx[V34_LEC_FIT_LIN_LEN];
+#ifdef EMBEDDED_ADAPTIVE_WORKSPACE
+    v34_lec_fit_sample_t *fit_tx;
+    v34_lec_track_workspace_t *track_workspace;
+#else
+    v34_lec_fit_sample_t fit_tx[V34_LEC_FIT_LIN_LEN];
+#endif
 
     /* Bulk-delay tracking.  `track` is the caller's to set, and only while
        its transmission is aperiodic data (see track_rx()); the rest is the
@@ -81,12 +100,16 @@ typedef struct
     bool trk_armed;                         /* tracking since the last reset */
     int shifts;
     uint64_t trk_next;                      /* next rx index to predict */
+#ifndef EMBEDDED_ADAPTIVE_WORKSPACE
     float trk_p[V34_LEC_TRACK_RING];        /* predicted echo, by rx index */
     float trk_pw[V34_LEC_TRACK_RING];       /* the same, whitened */
+#endif
     float trk_rx[V34_LEC_TRACK_LPC + 1];    /* recent raw rx, newest first */
     float trk_lpc[V34_LEC_TRACK_LPC + 1];   /* whitening filter, [0] = 1 */
     double trk_rac[V34_LEC_TRACK_LPC + 1];  /* rx autocorrelation, this sub-window */
+#ifndef EMBEDDED_ADAPTIVE_WORKSPACE
     float trk_acc[V34_LEC_TRACK_NSUB][2*V34_LEC_TRACK_RANGE + 1];
+#endif
     int trk_sub;                            /* sub-window being accumulated */
     int trk_pos;                            /* samples into it */
     int trk_filled;                         /* complete sub-windows held */
@@ -95,6 +118,8 @@ typedef struct
     int trk_cand_age;                       /* decisions since it was seen; <0 none */
 } v34_line_ec_t;
 
+/* In adaptive builds, zero-initialise state before the first reset;
+   reset also releases any active workspaces. */
 void v34_line_ec_reset(v34_line_ec_t *ec);
 
 /* Our transmitted samples, in the order they went out. */

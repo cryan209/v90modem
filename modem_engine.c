@@ -17882,6 +17882,12 @@ void me_destroy(void)
     if (g_v22bis)   { v22bis_free(g_v22bis);                     g_v22bis   = NULL; }
     v32bis_release_locked();
     cleanup_v34_v90_training_locked();
+#ifdef EMBEDDED_ADAPTIVE_WORKSPACE
+    v34_line_ec_reset(&g_lec);
+#ifndef EMBEDDED_COMPACT_ENGINE
+    v34_line_ec_reset(&g_v32bis_lec);
+#endif
+#endif
     v91_live_reset();
     if (g_echo_can) { modem_echo_can_segment_free(g_echo_can);   g_echo_can = NULL; }
     dsvd_voice_stop(&g_voice);
@@ -18601,6 +18607,12 @@ void me_on_sip_disconnected_status(int sip_status)
     if (g_v22bis)   { v22bis_free(g_v22bis);                     g_v22bis   = NULL; }
     v32bis_release_locked();
     cleanup_v34_v90_training_locked();
+#ifdef EMBEDDED_ADAPTIVE_WORKSPACE
+    v34_line_ec_reset(&g_lec);
+#ifndef EMBEDDED_COMPACT_ENGINE
+    v34_line_ec_reset(&g_v32bis_lec);
+#endif
+#endif
     v91_live_reset();
     if (g_echo_can) { modem_echo_can_segment_free(g_echo_can);   g_echo_can = NULL; }
     dsvd_voice_stop(&g_voice);

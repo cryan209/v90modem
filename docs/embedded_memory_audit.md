@@ -387,3 +387,56 @@ The worst fresh-call estimated working set fell 29.0% (3,339,592 to
 2,370,776 B); combined with code/read-only bytes it is still 4,341,164
 B before stack/padding. This profile does not yet qualify for 4 MiB DS
 mode, let alone 500 KiB working RAM.
+
+### Adaptive line echo fitting and tracking
+
+V.34 clause 1 calls for echo cancellation for channel separation; the
+existing 96-tap line filter and its full 750 ms lag search, one-second
+training window, 300 ms tail trim and ±150 ms movement tracking are
+unchanged. The embedded profile now acquires two separate workspaces:
+
+* Deferred fit snapshot: signed 16-bit original PCM, not double.
+  Allocate only `6000 + 96 + 16 + train_len` samples (at most
+  28,224 B instead of 112,896 B). Every sample converts exactly to
+  double at use; the correlations, covariance and solve are still double
+  precision. Free when the fit finishes, is aborted or a new window
+  supersedes it. Retain the previous filter if allocation fails.
+* Delay tracker: 71,184 B only when a fitted echo is actively tracked.
+  A direct line whose fit is rejected (<6 dB) never allocates it.
+  Release when tracking is disabled or a new training window opens,
+  and release both workspaces on reset/disconnect. The 96x96 Cholesky
+  matrix also uses its lower triangle only (37,248 B, previously
+  73,728 B on the stack). The covariance recurrence and solve visit
+  each element in the same arithmetic order.
+
+ARM32 shared line echo static state: 287,192 -> 103,120 B. Total
+static writable excluding the heap: 1,261,848 -> **1,077,776 B**
+(184,072 B saved). Text/read-only: 1,970,828 B. No reduction to echo
+delay range or DSP precision.
+
+Default vs adaptive host logs match exactly, including whole-stream
+PCM fingerprints for six synthetic echo cases: 50 ms moves at 238 and
+132 ms bulk delay, two 60-second stationary cases, periodic ambiguous
+correlation, and a deferred fit. A seventh no-echo test checks a
+tail-trimmed deferred fit, abort/restart, identical PCM and release of
+the fit and tracker allocations. AddressSanitizer/UBSan passes with
+leak detection disabled (the sandbox prevents LSan's ptrace).
+All five ARM946 paired calls repeat the previous reference PCM SHA256
+and 57,344 DTE bytes exactly at their expected rates. All five TWL
+mailbox boot/200-block/close tests pass.
+
+| Mode | Max arena (B) | Working (B) |
+|---|---:|---:|
+| V.32bis | 84,232 | 1,162,008 |
+| V.34 | 563,464 | 1,641,240 |
+| V.90 | 1,108,232 | 2,186,008 |
+| V.91 | 215,304 | 1,293,080 |
+| V.92 | 952,584 | 2,030,360 |
+
+Worst measured working estimate drops 184,768 B to 2,186,008 B.
+Adding code/read-only gives 4,156,836 B, just 37,468 B below 4 MiB
+**before** stack, alignment, graphics/audio transport, and other DS
+runtime requirements. This is not a DS fit or 500 KiB qualification.
+The next large live-memory savings must come from streaming acquisition
+and from avoiding unused PHY/link state, not from compromising echo
+delay support. No physical real-time measurements.
